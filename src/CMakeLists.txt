@@ -88,6 +88,12 @@ else(ENABLE_AD_INTEGRATION)
   message(STATUS "ENABLE_AD_INTEGRATION flag is not enabled")
 endif(ENABLE_AD_INTEGRATION)
 
+if(ENABLE_SCAN_CLUSTER)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.16)
+else(ENABLE_SCAN_CLUSTER)
+  message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
+endif(ENABLE_SCAN_CLUSTER)
+
 pkg_check_modules(GNUTLS REQUIRED gnutls>=3.2.15)
 pkg_check_modules(GLIB REQUIRED glib-2.0>=2.42)
 pkg_check_modules(LIBBSD REQUIRED libbsd)
