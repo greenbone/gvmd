@@ -27,6 +27,7 @@ enable_security_intelligence_export = false
 enable_jwt_auth = false
 enable_web_application_scanning = false
 enable_ad_integration = false
+enable_scan_cluster = false
 ```
 
 Each line is optional.
@@ -47,6 +48,7 @@ If a line is missing, gvmd does not apply a value from the config file.
 | JSON web token authentication       | `ENABLE_JWT_AUTH`                                         | `GVMD_ENABLE_JWT_AUTH`                     | `enable_jwt_auth`                         |
 | Web Application Scanning            | `ENABLE_WEB_APPLICATION_SCANNING`                         | `GVMD_ENABLE_WEB_APPLICATION_SCANNING`     | `enable_web_application_scanning`         |
 | Active Directory Integration        | `ENABLE_AD_INTEGRATION`                                   | `GVMD_ENABLE_AD_INTEGRATION`               | `enable_ad_integration`                   |
+| Scan Cluster Integration            | `ENABLE_SCAN_CLUSTER`                                     | `GVMD_ENABLE_SCAN_CLUSTER`                 | `enable_scan_cluster`                     |
 
 ---
 
@@ -143,31 +145,34 @@ Exact example response:
 ```
 <get_features_response status="200" status_text="OK">
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_OPENVASD</name>
+    <name>ENABLE_OPENVASD</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_CONTAINER_SCANNING</name>
+    <name>ENABLE_CONTAINER_SCANNING</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_AGENTS</name>
+    <name>ENABLE_AGENTS</name>
   </feature>
   <feature compiled_in="0" enabled="0">
-  <name>ENABLE_CREDENTIAL_STORES</name>
+    <name>ENABLE_CREDENTIAL_STORES</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>FEED_VT_METADATA</name>
+    <name>FEED_VT_METADATA</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
+    <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_JWT_AUTH</name>
+    <name>ENABLE_JWT_AUTH</name>
   </feature>
   <feature compiled_in="1" enabled="1">
-  <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+    <name>ENABLE_WEB_APPLICATION_SCANNING</name>
   </feature>
   <feature compiled_in="1" enabled="1">
-  <name>ENABLE_AD_INTEGRATION</name>
+    <name>ENABLE_AD_INTEGRATION</name>
+  </feature>
+  <feature compiled_in="1" enabled="1">
+    <name>ENABLE_SCAN_CLUSTER</name>
   </feature>
 </get_features_response>
 ```
