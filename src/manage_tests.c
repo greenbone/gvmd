@@ -167,6 +167,43 @@ Ensure (manage, truncate_text_preserves_xml)
   g_free (given);
 }
 
+/* get_certificate_info */
+
+Ensure (manage, get_certificate_info_returns_serial)
+{
+  const gchar *certificate;
+  gchar *serial;
+
+  certificate = "-----BEGIN CERTIFICATE-----\n"
+                "MIIDBzCCAe+gAwIBAgIQASNFZ4mrze8BI0VniavN7zANBgkqhkiG9w0BAQsFADAU\n"
+                "MRIwEAYDVQQDDAlndm1kLXRlc3QwIBcNMjYxMTI4MjEyMjI0WhgPMjEyNjExMDQy\n"
+                "MTIyMjRaMBQxEjAQBgNVBAMMCWd2bWQtdGVzdDCCASIwDQYJKoZIhvcNAQEBBQAD\n"
+                "ggEPADCCAQoCggEBAJAM9g09jUg/gtk4zTzSi8+seUSrDoIlPAyDb3i3ZY3siwc7\n"
+                "ku6EJhQ3Dd0uadc4kL2Pch4UUIqOxnEP03fkdNdQ9/j7ubtdtFi6YBvI+TqrwRxG\n"
+                "T32EyYutup2CsoVACcTZ9vGuD9s7HKJ0E2TBGbJW/iUSOkTV485ORBzoqRdE8oXV\n"
+                "bEFWpGr1njAc+H1GkhKiHERkYOwumBV3sY1jpllXfJ6ddg1YOIYX9E+9yM0lDbiF\n"
+                "RXXa6O9FbXw4zbb6EVdr/+ShM09YB8IZI07OU+2uf4rbbvXKmj0YLbU66KmkrmPe\n"
+                "JKBtB4fb0/qzCAbJ7wunJ4XD8aOx9jUqi/y2R6ECAwEAAaNTMFEwHQYDVR0OBBYE\n"
+                "FENGry7WdEbZdLhLdYeKB4daJT2aMB8GA1UdIwQYMBaAFENGry7WdEbZdLhLdYeK\n"
+                "B4daJT2aMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBADtCPtYF\n"
+                "hCk/J9UzZkQcoOTYLgLN+ZVXOONHKJnkFKecaZfe1c50FGuntSHabk4r+mCd9hgB\n"
+                "H5IsTaLuso9qeIRIKxTpMOF6Ixk2T7kCxhRdnXYUSnKviZuQ1qH6iH31CDRZYJvC\n"
+                "l7hNoxJGNFph5b/exxhBmxjw0KpMMmqDxh97DTFcGL4mnJ3lwotgB+iHhhKbhPrK\n"
+                "9O2BHhfNXC+fdacRxfc5buFhkzQ//+QOe58jaoT+cPSI+JCumMoBGss/YNAwGG0N\n"
+                "v0gC/i3QfOU2I7yFrid3Hh9XYqWdFOlnOHlDz5F8YUh8LVPNQCwM6sgkR8xx24E2\n"
+                "zphf6bJ+1hyF3U8=\n"
+                "-----END CERTIFICATE-----\n";
+
+  serial = NULL;
+  assert_that (get_certificate_info (certificate, -1, FALSE,
+                                     NULL, NULL, NULL, NULL, NULL, NULL,
+                                     &serial, NULL),
+               is_equal_to (0));
+  assert_that (serial,
+               is_equal_to_string ("0123456789ABCDEF0123456789ABCDEF"));
+  g_free (serial);
+}
+
 /* delete_reports */
 
 // TODO
@@ -202,6 +239,8 @@ main (int argc, char **argv)
   add_test_with_context (suite, manage, truncate_text_appends_suffix);
   add_test_with_context (suite, manage, truncate_text_skips_suffix);
   add_test_with_context (suite, manage, truncate_text_preserves_xml);
+
+  add_test_with_context (suite, manage, get_certificate_info_returns_serial);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
