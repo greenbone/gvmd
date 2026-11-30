@@ -57,10 +57,6 @@ AfterEach (manage_sql_secinfo)
     {
       inserts_t *inserts = &match_string_fixture->inserts;
       inserts_t *matches = &match_string_fixture->matches_inserts;
-      if (inserts->statement)
-        g_string_free (inserts->statement, TRUE);
-      if (matches->statement)
-        g_string_free (matches->statement, TRUE);
       inserts_free (inserts);
       inserts_free (matches);
       db_copy_buffer_cleanup (&match_string_fixture->copy_buffer);
@@ -286,6 +282,16 @@ Ensure (manage_sql_secinfo, fast_import_continues_after_skipped_configuration)
   assert_that (import_fixture->node_id, is_equal_to (2));
   assert_that (copy_buffer.data->str,
                is_equal_to_string ("1\t1\t7\tOR\t0\n2\t2\t7\tAND\t0\n"));
+}
+
+Ensure (manage_sql_secinfo, inserts_free_frees_pending_statement)
+{
+  inserts_t inserts;
+
+  inserts_init (&inserts, 10, 0, "INSERT INTO unused VALUES", NULL);
+  inserts_check_size (&inserts);
+  g_string_append (inserts.statement, " (1)");
+  inserts_free (&inserts);
 }
 
 /**
@@ -579,6 +585,8 @@ main (int argc, char **argv)
                          normal_import_continues_after_skipped_configuration);
   add_test_with_context (suite, manage_sql_secinfo,
                          fast_import_continues_after_skipped_configuration);
+  add_test_with_context (suite, manage_sql_secinfo,
+                         inserts_free_frees_pending_statement);
   add_test_with_context (suite, manage_sql_secinfo,
                          insert_preserves_star_criterion_matching);
   add_test_with_context (suite, manage_sql_secinfo,
