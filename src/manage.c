@@ -630,6 +630,8 @@ get_certificate_info (const gchar* certificate, gssize certificate_len,
               g_string_append_printf (string, "%02X", buffer[i]);
             }
 
+          g_free (buffer);
+
           *serial = g_string_free (string, FALSE);
         }
 
