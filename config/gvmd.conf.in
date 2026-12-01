@@ -34,6 +34,19 @@ agent_jwt_access_duration = 600
 agent_jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/agent-inventory-secret
 # agent_jwt_encode_secret = <INSERT_SHARED_SECRET_HERE>
 
+[scan_cluster]
+# Missing or empty base URL leaves the connection unconfigured.
+# node_manager_base_url = https://node-manager.example.com:8443
+
+node_manager_client_cert_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-client-cert.pem
+node_manager_client_key_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-client-key.pem
+node_manager_ca_cert_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-ca-cert.pem
+
+# Inline PEM values override their corresponding paths; use \n for newlines.
+# node_manager_client_cert = <PEM_CERTIFICATE_WITH_ESCAPED_NEWLINES>
+# node_manager_client_key = <UNENCRYPTED_PEM_PRIVATE_KEY_WITH_ESCAPED_NEWLINES>
+# node_manager_ca_cert = <PEM_CA_BUNDLE_WITH_ESCAPED_NEWLINES>
+
 [gmp]
 write_timeout = 30
 

@@ -77,6 +77,31 @@ Order of priority:
 
 **NOTE**: After changing the config file or environment variables, restart **gvmd** to apply the changes.
 
+## Scan Cluster Integration
+
+Build with `-DENABLE_SCAN_CLUSTER=1` to include scan cluster support. Enable it
+at runtime in `gvmd.conf`:
+
+```ini
+[features]
+enable_scan_cluster = true
+```
+
+Alternatively, set `GVMD_ENABLE_SCAN_CLUSTER=true`. This overrides the file
+setting. The runtime default is disabled, and a compiled-out feature cannot be
+enabled through configuration or the environment.
+
+Connection settings are loaded at startup only when the feature is enabled.
+Missing or invalid connection settings do not change the feature flag or stop
+startup. A missing/empty base URL logs an info message and skips the remaining
+connection options; other configuration failures generate warnings. Only
+actions requiring a scan cluster connection fail when no usable configuration
+is available. Actions that require no connection remain available, subject to
+their usual validation and permissions.
+
+See [Scan Cluster Connection Configuration](../INSTALL.md#scan-cluster-connection-configuration)
+for the connection options. Restart gvmd after changing flags or settings.
+
 ## Disabled Commands
 
 When a feature is disabled, gvmd automatically removes related commands from the protocol.

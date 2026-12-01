@@ -99,6 +99,7 @@
 #include "manage_oci_image_targets.h"
 #include "manage_runtime_flags.h"
 #include "manage_roles.h"
+#include "manage_scan_cluster.h"
 #include "manage_scan_queue.h"
 #include "manage_scanner_relays.h"
 #include "manage_settings.h"
@@ -4220,6 +4221,13 @@ gvmd (int argc, char** argv, char *env[])
 #if ENABLE_AGENTS
   if (feature_enabled (FEATURE_ID_AGENTS))
     load_agent_inventory_authentication_config ();
+#endif
+
+  /* Load connection settings without disabling connection-free actions on
+   * configuration failure. The loader emits the relevant diagnostics. */
+#if ENABLE_SCAN_CLUSTER
+  if (feature_enabled (FEATURE_ID_SCAN_CLUSTER))
+    load_scan_cluster_config ();
 #endif
 
   /* Handle non-migrate options.
