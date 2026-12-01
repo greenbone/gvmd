@@ -802,6 +802,51 @@ jwt_decode_secret = <INSERT_SECRET_HERE>
 jwt_encode_secret = <INSERT_SECRET_HERE>
 ```
 
+## Scan Cluster Connection Configuration
+
+Scan cluster support the scan cluster feature flag to be enabled as documented in [Feature Flags Overview](docs/feature-flags.md#scan-cluster-integration).
+
+It can be configured in the `[scan_cluster]` section of
+`gvmd.conf`.
+
+| Option | Environment override | Value |
+| --- | --- | --- |
+| `node_manager_base_url` | `GVMD_NODE_MANAGER_BASE_URL` | HTTPS base URL of the node manager |
+| `node_manager_client_cert` | `GVMD_NODE_MANAGER_CLIENT_CERT` | Inline PEM client certificate or chain |
+| `node_manager_client_cert_path` | `GVMD_NODE_MANAGER_CLIENT_CERT_PATH` | Client certificate PEM file |
+| `node_manager_client_key` | `GVMD_NODE_MANAGER_CLIENT_KEY` | Inline unencrypted PEM private key |
+| `node_manager_client_key_path` | `GVMD_NODE_MANAGER_CLIENT_KEY_PATH` | Unencrypted private key PEM file |
+| `node_manager_ca_cert` | `GVMD_NODE_MANAGER_CA_CERT` | Inline PEM CA certificate or bundle |
+| `node_manager_ca_cert_path` | `GVMD_NODE_MANAGER_CA_CERT_PATH` | CA certificate PEM file |
+
+To fully enable the integration, set the `node_manager_base_url` to the absolute base URL of the node manager and define the client certificate, client key and CA certificate.
+
+One option for providing the certificates is to set paths for the certificates:
+
+```ini
+[scan_cluster]
+node_manager_base_url = https://node-manager.example.com:8443
+node_manager_client_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-cert.pem
+node_manager_client_key_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-key.pem
+node_manager_ca_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-ca-cert.pem
+```
+
+Alternatively, you can also use inline PEM in `gvmd.conf` with `\n` escapes for newlines, for example:
+
+```ini
+node_manager_client_cert = -----BEGIN CERTIFICATE-----\n<BASE64_DATA>\n-----END CERTIFICATE-----\n
+```
+
+Inline environment values contain literal PEM newlines; they are not unescaped
+again.
+
+Files must contain nonempty PEM data without embedded NUL bytes.
+
+All certificates and private keys must be unencrypted PEM.
+
+The base URL must be an absolute HTTPS URL with a nonempty host and an optional port from 1 to 65535.
+Credentials, queries, fragments, internal whitespace, and control characters are rejected. Surrounding whitespace and trailing slashes are removed.
+
 ## Static code analysis with the Clang Static Analyzer
 
 If you want to use the Clang Static Analyzer (https://clang-analyzer.llvm.org/)

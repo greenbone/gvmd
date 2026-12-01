@@ -90,6 +90,7 @@ endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
   pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.16)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.16)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -173,6 +174,7 @@ include_directories(
   ${LIBGVM_AD_CONNECTOR_INCLUDE_DIRS}
   ${LIBGVM_AGENT_CONTROLLER_INCLUDE_DIRS}
   ${LIBGVM_GMP_INCLUDE_DIRS}
+  ${LIBGVM_HTTP_INCLUDE_DIRS}
   ${LIBGVM_OPENVASD_INCLUDE_DIRS}
   ${LIBGVM_BASE_INCLUDE_DIRS}
   ${LIBGVM_UTIL_INCLUDE_DIRS}
@@ -301,6 +303,10 @@ endif()
 
 if(ENABLE_AD_INTEGRATION)
   list(APPEND ALL_MANAGE_SRC manage_active_directory.c)
+endif()
+
+if(ENABLE_SCAN_CLUSTER)
+  list(APPEND ALL_MANAGE_SRC manage_scan_cluster.c)
 endif()
 
 set(
@@ -741,6 +747,10 @@ set(
 )
 set(EXTRA_SRC ${ALL_MANAGE_SRC})
 add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
+
+if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
+endif()
 
 if(ENABLE_AGENTS)
   add_unit_test(
