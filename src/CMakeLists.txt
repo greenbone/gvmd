@@ -618,6 +618,9 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+add_unit_test(manage-alerts "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+set_target_properties(manage-alerts-test PROPERTIES LINK_FLAGS
+  "-Wl,-wrap,gvm_file_is_readable,-wrap,getcwd,-wrap,chdir,-wrap,geteuid,-wrap,getpwnam,-wrap,chown,-wrap,fork,-wrap,init_sentry,-wrap,cleanup_manage_process,-wrap,setproctitle,-wrap,setgroups,-wrap,setgid,-wrap,setuid,-wrap,system,-wrap,g_file_get_contents,-wrap,g_file_set_contents,-wrap,gvm_close_sentry,-wrap,exit")
 
 set(
   ALL_OBJECTS
