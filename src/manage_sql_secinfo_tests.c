@@ -558,11 +558,40 @@ Ensure (manage_sql_secinfo, conversion_preserves_copy_escaping)
                is_equal_to_string ("cpe:/o:vendor:product:8.\\\\"));
 }
 
+Ensure (manage_sql_secinfo, affected_product_copy_releases_temporary_strings)
+{
+  resource_t cpe_id = 0;
+  GHashTable *known = g_hash_table_new_full (g_str_hash, g_str_equal,
+                                           g_free, NULL);
+  GHashTable *current = g_hash_table_new (g_direct_hash, g_direct_equal);
+  db_copy_buffer_t cpes, products;
+
+  db_copy_buffer_init (&cpes, 1024, "COPY unused_cpes FROM STDIN");
+  db_copy_buffer_init (&products, 1024, "COPY unused_products FROM STDIN");
+  assert_that (handle_cve_affected_product (
+                 7, &cpe_id, "cpe:/a:vendor:product:1", "name-id",
+                 known, current, &cpes, &products), is_equal_to (0));
+  assert_that (cpe_id, is_equal_to (1));
+  assert_that (products.data->str, is_equal_to_string ("7\t1\n"));
+  assert_that (handle_cve_affected_product (
+                 7, &cpe_id, "cpe:/a:vendor:product:1", "name-id",
+                 known, current, &cpes, &products), is_equal_to (0));
+  assert_that (cpe_id, is_equal_to (1));
+  assert_that (products.data->str, is_equal_to_string ("7\t1\n"));
+  g_hash_table_destroy (known);
+  g_hash_table_destroy (current);
+  db_copy_buffer_cleanup (&cpes);
+  db_copy_buffer_cleanup (&products);
+}
+
 int
 main (int argc, char **argv)
 {
   int ret;
   TestSuite *suite = create_test_suite ();
+  add_test_with_context (
+    suite, manage_sql_secinfo,
+    affected_product_copy_releases_temporary_strings);
 
   add_test_with_context (
     suite, manage_sql_secinfo,
