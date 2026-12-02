@@ -933,6 +933,17 @@ target_link_options(
     "-Wl,--wrap=tickets_remove_task"
     "-Wl,--wrap=tickets_trash_task"
 )
+if(ENABLE_CREDENTIAL_STORES)
+  add_unit_test(
+    manage-sql-credential-stores
+    "${ALL_OBJECTS}"
+    "${ALL_MANAGE_SQL_SRC}"
+  )
+  target_link_options(
+    manage-sql-credential-stores-test
+    PRIVATE "-Wl,--wrap=sql" "-Wl,--wrap=sql_int"
+  )
+endif()
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 target_link_options(
   manage-sql-port-lists-test
