@@ -242,6 +242,22 @@ get_report_host_hostname (report_host_t report_host)
 }
 
 /**
+ * @brief Check whether a report host has a hostname detail.
+ *
+ * @param[in]  report_host  Report host to check.
+ *
+ * @return TRUE if a hostname detail exists, FALSE otherwise.
+ */
+static gboolean
+report_host_hostname_exists (report_host_t report_host)
+{
+  return !!sql_int_ps ("SELECT EXISTS (SELECT * FROM report_host_details"
+                       " WHERE report_host = $1 AND name = 'hostname');",
+                       SQL_RESOURCE_PARAM (report_host),
+                       NULL);
+}
+
+/**
  * @brief Print get_report_hosts summary XML for a host.
  *
  * Prints application count, OS information, hostname
@@ -341,12 +357,13 @@ print_report_host_summary_xml (print_report_context_t *ctx,
  * @param[in]  details  Report host details iterator.
  * @param[in]  lean     Whether to return reduced info.
  * @param[in]  fqdn     Fallback value for an empty hostname detail.
+ * @param[in]  hostname_exists  Whether a hostname detail exists.
  *
  * @return 0 success, -1 error.
  */
 static int
 print_report_host_detail (FILE *stream, iterator_t *details, int lean,
-                          const char *fqdn)
+                          const char *fqdn, gboolean hostname_exists)
 {
   const char *name, *value;
 
@@ -356,6 +373,9 @@ print_report_host_detail (FILE *stream, iterator_t *details, int lean,
   if (fqdn && strcmp (name, "hostname") == 0
       && (value == NULL || *value == '\0'))
     value = fqdn;
+
+  if (!hostname_exists && strcmp (name, "fqdn") == 0)
+    name = "hostname";
 
   if (lean)
     {
@@ -436,13 +456,15 @@ print_report_host_details_xml (report_host_t report_host, FILE *stream,
 {
   iterator_t details;
   gchar *fqdn;
+  gboolean hostname_exists;
 
   fqdn = get_report_host_fqdn (report_host);
+  hostname_exists = report_host_hostname_exists (report_host);
 
   init_report_host_details_iterator (&details, report_host);
   while (next (&details))
     {
-      if (print_report_host_detail (stream, &details, lean, fqdn))
+      if (print_report_host_detail (stream, &details, lean, fqdn, hostname_exists))
         {
           cleanup_iterator (&details);
           g_free (fqdn);
