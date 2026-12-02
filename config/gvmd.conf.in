@@ -41,11 +41,17 @@ agent_jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/agent-inventory-secret
 node_manager_client_cert_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-client-cert.pem
 node_manager_client_key_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-client-key.pem
 node_manager_ca_cert_path = @GVMD_STATE_DIR@/scan-cluster/node-manager-ca-cert.pem
+scanner_client_cert_path = @GVMD_STATE_DIR@/scan-cluster/scanner-client-cert.pem
+scanner_client_key_path = @GVMD_STATE_DIR@/scan-cluster/scanner-client-key.pem
+scanner_ca_cert_path = @GVMD_STATE_DIR@/scan-cluster/scanner-ca-cert.pem
 
 # Inline PEM values override their corresponding paths; use \n for newlines.
 # node_manager_client_cert = <PEM_CERTIFICATE_WITH_ESCAPED_NEWLINES>
 # node_manager_client_key = <UNENCRYPTED_PEM_PRIVATE_KEY_WITH_ESCAPED_NEWLINES>
 # node_manager_ca_cert = <PEM_CA_BUNDLE_WITH_ESCAPED_NEWLINES>
+# scanner_client_cert = <PEM_CERTIFICATE_WITH_ESCAPED_NEWLINES>
+# scanner_client_key = <UNENCRYPTED_PEM_PRIVATE_KEY_WITH_ESCAPED_NEWLINES>
+# scanner_ca_cert = <PEM_CA_BUNDLE_WITH_ESCAPED_NEWLINES>
 
 [gmp]
 write_timeout = 30

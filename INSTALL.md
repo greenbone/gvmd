@@ -818,8 +818,14 @@ It can be configured in the `[scan_cluster]` section of
 | `node_manager_client_key_path` | `GVMD_NODE_MANAGER_CLIENT_KEY_PATH` | Unencrypted private key PEM file |
 | `node_manager_ca_cert` | `GVMD_NODE_MANAGER_CA_CERT` | Inline PEM CA certificate or bundle |
 | `node_manager_ca_cert_path` | `GVMD_NODE_MANAGER_CA_CERT_PATH` | CA certificate PEM file |
+| `scanner_client_cert` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT` | Inline PEM scanner client certificate or chain |
+| `scanner_client_cert_path` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT_PATH` | Scanner client certificate PEM file |
+| `scanner_client_key` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY` | Inline unencrypted PEM scanner client private key |
+| `scanner_client_key_path` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY_PATH` | Unencrypted scanner client private key PEM file |
+| `scanner_ca_cert` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT` | Inline PEM scanner CA certificate or bundle |
+| `scanner_ca_cert_path` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT_PATH` | Scanner CA certificate PEM file |
 
-To fully enable the integration, set the `node_manager_base_url` to the absolute base URL of the node manager and define the client certificate, client key and CA certificate.
+To fully enable the integration, set the `node_manager_base_url` to the absolute base URL of the node manager and define the node manager client certificate, client key and CA certificate, and the scanner client certificate, client key and CA certificate.
 
 One option for providing the certificates is to set paths for the certificates:
 
@@ -829,6 +835,9 @@ node_manager_base_url = https://node-manager.example.com:8443
 node_manager_client_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-cert.pem
 node_manager_client_key_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-key.pem
 node_manager_ca_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-ca-cert.pem
+scanner_client_cert_path = /var/lib/gvm/gvmd/scan-cluster/scanner-client-cert.pem
+scanner_client_key_path = /var/lib/gvm/gvmd/scan-cluster/scanner-client-key.pem
+scanner_ca_cert_path = /var/lib/gvm/gvmd/scan-cluster/scanner-ca-cert.pem
 ```
 
 Alternatively, you can also use inline PEM in `gvmd.conf` with `\n` escapes for newlines, for example:
