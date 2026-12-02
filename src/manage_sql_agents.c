@@ -251,7 +251,6 @@ get_scanner_from_agent_uuid (const gchar *agent_uuid, scanner_t *scanner)
   if (!agent_uuid)
     {
       g_warning ("%s: Agent UUID is required but missing", __func__);
-      manage_option_cleanup ();
       return -1;
     }
 
@@ -260,13 +259,11 @@ get_scanner_from_agent_uuid (const gchar *agent_uuid, scanner_t *scanner)
     {
       g_warning ("%s: Failed to check if agent UUID '%s' exists (DB error)",
                  __func__, agent_uuid);
-      manage_option_cleanup ();
       return -2;
     }
   if (exists == 0)
     {
       g_warning ("%s: Agent UUID '%s' not found", __func__, agent_uuid);
-      manage_option_cleanup ();
       return -3;
     }
 
@@ -279,7 +276,6 @@ get_scanner_from_agent_uuid (const gchar *agent_uuid, scanner_t *scanner)
     {
       g_warning ("%s: Failed to find scanner for agent UUID %s", __func__,
                  agent_uuid);
-      manage_option_cleanup ();
       return -4;
     }
 
