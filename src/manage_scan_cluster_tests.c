@@ -17,16 +17,35 @@
 
 Describe (manage_scan_cluster);
 
-static const gchar *options[] = {
-  "node_manager_base_url",         "node_manager_client_cert",
-  "node_manager_client_key",       "node_manager_ca_cert",
-  "node_manager_client_cert_path", "node_manager_client_key_path",
-  "node_manager_ca_cert_path"};
+/* Inline options precede their paths, with a six-element offset. */
+static const gchar *options[] = {"node_manager_base_url",
+                                 "node_manager_client_cert",
+                                 "node_manager_client_key",
+                                 "node_manager_ca_cert",
+                                 "scanner_client_cert",
+                                 "scanner_client_key",
+                                 "scanner_ca_cert",
+                                 "node_manager_client_cert_path",
+                                 "node_manager_client_key_path",
+                                 "node_manager_ca_cert_path",
+                                 "scanner_client_cert_path",
+                                 "scanner_client_key_path",
+                                 "scanner_ca_cert_path"};
 static const gchar *environment[] = {
-  "GVMD_NODE_MANAGER_BASE_URL",         "GVMD_NODE_MANAGER_CLIENT_CERT",
-  "GVMD_NODE_MANAGER_CLIENT_KEY",       "GVMD_NODE_MANAGER_CA_CERT",
-  "GVMD_NODE_MANAGER_CLIENT_CERT_PATH", "GVMD_NODE_MANAGER_CLIENT_KEY_PATH",
-  "GVMD_NODE_MANAGER_CA_CERT_PATH",     "GVMD_ENABLE_SCAN_CLUSTER"};
+  "GVMD_NODE_MANAGER_BASE_URL",
+  "GVMD_NODE_MANAGER_CLIENT_CERT",
+  "GVMD_NODE_MANAGER_CLIENT_KEY",
+  "GVMD_NODE_MANAGER_CA_CERT",
+  "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT",
+  "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY",
+  "GVMD_SCAN_CLUSTER_SCANNER_CA_CERT",
+  "GVMD_NODE_MANAGER_CLIENT_CERT_PATH",
+  "GVMD_NODE_MANAGER_CLIENT_KEY_PATH",
+  "GVMD_NODE_MANAGER_CA_CERT_PATH",
+  "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT_PATH",
+  "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY_PATH",
+  "GVMD_SCAN_CLUSTER_SCANNER_CA_CERT_PATH",
+  "GVMD_ENABLE_SCAN_CLUSTER"};
 static gchar *previous_environment[G_N_ELEMENTS (environment)];
 static gchar *directory, *config_path, *pem_path;
 static gchar *certificate, *private_key;
@@ -119,6 +138,9 @@ set_valid_options (void)
   set_option (options[1], certificate);
   set_option (options[2], private_key);
   set_option (options[3], certificate);
+  set_option (options[4], certificate);
+  set_option (options[5], private_key);
+  set_option (options[6], certificate);
 }
 
 /** @brief Assert that no partial or stale connection settings are exposed. */
@@ -130,6 +152,9 @@ assert_unconfigured (void)
   assert_that (get_node_manager_client_cert (), is_null);
   assert_that (get_node_manager_client_key (), is_null);
   assert_that (get_node_manager_ca_cert (), is_null);
+  assert_that (get_scan_cluster_scanner_client_cert (), is_null);
+  assert_that (get_scan_cluster_scanner_client_key (), is_null);
+  assert_that (get_scan_cluster_scanner_ca_cert (), is_null);
 }
 
 BeforeEach (manage_scan_cluster)
@@ -200,7 +225,7 @@ Ensure (manage_scan_cluster, missing_or_empty_url_skips_remaining_options)
       /* Neither malformed inline PEM nor paths may be inspected. */
       g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[1],
                             "\\q");
-      set_option (options[5], "/nonexistent/private-key.pem");
+      set_option (options[8], "/nonexistent/private-key.pem");
       if (i == 0)
         remove_option (options[0]);
       else if (i == 1)
@@ -232,6 +257,12 @@ Ensure (manage_scan_cluster, inline_file_strings_and_environment_are_equivalent)
   assert_that (get_node_manager_client_key (),
                is_equal_to_string (private_key));
   assert_that (get_node_manager_ca_cert (), is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_ca_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_key (),
+               is_equal_to_string (private_key));
 
   /* No parsed file at all: use only literal multiline environment values. */
   assert_that (load_gvmd_config (pem_path), is_equal_to (-1));
@@ -239,6 +270,9 @@ Ensure (manage_scan_cluster, inline_file_strings_and_environment_are_equivalent)
   g_setenv (environment[1], certificate, TRUE);
   g_setenv (environment[2], private_key, TRUE);
   g_setenv (environment[3], certificate, TRUE);
+  g_setenv (environment[4], certificate, TRUE);
+  g_setenv (environment[5], private_key, TRUE);
+  g_setenv (environment[6], certificate, TRUE);
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (get_node_manager_base_url (),
                is_equal_to_string ("https://env.test"));
@@ -247,19 +281,25 @@ Ensure (manage_scan_cluster, inline_file_strings_and_environment_are_equivalent)
   assert_that (get_node_manager_client_key (),
                is_equal_to_string (private_key));
   assert_that (get_node_manager_ca_cert (), is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_ca_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_key (),
+               is_equal_to_string (private_key));
 }
 
 Ensure (manage_scan_cluster, environment_overrides_each_matching_inline_key)
 {
   set_valid_options ();
-  for (guint i = 0; i < 4; i++)
+  for (guint i = 0; i < 7; i++)
     {
       g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[i],
                             "\\q");
       g_setenv (environment[i],
-                i == 0   ? "https://env.test"
-                : i == 2 ? private_key
-                         : certificate,
+                i == 0               ? "https://env.test"
+                : (i == 2 || i == 5) ? private_key
+                                     : certificate,
                 TRUE);
     }
   assert_that (load_scan_cluster_config (), is_equal_to (0));
@@ -270,16 +310,16 @@ Ensure (manage_scan_cluster, environment_overrides_each_matching_inline_key)
 
 Ensure (manage_scan_cluster, files_load_pem_contents_and_environment_paths_win)
 {
-  for (guint i = 1; i <= 3; i++)
+  for (guint i = 1; i <= 6; i++)
     {
-      const gchar *material = i == 2 ? private_key : certificate;
+      const gchar *material = (i == 2 || i == 5) ? private_key : certificate;
       set_valid_options ();
       remove_option (options[i]);
       assert_that (g_file_set_contents (pem_path, material, -1, NULL), is_true);
-      set_option (options[i + 3], pem_path);
+      set_option (options[i + 6], pem_path);
       assert_that (load_scan_cluster_config (), is_equal_to (0));
-      set_option (options[i + 3], "/nonexistent/material.pem");
-      g_setenv (environment[i + 3], pem_path, TRUE);
+      set_option (options[i + 6], "/nonexistent/material.pem");
+      g_setenv (environment[i + 6], pem_path, TRUE);
       assert_that (load_scan_cluster_config (), is_equal_to (0));
       assert_that (get_node_manager_client_cert (),
                    is_equal_to_string (certificate));
@@ -287,11 +327,17 @@ Ensure (manage_scan_cluster, files_load_pem_contents_and_environment_paths_win)
                    is_equal_to_string (private_key));
       assert_that (get_node_manager_ca_cert (),
                    is_equal_to_string (certificate));
-      set_option (options[i + 3], pem_path);
-      g_setenv (environment[i + 3], "/nonexistent/override.pem", TRUE);
+      assert_that (get_scan_cluster_scanner_ca_cert (),
+                   is_equal_to_string (certificate));
+      assert_that (get_scan_cluster_scanner_client_cert (),
+                   is_equal_to_string (certificate));
+      assert_that (get_scan_cluster_scanner_client_key (),
+                   is_equal_to_string (private_key));
+      set_option (options[i + 6], pem_path);
+      g_setenv (environment[i + 6], "/nonexistent/override.pem", TRUE);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
       assert_unconfigured ();
-      g_unsetenv (environment[i + 3]);
+      g_unsetenv (environment[i + 6]);
     }
 }
 
@@ -302,17 +348,23 @@ Ensure (manage_scan_cluster,
   assert_that (g_file_set_contents (pem_path, certificate, -1, NULL), is_true);
   assert_that (g_file_set_contents (key_path, private_key, -1, NULL), is_true);
   set_option (options[0], "https://node-manager.test");
-  for (guint i = 1; i <= 3; i++)
-    set_option (options[i + 3], i == 2 ? key_path : pem_path);
+  for (guint i = 1; i <= 6; i++)
+    set_option (options[i + 6], (i == 2 || i == 5) ? key_path : pem_path);
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (get_node_manager_client_cert (),
                is_equal_to_string (certificate));
   assert_that (get_node_manager_client_key (),
                is_equal_to_string (private_key));
   assert_that (get_node_manager_ca_cert (), is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_ca_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_key (),
+               is_equal_to_string (private_key));
   g_setenv (environment[0], "https://env.test", TRUE);
-  for (guint i = 4; i < 7; i++)
-    g_setenv (environment[i], i == 5 ? key_path : pem_path, TRUE);
+  for (guint i = 7; i < 13; i++)
+    g_setenv (environment[i], (i == 8 || i == 11) ? key_path : pem_path, TRUE);
   assert_that (load_gvmd_config ("/nonexistent/gvmd.conf"), is_equal_to (-1));
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (get_node_manager_client_cert (),
@@ -320,6 +372,12 @@ Ensure (manage_scan_cluster,
   assert_that (get_node_manager_client_key (),
                is_equal_to_string (private_key));
   assert_that (get_node_manager_ca_cert (), is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_ca_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_cert (),
+               is_equal_to_string (certificate));
+  assert_that (get_scan_cluster_scanner_client_key (),
+               is_equal_to_string (private_key));
   g_remove (key_path);
   g_free (key_path);
 }
@@ -327,11 +385,11 @@ Ensure (manage_scan_cluster,
 Ensure (manage_scan_cluster, inline_values_ignore_even_malformed_paths)
 {
   set_valid_options ();
-  for (guint i = 4; i < 7; i++)
+  for (guint i = 7; i < 13; i++)
     g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[i],
                           "\\q");
   assert_that (load_scan_cluster_config (), is_equal_to (0));
-  for (guint i = 4; i < 7; i++)
+  for (guint i = 7; i < 13; i++)
     g_setenv (environment[i], "/nonexistent/material.pem", TRUE);
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (warning_count, is_equal_to (0));
@@ -340,21 +398,21 @@ Ensure (manage_scan_cluster, inline_values_ignore_even_malformed_paths)
 Ensure (manage_scan_cluster, selected_inline_errors_never_fall_back_to_paths)
 {
   const gchar *bad[] = {"", " \t", "private-material-must-not-appear"};
-  for (guint i = 1; i <= 3; i++)
+  for (guint i = 1; i <= 6; i++)
     {
-      const gchar *material = i == 2 ? private_key : certificate;
+      const gchar *material = (i == 2 || i == 5) ? private_key : certificate;
       assert_that (g_file_set_contents (pem_path, material, -1, NULL), is_true);
       for (guint j = 0; j < G_N_ELEMENTS (bad); j++)
         {
           set_valid_options ();
-          set_option (options[i + 3], pem_path);
+          set_option (options[i + 6], pem_path);
           g_setenv (environment[i], bad[j], TRUE);
           assert_that (load_scan_cluster_config (), is_equal_to (-1));
           assert_unconfigured ();
         }
       g_unsetenv (environment[i]);
       set_valid_options ();
-      set_option (options[i + 3], pem_path);
+      set_option (options[i + 6], pem_path);
       g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[i],
                             "\\q");
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
@@ -368,13 +426,13 @@ Ensure (manage_scan_cluster, selected_inline_errors_never_fall_back_to_paths)
 Ensure (manage_scan_cluster, rejects_missing_empty_unreadable_and_nul_files)
 {
   const gchar nul_data[] = "PEM\0trailing data";
-  for (guint i = 1; i <= 3; i++)
+  for (guint i = 1; i <= 6; i++)
     {
       set_valid_options ();
       remove_option (options[i]);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
       assert_unconfigured ();
-      set_option (options[i + 3], pem_path);
+      set_option (options[i + 6], pem_path);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
       assert_that (g_file_set_contents (pem_path, "", 0, NULL), is_true);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
@@ -382,10 +440,10 @@ Ensure (manage_scan_cluster, rejects_missing_empty_unreadable_and_nul_files)
         g_file_set_contents (pem_path, nul_data, sizeof (nul_data), NULL),
         is_true);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
-      g_setenv (environment[i + 3], "", TRUE);
+      g_setenv (environment[i + 6], "", TRUE);
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
-      g_unsetenv (environment[i + 3]);
-      g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[i + 3],
+      g_unsetenv (environment[i + 6]);
+      g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[i + 6],
                             "\\q");
       assert_that (load_scan_cluster_config (), is_equal_to (-1));
       assert_unconfigured ();
@@ -448,11 +506,15 @@ Ensure (manage_scan_cluster, validates_dates_of_each_certificate_in_bundles)
   set_valid_options ();
   set_option (options[1], bundle);
   set_option (options[3], bundle);
+  set_option (options[4], bundle);
+  set_option (options[6], bundle);
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   const gchar *invalid[] = {expired, future, "not a certificate"};
   for (guint i = 0; i < G_N_ELEMENTS (invalid); i++)
-    for (guint j = 1; j <= 3; j += 2)
+    for (guint j = 1; j <= 6; j++)
       {
+        if (j == 2 || j == 5)
+          continue;
         gchar *mixed = g_strconcat (certificate, invalid[i], NULL);
         set_valid_options ();
         set_option (options[j], invalid[i]);
@@ -483,11 +545,15 @@ Ensure (manage_scan_cluster, accepts_plain_pkcs8_and_rejects_encrypted_keys)
                      &pem),
                    is_equal_to (0));
       gchar *text = g_strndup ((const gchar *) pem.data, pem.size);
-      set_valid_options ();
-      set_option (options[2], text);
-      assert_that (load_scan_cluster_config (), is_equal_to (i == 0 ? 0 : -1));
-      if (i)
-        assert_unconfigured ();
+      for (guint j = 2; j <= 5; j += 3)
+        {
+          set_valid_options ();
+          set_option (options[j], text);
+          assert_that (load_scan_cluster_config (),
+                       is_equal_to (i == 0 ? 0 : -1));
+          if (i)
+            assert_unconfigured ();
+        }
       g_free (text);
       gnutls_free (pem.data);
     }
@@ -518,10 +584,13 @@ Ensure (manage_scan_cluster, rejects_legacy_encrypted_pem)
   assert_that (gnutls_x509_privkey_import_openssl (key, &data, "test-password"),
                is_equal_to (0));
   gnutls_x509_privkey_deinit (key);
-  set_valid_options ();
-  set_option (options[2], encrypted);
-  assert_that (load_scan_cluster_config (), is_equal_to (-1));
-  assert_unconfigured ();
+  for (guint i = 2; i <= 5; i += 3)
+    {
+      set_valid_options ();
+      set_option (options[i], encrypted);
+      assert_that (load_scan_cluster_config (), is_equal_to (-1));
+      assert_unconfigured ();
+    }
 }
 
 Ensure (manage_scan_cluster, key_pairing_is_left_to_connection_setup)
@@ -540,6 +609,13 @@ Ensure (manage_scan_cluster, key_pairing_is_left_to_connection_setup)
   set_option (options[2], text);
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (scan_cluster_config_ready (), is_true);
+  set_valid_options ();
+  set_option (options[5], text);
+  assert_that (load_scan_cluster_config (), is_equal_to (0));
+  assert_that (get_scan_cluster_scanner_client_key (),
+               is_equal_to_string (text));
+  assert_that (get_node_manager_client_key (),
+               is_equal_to_string (private_key));
   g_free (text);
   gnutls_free (pem.data);
   gnutls_x509_privkey_deinit (other_key);

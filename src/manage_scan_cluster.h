@@ -34,6 +34,15 @@ get_node_manager_client_key (void);
 
 const gchar *
 get_node_manager_ca_cert (void);
+
+const gchar *
+get_scan_cluster_scanner_client_cert (void);
+
+const gchar *
+get_scan_cluster_scanner_client_key (void);
+
+const gchar *
+get_scan_cluster_scanner_ca_cert (void);
 #endif /* ENABLE_SCAN_CLUSTER */
 
 #endif /* _GVMD_MANAGE_SCAN_CLUSTER_H */

@@ -26,7 +26,9 @@
 
 /** @brief Owned connection settings; published only as a complete set. */
 static gchar *node_manager_base_url, *node_manager_client_cert,
-  *node_manager_client_key, *node_manager_ca_cert;
+  *node_manager_client_key, *node_manager_ca_cert,
+  *scan_cluster_scanner_client_cert, *scan_cluster_scanner_client_key,
+  *scan_cluster_scanner_ca_cert;
 
 /** @brief Release the configuration, invalidating all borrowed strings. */
 void
@@ -36,6 +38,9 @@ cleanup_scan_cluster_config (void)
   g_clear_pointer (&node_manager_client_cert, g_free);
   g_clear_pointer (&node_manager_client_key, g_free);
   g_clear_pointer (&node_manager_ca_cert, g_free);
+  g_clear_pointer (&scan_cluster_scanner_client_cert, g_free);
+  g_clear_pointer (&scan_cluster_scanner_client_key, g_free);
+  g_clear_pointer (&scan_cluster_scanner_ca_cert, g_free);
 }
 
 /**
@@ -69,7 +74,9 @@ scan_cluster_config_string (GKeyFile *kf, const gchar *key,
                             gboolean *read_error)
 {
   gchar *upper = g_ascii_strup (key, -1);
-  gchar *env = g_strconcat ("GVMD_", upper, NULL);
+  const gchar *prefix =
+    g_str_has_prefix (key, "scanner_") ? "GVMD_SCAN_CLUSTER_" : "GVMD_";
+  gchar *env = g_strconcat (prefix, upper, NULL);
   gchar *value = gvmd_get_env_or_config_string_full (
     env, kf, SCAN_CLUSTER_CONFIG_GROUP, key, read_error);
   g_free (env);
@@ -192,7 +199,8 @@ int
 load_scan_cluster_config (void)
 {
   GKeyFile *kf = get_gvmd_config ();
-  gchar *url, *cert, *key, *ca;
+  gchar *url, *cert, *key, *ca, *scan_cluster_scanner_cert,
+    *scan_cluster_scanner_key, *scan_cluster_scanner_ca;
   gboolean valid, read_error;
 
   cleanup_scan_cluster_config ();
@@ -226,18 +234,47 @@ load_scan_cluster_config (void)
       g_warning ("scan_cluster.node_manager_ca_cert: invalid certificate");
       valid = FALSE;
     }
-  if (!valid || !cert || !key || !ca)
+  scan_cluster_scanner_cert = load_scan_cluster_pem (kf, "scanner_client_cert");
+  scan_cluster_scanner_key = load_scan_cluster_pem (kf, "scanner_client_key");
+  if (scan_cluster_scanner_cert
+      && !valid_scan_cluster_certificates (scan_cluster_scanner_cert))
+    {
+      g_warning ("scan_cluster.scanner_client_cert: invalid certificate");
+      valid = FALSE;
+    }
+  if (scan_cluster_scanner_key
+      && !valid_scan_cluster_key (scan_cluster_scanner_key))
+    {
+      g_warning (
+        "scan_cluster.scanner_client_key: invalid or encrypted PEM key");
+      valid = FALSE;
+    }
+  scan_cluster_scanner_ca = load_scan_cluster_pem (kf, "scanner_ca_cert");
+  if (scan_cluster_scanner_ca
+      && !valid_scan_cluster_certificates (scan_cluster_scanner_ca))
+    {
+      g_warning ("scan_cluster.scanner_ca_cert: invalid certificate");
+      valid = FALSE;
+    }
+  if (!valid || !cert || !key || !ca || !scan_cluster_scanner_cert
+      || !scan_cluster_scanner_key || !scan_cluster_scanner_ca)
     {
       g_free (url);
       g_free (cert);
       g_free (key);
       g_free (ca);
+      g_free (scan_cluster_scanner_cert);
+      g_free (scan_cluster_scanner_key);
+      g_free (scan_cluster_scanner_ca);
       return -1;
     }
   node_manager_base_url = url;
   node_manager_client_cert = cert;
   node_manager_client_key = key;
   node_manager_ca_cert = ca;
+  scan_cluster_scanner_client_cert = scan_cluster_scanner_cert;
+  scan_cluster_scanner_client_key = scan_cluster_scanner_key;
+  scan_cluster_scanner_ca_cert = scan_cluster_scanner_ca;
   return 0;
 }
 
@@ -249,7 +286,9 @@ gboolean
 scan_cluster_config_ready (void)
 {
   return node_manager_base_url && node_manager_client_cert
-         && node_manager_client_key && node_manager_ca_cert;
+         && node_manager_client_key && node_manager_ca_cert
+         && scan_cluster_scanner_client_cert && scan_cluster_scanner_client_key
+         && scan_cluster_scanner_ca_cert;
 }
 
 /**
@@ -290,5 +329,35 @@ const gchar *
 get_node_manager_ca_cert (void)
 {
   return node_manager_ca_cert;
+}
+
+/**
+ * @brief Get the scan cluster scanner client certificate contents.
+ * @return Borrowed PEM, or NULL if unconfigured. Valid until load or cleanup.
+ */
+const gchar *
+get_scan_cluster_scanner_client_cert (void)
+{
+  return scan_cluster_scanner_client_cert;
+}
+
+/**
+ * @brief Get the unencrypted scan cluster scanner client private key contents.
+ * @return Borrowed PEM, or NULL if unconfigured. Valid until load or cleanup.
+ */
+const gchar *
+get_scan_cluster_scanner_client_key (void)
+{
+  return scan_cluster_scanner_client_key;
+}
+
+/**
+ * @brief Get the scan cluster scanner CA certificate contents.
+ * @return Borrowed PEM, or NULL if unconfigured. Valid until load or cleanup.
+ */
+const gchar *
+get_scan_cluster_scanner_ca_cert (void)
+{
+  return scan_cluster_scanner_ca_cert;
 }
 #endif /* ENABLE_SCAN_CLUSTER */
