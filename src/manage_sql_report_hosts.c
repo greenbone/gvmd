@@ -254,8 +254,7 @@ static int
 print_report_host_hostname_xml (report_host_t report_host, FILE *stream,
                                 int lean)
 {
-  gchar *hostname, *xml;
-  int ret;
+  g_autofree gchar *hostname = NULL;
 
   hostname = get_report_host_hostname (report_host);
   if (hostname == NULL || *hostname == '\0')
@@ -265,21 +264,9 @@ print_report_host_hostname_xml (report_host_t report_host, FILE *stream,
     }
 
   if (lean && (hostname == NULL || *hostname == '\0'))
-    {
-      g_free (hostname);
-      return 0;
-    }
+    return 0;
 
-  xml = g_markup_printf_escaped ("<hostname>%s</hostname>",
-                                 hostname ? hostname : "");
-  g_free (hostname);
-  ret = fprintf (stream, "%s", xml);
-  g_free (xml);
-  if (ret < 0)
-    {
-      fclose (stream);
-      return -1;
-    }
+  PRINT (stream, "<hostname>%s</hostname>", hostname ? hostname : "");
   return 0;
 }
 
