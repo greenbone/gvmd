@@ -684,6 +684,13 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+if(ENABLE_CREDENTIAL_STORES)
+  add_unit_test(manage-sql-credential-stores "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+  set_target_properties(
+    manage-sql-credential-stores-test
+    PROPERTIES LINK_FLAGS "-Wl,-wrap,sql,-wrap,sql_int"
+  )
+endif()
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 set_target_properties(
   manage-sql-port-lists-test
