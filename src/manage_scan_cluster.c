@@ -85,7 +85,7 @@ scan_cluster_config_string (GKeyFile *kf, const gchar *key,
 }
 
 /**
- * @brief Load inline PEM or, only when absent, its file contents.
+ * @brief Load inline PEM or, when absent or empty, its file contents.
  *
  * @param[in] kf Borrowed configuration, or NULL for environment-only lookup.
  * @param[in] key Non-NULL inline PEM key; its file key has a _path suffix.
@@ -97,22 +97,47 @@ load_scan_cluster_pem (GKeyFile *kf, const gchar *key)
   gboolean read_error;
   gchar *value = scan_cluster_config_string (kf, key, &read_error);
 
-  if (!value && !read_error)
+  if (read_error)
+    {
+      g_warning ("scan_cluster.%s: failed to read PEM configuration value",
+                 key);
+      return NULL;
+    }
+  if (!has_content (value))
     {
       gchar *path_key = g_strconcat (key, "_path", NULL);
       gchar *path = scan_cluster_config_string (kf, path_key, &read_error);
       gsize length = 0;
+      GError *error = NULL;
 
-      if (!has_content (path)
-          || !g_file_get_contents (path, &value, &length, NULL)
-          || memchr (value, '\0', length))
-        g_clear_pointer (&value, g_free);
+      g_clear_pointer (&value, g_free);
+      if (read_error)
+        g_warning (
+          "scan_cluster.%s: failed to read PEM path configuration value",
+          path_key);
+      else if (!path)
+        g_warning ("scan_cluster.%s: missing PEM value and file path", key);
+      else if (!has_content (path))
+        g_warning ("scan_cluster.%s: empty PEM file path", path_key);
+      else if (!g_file_get_contents (path, &value, &length, &error))
+        {
+          g_warning ("scan_cluster.%s: failed to read PEM file: %s", path_key,
+                     error->message);
+          g_clear_error (&error);
+        }
+      else if (memchr (value, '\0', length))
+        {
+          g_warning ("scan_cluster.%s: PEM file contains NUL bytes", path_key);
+          g_clear_pointer (&value, g_free);
+        }
       g_free (path);
       g_free (path_key);
+      if (!value)
+        return NULL;
     }
   if (!has_content (value))
     {
-      g_warning ("scan_cluster.%s: missing, unreadable or empty PEM", key);
+      g_warning ("scan_cluster.%s: empty PEM value", key);
       g_clear_pointer (&value, g_free);
     }
   return value;

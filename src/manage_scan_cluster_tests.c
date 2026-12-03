@@ -395,9 +395,31 @@ Ensure (manage_scan_cluster, inline_values_ignore_even_malformed_paths)
   assert_that (warning_count, is_equal_to (0));
 }
 
+Ensure (manage_scan_cluster, empty_inline_values_fall_back_to_paths)
+{
+  const gchar *empty[] = {"", " \t\r\n"};
+  for (guint i = 1; i <= 6; i++)
+    {
+      const gchar *material = (i == 2 || i == 5) ? private_key : certificate;
+      assert_that (g_file_set_contents (pem_path, material, -1, NULL), is_true);
+      for (guint j = 0; j < G_N_ELEMENTS (empty); j++)
+        {
+          set_valid_options ();
+          set_option (options[i + 6], pem_path);
+          set_option (options[i], empty[j]);
+          assert_that (load_scan_cluster_config (), is_equal_to (0));
+          set_option (options[i], "invalid-inline-PEM");
+          g_setenv (environment[i], empty[j], TRUE);
+          assert_that (load_scan_cluster_config (), is_equal_to (0));
+          g_unsetenv (environment[i]);
+        }
+    }
+  assert_that (warning_count, is_equal_to (0));
+}
+
 Ensure (manage_scan_cluster, selected_inline_errors_never_fall_back_to_paths)
 {
-  const gchar *bad[] = {"", " \t", "private-material-must-not-appear"};
+  const gchar *bad[] = {"private-material-must-not-appear"};
   for (guint i = 1; i <= 6; i++)
     {
       const gchar *material = (i == 2 || i == 5) ? private_key : certificate;
@@ -682,6 +704,8 @@ main (void)
                          complete_file_configuration_supports_env_only_paths);
   add_test_with_context (suite, manage_scan_cluster,
                          inline_values_ignore_even_malformed_paths);
+  add_test_with_context (suite, manage_scan_cluster,
+                         empty_inline_values_fall_back_to_paths);
   add_test_with_context (suite, manage_scan_cluster,
                          selected_inline_errors_never_fall_back_to_paths);
   add_test_with_context (suite, manage_scan_cluster,
