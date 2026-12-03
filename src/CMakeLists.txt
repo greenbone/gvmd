@@ -19,6 +19,14 @@ pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 
+if(
+  ENABLE_HTTP_SCANNER
+  OR ENABLE_SECURITY_INTELLIGENCE_EXPORT
+  OR ENABLE_SCAN_CLUSTER
+)
+  pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
+endif()
+
 if(ENABLE_HTTP_SCANNER)
   pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.9)
   pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=22.41)
@@ -171,6 +179,7 @@ else(WITH_LIBTHEIA)
 endif(WITH_LIBTHEIA)
 
 include_directories(
+  ${CURL_INCLUDE_DIRS}
   ${LIBGVM_AD_CONNECTOR_INCLUDE_DIRS}
   ${LIBGVM_AGENT_CONTROLLER_INCLUDE_DIRS}
   ${LIBGVM_GMP_INCLUDE_DIRS}
@@ -526,6 +535,7 @@ target_link_libraries(
   ${PostgreSQL_LIBRARIES}
   ${LIBBSD_LDFLAGS}
   ${CJSON_LDFLAGS}
+  ${CURL_LDFLAGS}
   ${GLIB_LDFLAGS}
   ${GTHREAD_LDFLAGS}
   ${LIBGVM_AGENT_CONTROLLER_LDFLAGS}
