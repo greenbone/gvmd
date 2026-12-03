@@ -3145,6 +3145,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <name>host</name>
         <pattern>
           <e>ip</e>
+          <o><e>hostname</e></o>
           <e>asset</e>
           <e>start</e>
           <e>end</e>
@@ -3159,6 +3160,18 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <ele>
           <name>ip</name>
           <summary>IP of the host</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>hostname</name>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -27487,7 +27500,14 @@ END:VCALENDAR
         </ele>
         <ele>
           <name>hostname</name>
-          <summary>Hostname of the host</summary>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -29902,6 +29922,7 @@ END:VCALENDAR
               </results>
               <host>
                 <ip>127.0.1.1</ip>
+                <hostname>localhost</hostname>
                 <asset asset_id="167a7f18-df86-4695-a6ff-2516ffe2ad43"/>
                 <start>2010-02-21T15:35:31Z</start>
                 <end>2010-02-21T16:31:13Z</end>
