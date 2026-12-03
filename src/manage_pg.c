@@ -2313,6 +2313,17 @@ create_tables ()
        "  method integer,"
        "  creation_time integer);");
 
+  sql ("CREATE TABLE IF NOT EXISTS refresh_tokens"
+       " (id SERIAL PRIMARY KEY,"
+       "  owner integer NOT NULL REFERENCES users (id) ON DELETE CASCADE,"
+       "  session_id text NOT NULL,"
+       "  token_hash text UNIQUE NOT NULL,"
+       "  creation_time integer NOT NULL,"
+       "  modification_time integer NOT NULL,"
+       "  expiration_time integer NOT NULL,"
+       "  consumption_time integer,"
+       "  revocation_time integer);");
+
   sql ("CREATE TABLE IF NOT EXISTS alerts"
        " (id SERIAL PRIMARY KEY,"
        "  uuid text UNIQUE NOT NULL,"
@@ -3691,6 +3702,13 @@ create_tables ()
        "                     'permissions', 'name');");
   sql ("SELECT create_index ('permissions_by_resource',"
        "                     'permissions', 'resource');");
+
+  sql ("SELECT create_index ('refresh_tokens_by_owner',"
+       "                     'refresh_tokens', 'owner');");
+  sql ("SELECT create_index ('refresh_tokens_by_session_id',"
+       "                     'refresh_tokens', 'session_id');");
+  sql ("SELECT create_index ('refresh_tokens_by_expiration_time',"
+       "                     'refresh_tokens', 'expiration_time');");
 
   sql ("SELECT create_index ('report_counts_by_report_and_override',"
        "                     'report_counts', 'report, override');");

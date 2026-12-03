@@ -4310,6 +4310,49 @@ migrate_282_to_283 ()
   return 0;
 }
 
+/**
+ * @brief Migrate the database from version 283 to version 284.
+ *
+ * Add refresh tokens and rotation history.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+migrate_283_to_284 ()
+{
+  sql_begin_immediate ();
+
+  if (manage_db_version () != 283)
+    {
+      sql_rollback ();
+      return -1;
+    }
+
+  sql ("CREATE TABLE IF NOT EXISTS refresh_tokens"
+       " (id SERIAL PRIMARY KEY,"
+       "  owner integer NOT NULL REFERENCES users (id) ON DELETE CASCADE,"
+       "  session_id text NOT NULL,"
+       "  token_hash text UNIQUE NOT NULL,"
+       "  creation_time integer NOT NULL,"
+       "  modification_time integer NOT NULL,"
+       "  expiration_time integer NOT NULL,"
+       "  consumption_time integer,"
+       "  revocation_time integer);");
+
+  sql ("CREATE INDEX IF NOT EXISTS refresh_tokens_by_owner"
+       " ON refresh_tokens (owner);");
+  sql ("CREATE INDEX IF NOT EXISTS refresh_tokens_by_session_id"
+       " ON refresh_tokens (session_id);");
+  sql ("CREATE INDEX IF NOT EXISTS refresh_tokens_by_expiration_time"
+       " ON refresh_tokens (expiration_time);");
+
+  set_db_version (284);
+
+  sql_commit ();
+
+  return 0;
+}
+
 #undef UPDATE_DASHBOARD_SETTINGS
 
 /**
@@ -4399,6 +4442,7 @@ static migrator_t database_migrators[] = {
   {281, migrate_280_to_281},
   {282, migrate_281_to_282},
   {283, migrate_282_to_283},
+  {284, migrate_283_to_284},
   /* End marker. */
   {-1, NULL}};
 
