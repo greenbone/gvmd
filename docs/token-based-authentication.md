@@ -143,6 +143,11 @@ These are valid only for a short time, so gvmd will also create refresh
 tokens with a longer lifetime that can be used to generate a new access
 token as part of the authentication.
 
+The refresh token lifetime is configured in seconds with
+`refresh_token_duration` in the `[authentication]` section of `gvmd.conf`.
+The default is 900 seconds (15 minutes). The `GVMD_REFRESH_TOKEN_DURATION`
+environment variable overrides the configuration file value.
+
 Additionally, gvmd will also take on the session handling, which is currently
 part of gsad. For this, the refresh tokens will also serve as session
 identifiers.
