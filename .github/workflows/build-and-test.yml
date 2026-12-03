@@ -16,6 +16,17 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ALL_FEATURE_FLAGS: >-
+    -DENABLE_OPENVASD=1
+    -DENABLE_AGENTS=1
+    -DENABLE_CONTAINER_SCANNING=1
+    -DENABLE_WEB_APPLICATION_SCANNING=1
+    -DENABLE_JWT_AUTH=1
+    -DENABLE_SECURITY_INTELLIGENCE_EXPORT=1
+    -DENABLE_CREDENTIAL_STORES=1
+    -DENABLE_AD_INTEGRATION=1
+
 jobs:
   check-format:
     name: Check formatting
@@ -65,6 +76,10 @@ jobs:
               name: stable
               container: stable
           - build:
+              name: stable with all features
+              container: stable
+              flags: "$ALL_FEATURE_FLAGS"
+          - build:
               name: oldstable
               container: oldstable
           - build:
@@ -90,8 +105,17 @@ jobs:
           cmake --build build -j $(nproc) -- install
 
   test-units:
-    name: Unit Tests
+    name: Unit Tests (${{ matrix.build.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build:
+              name: default features
+          - build:
+              name: all features
+              flags: "$ALL_FEATURE_FLAGS"
     container: ghcr.io/greenbone/gvm-libs:stable
     steps:
       - name: Check out gvmd
@@ -108,7 +132,7 @@ jobs:
         run: git config --global --add safe.directory '*'
       - name: Build gvmd
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=1
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=1 ${{ matrix.build.flags || '' }}
           cmake --build build
       - name: Configure and run tests
         run: CTEST_OUTPUT_ON_FAILURE=1 cmake --build build -- tests test
