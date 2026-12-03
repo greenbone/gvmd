@@ -804,7 +804,7 @@ jwt_encode_secret = <INSERT_SECRET_HERE>
 
 ## Scan Cluster Connection Configuration
 
-Scan cluster support the scan cluster feature flag to be enabled as documented in [Feature Flags Overview](docs/feature-flags.md#scan-cluster-integration).
+Scan cluster support requires the scan cluster feature flag to be enabled as documented in [Feature Flags Overview](docs/feature-flags.md#scan-cluster-integration).
 
 It can be configured in the `[scan_cluster]` section of
 `gvmd.conf`.
