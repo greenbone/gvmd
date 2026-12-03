@@ -135,10 +135,21 @@ manage_authentication_verify (const char *hash, const char *password)
 #define DEFAULT_JWT_ACCESS_DURATION 60
 
 /**
+ * @brief Default lifetime for refresh tokens in seconds
+ */
+#define DEFAULT_REFRESH_TOKEN_DURATION 900
+
+/**
  * @brief Lifetime for access tokens in seconds
  */
 int
 jwt_access_duration = DEFAULT_JWT_ACCESS_DURATION;
+
+/**
+ * @brief Lifetime for refresh tokens in seconds
+ */
+static int
+refresh_token_duration = DEFAULT_REFRESH_TOKEN_DURATION;
 
 /**
  * @brief The type of secret used for JSON web tokens (JWTs).
@@ -402,6 +413,12 @@ load_authentication_config ()
   gvmd_config_resolve_int ("GVMD_JWT_ACCESS_DURATION", has_value, value,
                             &jwt_access_duration);
 
+  refresh_token_duration = DEFAULT_REFRESH_TOKEN_DURATION;
+  gvmd_config_get_int (kf, AUTH_CONFIG_GROUP, "refresh_token_duration",
+                       &has_value, &value);
+  gvmd_config_resolve_int ("GVMD_REFRESH_TOKEN_DURATION", has_value, value,
+                           &refresh_token_duration);
+
   return load_jwt_secrets (kf);
 }
 
@@ -414,6 +431,17 @@ int
 get_jwt_access_duration ()
 {
   return jwt_access_duration;
+}
+
+/**
+ * @brief Get the refresh token lifetime in seconds
+ *
+ * @return The refresh token lifetime in seconds
+ */
+int
+get_refresh_token_duration ()
+{
+  return refresh_token_duration;
 }
 
 /**
