@@ -13,6 +13,7 @@
 
 #include <assert.h>
 #include <ctype.h>
+#include <math.h>
 
 #undef G_LOG_DOMAIN
 /**
@@ -126,6 +127,7 @@ create_override (const char* active, const char* nvt, const char* text,
   if (new_severity != NULL && strcmp (new_severity, ""))
     {
       if (sscanf (new_severity, "%lf", &new_severity_dbl) != 1
+          || isnan (new_severity_dbl)
           || ((new_severity_dbl < 0.0 || new_severity_dbl > 10.0)
               && new_severity_dbl != SEVERITY_LOG
               && new_severity_dbl != SEVERITY_FP))
