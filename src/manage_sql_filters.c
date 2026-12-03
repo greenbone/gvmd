@@ -12,6 +12,7 @@
 #include "manage_sql_resources.h"
 #include "manage_sql_tags.h"
 
+#include <assert.h>
 #include <ctype.h>
 
 #undef G_LOG_DOMAIN
@@ -865,6 +866,8 @@ columns_select_column_single (column_t *select_columns,
   if (type)
     *type = KEYWORD_TYPE_UNKNOWN;
   if (select_columns == NULL)
+    return NULL;
+  if (filter_column == NULL)
     return NULL;
   columns = select_columns;
   while ((*columns).select)

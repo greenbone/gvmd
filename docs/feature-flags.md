@@ -26,6 +26,8 @@ enable_vt_metadata = false
 enable_security_intelligence_export = false
 enable_jwt_auth = false
 enable_web_application_scanning = false
+enable_ad_integration = false
+enable_scan_cluster = false
 ```
 
 Each line is optional.
@@ -45,6 +47,8 @@ If a line is missing, gvmd does not apply a value from the config file.
 | Security Intelligence Report Export | `ENABLE_SECURITY_INTELLIGENCE_EXPORT`                     | `GVMD_ENABLE_SECURITY_INTELLIGENCE_EXPORT` | `enable_security_intelligence_export`     |
 | JSON web token authentication       | `ENABLE_JWT_AUTH`                                         | `GVMD_ENABLE_JWT_AUTH`                     | `enable_jwt_auth`                         |
 | Web Application Scanning            | `ENABLE_WEB_APPLICATION_SCANNING`                         | `GVMD_ENABLE_WEB_APPLICATION_SCANNING`     | `enable_web_application_scanning`         |
+| Active Directory Integration        | `ENABLE_AD_INTEGRATION`                                   | `GVMD_ENABLE_AD_INTEGRATION`               | `enable_ad_integration`                   |
+| Scan Cluster Integration            | `ENABLE_SCAN_CLUSTER`                                     | `GVMD_ENABLE_SCAN_CLUSTER`                 | `enable_scan_cluster`                     |
 
 ---
 
@@ -73,6 +77,31 @@ Order of priority:
 
 **NOTE**: After changing the config file or environment variables, restart **gvmd** to apply the changes.
 
+## Scan Cluster Integration
+
+Build with `-DENABLE_SCAN_CLUSTER=1` to include scan cluster support. Enable it
+at runtime in `gvmd.conf`:
+
+```ini
+[features]
+enable_scan_cluster = true
+```
+
+Alternatively, set `GVMD_ENABLE_SCAN_CLUSTER=true`. This overrides the file
+setting. The runtime default is disabled, and a compiled-out feature cannot be
+enabled through configuration or the environment.
+
+Connection settings are loaded at startup only when the feature is enabled.
+Missing or invalid connection settings do not change the feature flag or stop
+startup. A missing/empty base URL logs an info message and skips the remaining
+connection options; other configuration failures generate warnings. Only
+actions requiring a scan cluster connection fail when no usable configuration
+is available. Actions that require no connection remain available, subject to
+their usual validation and permissions.
+
+See [Scan Cluster Connection Configuration](../INSTALL.md#scan-cluster-connection-configuration)
+for the connection options. Restart gvmd after changing flags or settings.
+
 ## Disabled Commands
 
 When a feature is disabled, gvmd automatically removes related commands from the protocol.
@@ -89,6 +118,7 @@ create_agent_group
 modify_agent_group
 delete_agent_group
 get_agent_installer_instruction
+get_agent_inventory_token
 get_agent_support_bundle
 sync_agents
 ```
@@ -140,28 +170,34 @@ Exact example response:
 ```
 <get_features_response status="200" status_text="OK">
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_OPENVASD</name>
+    <name>ENABLE_OPENVASD</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_CONTAINER_SCANNING</name>
+    <name>ENABLE_CONTAINER_SCANNING</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_AGENTS</name>
+    <name>ENABLE_AGENTS</name>
   </feature>
   <feature compiled_in="0" enabled="0">
-  <name>ENABLE_CREDENTIAL_STORES</name>
+    <name>ENABLE_CREDENTIAL_STORES</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>FEED_VT_METADATA</name>
+    <name>FEED_VT_METADATA</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
+    <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
   </feature>
   <feature compiled_in="1" enabled="0">
-  <name>ENABLE_JWT_AUTH</name>
+    <name>ENABLE_JWT_AUTH</name>
   </feature>
   <feature compiled_in="1" enabled="1">
-  <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+    <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+  </feature>
+  <feature compiled_in="1" enabled="1">
+    <name>ENABLE_AD_INTEGRATION</name>
+  </feature>
+  <feature compiled_in="1" enabled="1">
+    <name>ENABLE_SCAN_CLUSTER</name>
   </feature>
 </get_features_response>
 ```

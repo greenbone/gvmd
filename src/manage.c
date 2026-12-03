@@ -45,7 +45,7 @@
 #include "manage_osp.h"
 #include "manage_port_lists.h"
 #include "manage_report_configs.h"
-#include "manage_report_exports.h"
+#include "manage_integration_report_exports.h"
 #include "manage_report_formats.h"
 #include "manage_scan_queue.h"
 #include "manage_schedules.h"
@@ -67,6 +67,7 @@
 #include "manage_tags.h"
 #include "manage_web_application_targets.h"
 #include "manage_web_application_scanner.h"
+#include "manage_vt_tech_info.h"
 #include "sql.h"
 #include "utils.h"
 
@@ -351,7 +352,7 @@ truncate_certificate (const gchar* certificate)
 gchar *
 truncate_private_key (const gchar* private_key)
 {
-  gchar *key_start, *key_end;
+  const gchar *key_start, *key_end;
   key_end = NULL;
   key_start = strstr (private_key, "-----BEGIN RSA PRIVATE KEY-----");
   if (key_start)
@@ -628,6 +629,8 @@ get_certificate_info (const gchar* certificate, gssize certificate_len,
             {
               g_string_append_printf (string, "%02X", buffer[i]);
             }
+
+          g_free (buffer);
 
           *serial = g_string_free (string, FALSE);
         }
@@ -1897,7 +1900,7 @@ fork_cve_scan_handler (task_t task, target_t target)
   set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
   if (feature_enabled (FEATURE_ID_SECURITY_INTELLIGENCE_EXPORT))
     {
-      queue_report_for_export (global_current_report);
+      queue_integration_report_for_export (global_current_report);
     }
   global_current_report = 0;
   current_scanner_task = (task_t) 0;
@@ -2338,7 +2341,7 @@ start_task (const char *task_id, char **report_id)
  *
  * @param[in]   task  The task.
  *
- * @return 0 on success, else -1.
+ * @return 0 on success, else an other error code.
  */
 static int
 stop_osp_task (task_t task)
@@ -2376,6 +2379,8 @@ stop_osp_task (task_t task)
   if (!connection)
     goto end_stop_osp;
   ret = osp_delete_scan (connection, scan_id);
+  if (ret)
+    ret = 4;
   osp_connection_close (connection);
 
 end_stop_osp:
@@ -2389,9 +2394,30 @@ end_stop_osp:
     }
   current_scanner_task = previous_task;
   global_current_report = previous_report;
-  if (ret)
-    return -1;
-  return 0;
+  return ret;
+}
+
+/**
+ * @brief Map the return code of stop_osp_task to an modify
+ * task return code.
+ *
+ * @param[in]   rc  The stop_osp_task (..) return code.
+ *
+ * @return The corresponding modify task return code.
+ */
+static stop_task_return_t
+map_stop_osp_task_rc_to_modify_task_rc (int rc)
+{
+  switch (rc)
+    {
+      case -1: return STOP_TASK_INTERNAL_ERROR;
+      case  0: return STOP_TASK_OK_STOPPED;
+      case  1: return STOP_TASK_SEND_INTERNAL_ERROR;
+      case  2: return STOP_TASK_SEND_TIMEOUT;
+      case  3: return STOP_TASK_RECEIVE_TIMEOUT;
+      case  4: return STOP_TASK_DELETE_FAILED;
+      default: return STOP_TASK_INTERNAL_ERROR;
+    }
 }
 
 /**
@@ -2456,7 +2482,7 @@ stop_task (const char *task_id)
 
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVAS
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_OSP_SENSOR)
-    return stop_osp_task (task);
+    return map_stop_osp_task_rc_to_modify_task_rc (stop_osp_task (task));
 
 #if ENABLE_OPENVASD
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD
@@ -2672,6 +2698,10 @@ credential_full_type (const char* abbreviation)
     return "Credential store username + password";
   else if (strcasecmp (abbreviation, "cs_usk") == 0)
     return "Credential store username + SSH key";
+#endif
+#if ENABLE_AD_INTEGRATION
+  else if (strcasecmp (abbreviation, "ad") == 0)
+    return "LDAP/AD";
 #endif
   else if (strcasecmp (abbreviation, "krb5") == 0)
     return "Kerberos 5";
@@ -4028,6 +4058,19 @@ feed_sync_required ()
         }
     }
 
+  feed_status_ret = secinfo_feed_version_status ("vt_tech_info");
+  switch (feed_status_ret)
+    {
+    case 1:
+    case 2:
+    case 3:
+      g_debug ("%s: VT Technical Info need to be updated (status %d)",
+                __func__, feed_status_ret);
+      return TRUE;
+    default:
+      break;
+    }
+
   return FALSE;
 }
 
@@ -4117,6 +4160,8 @@ manage_sync (sigset_t *sigmask_current,
               web_application_vts_pid
                 = manage_sync_web_application_vts (sigmask_current);
             }
+          else
+              web_application_vts_pid = 0;
 
           wait_for_pid (nvts_pid, "NVTs sync");
           wait_for_pid (scap_pid, "SCAP sync");
@@ -4128,6 +4173,8 @@ manage_sync (sigset_t *sigmask_current,
             }
 
           update_scap_extra ();
+          if (manage_vt_tech_info_loaded ())
+            update_vt_tech_info (FALSE);
 
           g_info ("SecInfo feed sync finished");
 
@@ -4896,13 +4943,15 @@ xsl_transform (gchar *stylesheet, gchar *xmlfile, gchar **param_names,
  * @param[in]  skip_cert_refs  Whether to exclude the CERT REFs.
  * @param[in]  skip_tags       Whether to exclude the tags.
  * @param[in]  lean            Whether to send fewer details.
+ * @param[in]  include_tech_info  Whether to include technical information.
  *
  * @return A dynamically allocated string containing the XML description.
  */
 gchar *
 get_nvt_xml (iterator_t *nvts, int details, int pref_count,
              int preferences, const char *timeout, config_t config,
-             int close_tag, int skip_cert_refs, int skip_tags, int lean)
+             int close_tag, int skip_cert_refs, int skip_tags, int lean,
+             int include_tech_info)
 {
   const char* oid = nvt_iterator_oid (nvts);
   const char* name = nvt_iterator_name (nvts);
@@ -5262,6 +5311,19 @@ get_nvt_xml (iterator_t *nvts, int details, int pref_count,
          "<discovery>%d</discovery>",
          nvt_iterator_discovery (nvts));
 
+      if (include_tech_info)
+        {
+          gchar *description_md
+            = vt_tech_info_description_md_by_vt_id (oid);
+
+          xml_string_append (buffer,
+                             "<tech_info>"
+                             "<description_md>%s</description_md>"
+                             "</tech_info>",
+                             description_md ? description_md : "");
+
+          g_free (description_md);
+        }
       xml_string_append (buffer, close_tag ? "</nvt>" : "");
       msg = g_string_free (buffer, FALSE);
     }
@@ -5400,7 +5462,8 @@ manage_read_info (gchar *type, gchar *uid, gchar *name, gchar **result)
                                    1,    /* Close tag. */
                                    0,    /* Skip CERT refs. */
                                    0,    /* Skip tags. */
-                                   0);   /* Lean. */
+                                   0,    /* Lean. */
+                                   0);   /* Include techncal information */
 
           cleanup_iterator (&nvts);
         }
@@ -6099,20 +6162,21 @@ nvts_check_feed (int *lockfile_in_use,
  *
  * Calls a sync script to migrate the SCAP or CERT database.
  *
- * @param[in]  feed_type     Could be SCAP_FEED or CERT_FEED.
+ * @param[in]  schema     The schema to check.
  *
  * @return 0 sync complete, 1 sync already in progress, -1 error
  */
 int
-gvm_migrate_secinfo (int feed_type)
+gvm_migrate_secinfo (secinfo_schema_t schema)
 {
   lockfile_t lockfile;
   int ret;
 
-  if (feed_type != SCAP_FEED && feed_type != CERT_FEED
-      && feed_type != WEB_APPLICATION_VTS_FEED)
+  if (schema != SECINFO_SCHEMA_SCAP
+      && schema != SECINFO_SCHEMA_CERT
+      && schema != SECINFO_SCHEMA_VTS)
     {
-      g_warning ("%s: unsupported feed_type", __func__);
+      g_warning ("%s: unsupported schema", __func__);
       return -1;
     }
 
@@ -6122,12 +6186,12 @@ gvm_migrate_secinfo (int feed_type)
   else if (ret)
     return -1;
 
-  if (feed_type == SCAP_FEED)
+  if (schema == SECINFO_SCHEMA_SCAP)
     ret = check_scap_db_version ();
-  else if (feed_type == CERT_FEED)
+  else if (schema == SECINFO_SCHEMA_CERT)
     ret = check_cert_db_version ();
-  else if (feed_type == WEB_APPLICATION_VTS_FEED)
-    ret = check_web_application_vts_db_version ();
+  else if (schema == SECINFO_SCHEMA_VTS)
+    ret = check_vts_db_version ();
 
   feed_lockfile_unlock (&lockfile);
 
@@ -7432,7 +7496,7 @@ fork_agent_controller_scan_handler (task_t task, agent_group_t agent_group,
       set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
       if (feature_enabled (FEATURE_ID_SECURITY_INTELLIGENCE_EXPORT))
         {
-          queue_report_for_export (global_current_report);
+          queue_integration_report_for_export (global_current_report);
         }
     }
   else if (rc == -1)

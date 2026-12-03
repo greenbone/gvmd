@@ -22,6 +22,7 @@
 #include "manage_sql_secinfo.h"
 #include "manage_sql_settings.h"
 #include "manage_sql_web_application_vts.h"
+#include "manage_sql_vt_tech_info.h"
 #include "sql.h"
 #include "utils.h"
 
@@ -96,16 +97,10 @@ void
 manage_db_remove (const gchar *);
 
 int
-manage_db_init (const gchar *);
-
-int
 manage_db_init_indexes (const gchar *);
 
 int
 manage_db_add_constraints (const gchar *);
-
-void
-create_web_application_vts_rebuild_tables ();
 
 static int
 sync_cert ();
@@ -2256,21 +2251,40 @@ update_cert_bund_advisories (int last_cert_update)
 /**
  * @brief Convert a CPE name from formatted string to URI and SQL quote it.
  *
+ * Preserve CPE wildcard escapes, escaped literal wildcards and percent signs
+ * while decoding other URI escapes for the stored name.
+ *
  * @param[in]  name        Name.
  * @param[in]  quote_func  Function for quoting.
  *
- * @return URI converted uoted name.
+ * @return Newly allocated, URI converted and SQL quoted name.
  */
 static gchar *
 fs_to_uri_convert_and_quote_cpe_name (const char *name,
-                                      gchar* (*quote_func)(const char*))
+                                      gchar *(*quote_func) (const char *) )
 {
   gchar *name_converted, *name_decoded, *name_tilde, *quoted_name;
+  GString *name_protected;
 
   name_converted = fs_cpe_to_uri_cpe (name);
-  name_decoded = g_uri_unescape_string (name_converted, NULL);
-  name_tilde = string_replace (name_decoded,
-                               "~", "%7E", "%7e", NULL);
+  name_protected = g_string_sized_new (strlen (name_converted));
+  for (const gchar *cursor = name_converted; *cursor; cursor++)
+    {
+      /* Add one escaping layer to CPE-sensitive sequences so URI decoding
+       * leaves them intact. Protect literal percent signs in the same pass
+       * to avoid turning text such as %2502 into an active wildcard. */
+      if (*cursor == '%'
+          && (strncmp (cursor, "%01", 3) == 0 || strncmp (cursor, "%02", 3) == 0
+              || g_ascii_strncasecmp (cursor, "%2a", 3) == 0
+              || g_ascii_strncasecmp (cursor, "%3f", 3) == 0
+              || strncmp (cursor, "%25", 3) == 0))
+        g_string_append (name_protected, "%25");
+      else
+        g_string_append_c (name_protected, *cursor);
+    }
+  name_decoded = g_uri_unescape_string (name_protected->str, NULL);
+  g_string_free (name_protected, TRUE);
+  name_tilde = string_replace (name_decoded, "~", "%7E", "%7e", NULL);
   g_free (name_decoded);
   g_free (name_converted);
   quoted_name = quote_func (name_tilde);
@@ -3709,8 +3723,8 @@ save_node (resource_t cve_id, const char *operator, gboolean negate)
 static void
 set_root_id (long int id, long int root_id)
 {
-  sql ("UPDATE scap2.cpe_match_nodes set root_id = %i"
-       " WHERE id = %i;",
+  sql ("UPDATE scap2.cpe_match_nodes set root_id = %li"
+       " WHERE id = %li;",
        root_id,
        id);
 }
@@ -3915,7 +3929,7 @@ handle_cve_references (resource_t cve_db_id, char *cve_id,
  * @param[out] config_operator Return of the operator joining the config nodes
  * @param[out] negate          Return whether the node selection is negated
  *
- * @return 0 on success, -1 on error
+ * @return 0 on success, 1 if this configuration should be skipped, -1 on error
  */
 static int
 get_cve_configuration_fields (cJSON* configuration_item,
@@ -3935,8 +3949,14 @@ get_cve_configuration_fields (cJSON* configuration_item,
 
   *config_operator = json_object_item_string (configuration_item,
                                               "operator");
-  if (*config_operator)
-    *negate = json_object_item_boolean (configuration_item, "negate", 0);
+  *negate = json_object_item_boolean (configuration_item, "negate", 0);
+  if (*config_operator == NULL && cJSON_GetArraySize (*nodes_array) > 1)
+    {
+      g_warning ("%s: Skipping multiple nodes without a configuration operator"
+                 " for %s.",
+                 __func__, cve_id);
+      return 1;
+    }
 
   return 0;
 }
@@ -4132,8 +4152,8 @@ handle_cve_configuration_node (resource_t cve_db_id,
     {
       *node_id_ptr = save_node (cve_db_id, node_operator, negate);
 
-      if (*node_id_ptr < 0)
-        *node_id_ptr = *node_id_ptr;
+      if (*root_id_ptr < 0)
+        *root_id_ptr = *node_id_ptr;
 
       set_root_id (*node_id_ptr, *root_id_ptr);
     }
@@ -4371,13 +4391,16 @@ handle_cve_configurations (resource_t cve_db_id,
       cJSON *nodes_array, *node_item;
       resource_t root_id;
       char *config_operator;
-      int negate;
+      int negate, fields_status;
 
-      if (get_cve_configuration_fields (configuration_item,
-                                        cve_id,
-                                        &nodes_array,
-                                        &config_operator,
-                                        &negate))
+      fields_status = get_cve_configuration_fields (configuration_item,
+                                                    cve_id,
+                                                    &nodes_array,
+                                                    &config_operator,
+                                                    &negate);
+      if (fields_status > 0)
+        continue;
+      if (fields_status < 0)
         {
           g_string_free (software, TRUE);
           g_hash_table_destroy (current_cve_hashed_cpes);
@@ -4522,6 +4545,7 @@ get_cve_json_fields (cJSON *vuln_item,
   *published_time = *modified_time = 0;
   *score_dbl = SEVERITY_MISSING;
   *configurations_array = *references_array = NULL;
+  *description_value = NULL;
 
   cve_json = cJSON_GetObjectItemCaseSensitive (vuln_item, "cve");
   if (!cJSON_IsObject (cve_json))
@@ -4681,7 +4705,7 @@ get_cve_json_fields (cJSON *vuln_item,
 static int
 handle_json_cve_item_inserts (cJSON *vuln_item)
 {
-  char *cve_id, *vector, *description_value;
+  char *cve_id, *vector, *description_value = NULL;
   time_t published_time, modified_time;
   double score_dbl;
   cJSON *configurations_array, *references_array;
@@ -4698,7 +4722,7 @@ handle_json_cve_item_inserts (cJSON *vuln_item)
                            &references_array))
     return -1;
 
-  char *quoted_description = sql_quote (description_value);
+  char *quoted_description = sql_quote (description_value ?: "");
 
   cve_db_id = sql_int64_0
          ("INSERT INTO scap2.cves"
@@ -6237,6 +6261,9 @@ manage_feed_timestamp (const gchar *name)
   else if (strcasecmp (name, "web_application_vts") == 0)
     g_file_get_contents (GVM_WEB_APPLICATION_VTS_DIR "/timestamp",
                          &timestamp, &len, &error);
+  else if (strcasecmp (name, "vt_tech_info") == 0)
+    g_file_get_contents (GVM_VT_TECH_INFO_DIR "/timestamp",
+                         &timestamp, &len, &error);
   else
     return -1;
 
@@ -6250,8 +6277,10 @@ manage_feed_timestamp (const gchar *name)
                      __func__,
                      name,
                      error->message);
+          g_error_free (error);
           return -1;
         }
+      g_error_free (error);
     }
   else
     {
@@ -6299,6 +6328,18 @@ secinfo_feed_version_status (const char *feed_type)
       if (manage_scap_loaded () == 0)
         return 2;
     }
+  else if (strcmp (feed_type, "vt_tech_info") == 0)
+    {
+      is_vts_subtype = TRUE;
+      if (gvm_file_exists (GVM_VT_TECH_INFO_DIR "/feed.xml") == FALSE)
+        {
+          g_debug ("vt-tech-info feed.xml not found in %s",
+                   GVM_VT_TECH_INFO_DIR);
+          return 0;
+        }
+      if (manage_vt_tech_info_loaded () == 0)
+        return 2;
+    }
   else if (strcmp (feed_type, "web_application_vts") == 0)
     {
       is_vts_subtype = TRUE;
@@ -6312,6 +6353,7 @@ secinfo_feed_version_status (const char *feed_type)
     }
 
   last_feed_update = manage_feed_timestamp (feed_type);
+
   if (last_feed_update == -1)
     return -1;
 
@@ -6331,6 +6373,7 @@ secinfo_feed_version_status (const char *feed_type)
                    "                 '-3');",
                    feed_type);
     }
+
   if (last_db_update == -3)
     return 3;
   else if (last_db_update < 0)
@@ -6409,7 +6452,9 @@ update_cert_timestamp ()
                      __func__,
                      error->message);
           stamp = time(NULL);
+          g_error_free (error);
         }
+      g_error_free (error);
     }
   else
     {
@@ -7298,25 +7343,25 @@ fail:
 /* Web Application VTs. */
 
 /**
- * @brief Ensure Web application VTs db is at the right version.
+ * @brief Ensure VTs db is at the right version.
  *
  * @return 0 success, -1 error.
  */
 int
-check_web_application_vts_db_version ()
+check_vts_db_version ()
 {
-  int db_version = manage_web_application_vts_db_version ();
+  int db_version = manage_vts_db_version ();
 
-  if (db_version < GVMD_WEB_APPLICATION_VTS_DATABASE_VERSION)
+  if (db_version < GVMD_VTS_DATABASE_VERSION)
     {
       int ret;
-      g_info ("Reinitialization of the Web Application VT tables necessary");
+      g_info ("Reinitialization of the VTs database necessary");
+
+      sql ("DROP SCHEMA vts CASCADE;");
 
       ret = manage_db_init ("vts");
       if (ret)
         return ret;
-
-      create_web_application_vts_rebuild_tables ();
 
       ret = update_web_application_vts (TRUE);
       if (ret)
@@ -7326,13 +7371,14 @@ check_web_application_vts_db_version ()
         update_zap_vt_severities_from_cves ();
 
       update_zap_vt_group_severity_scores ();
+      update_vt_tech_info (FALSE);
     }
-  else if (db_version > GVMD_WEB_APPLICATION_VTS_DATABASE_VERSION)
+  else if (db_version > GVMD_VTS_DATABASE_VERSION)
     {
-      g_warning ("%s: Web application VTs database version %d is newer than"
+      g_warning ("%s: VTs database version %d is newer than"
                  " supported version %d",
                  __func__, db_version,
-                 GVMD_WEB_APPLICATION_VTS_DATABASE_VERSION);
+                 GVMD_VTS_DATABASE_VERSION);
     }
   return 0;
 }
@@ -7400,23 +7446,6 @@ abort_web_application_vts_update ()
   if (manage_web_application_vts_loaded ())
     {
       update_web_application_vts_timestamp ();
-      sql ("DROP TABLE vts.web_application_vts_rebuild;");
-      sql ("DROP TABLE vts.web_application_vt_refs_rebuild;");
-    }
-  else
-    {
-      if (sql_int ("SELECT EXISTS"
-                   " (SELECT table_schema FROM"
-                   "  information_schema.tables"
-                   "  WHERE table_schema = 'vts'"
-                   "  AND table_name = 'web_application_vts_rebuild');"))
-        {
-          update_web_application_vts_timestamp ();
-          sql ("ALTER TABLE IF EXISTS vts.web_application_vts_rebuild"
-               " RENAME TO web_application_vts;");
-          sql ("ALTER TABLE IF EXISTS vts.web_application_vt_refs_rebuild"
-               " RENAME TO web_application_vt_refs;");
-        }
     }
 
   g_info ("%s: Updating Web Application VTs aborted", __func__);
@@ -7433,37 +7462,11 @@ update_web_application_vts_end ()
 
   update_web_application_vts_timestamp ();
 
-  /* Replace the real web_application_vts tables with the new ones. */
-
-  if (sql_int ("SELECT EXISTS (SELECT table_schema FROM"
-               "               information_schema.tables"
-               "               WHERE table_schema = 'vts'"
-               "               AND table_name = 'web_application_vts');"))
-    {
-      sql ("ALTER TABLE vts.web_application_vts"
-           " RENAME TO web_application_vts_old;");
-      sql ("ALTER TABLE vts.web_application_vt_refs"
-           " RENAME TO web_application_vt_refs_old;");
-
-      sql ("ALTER TABLE vts.web_application_vts_rebuild"
-           " RENAME TO web_application_vts;");
-      sql ("ALTER TABLE vts.web_application_vt_refs_rebuild"
-           " RENAME TO web_application_vt_refs;");
-
-      sql ("DROP TABLE vts.web_application_vts_old;");
-      sql ("DROP TABLE vts.web_application_vt_refs_old;");
-    }
-  else
-    {
-      sql ("ALTER TABLE vts.web_application_vts_rebuild"
-           " RENAME TO web_application_vts;");
-      sql ("ALTER TABLE vts.web_application_vt_refs_rebuild"
-           " RENAME TO web_application_vt_refs;");
-    }
-
   /* Analyze. */
 
   sql ("ANALYZE vts.web_application_vts;");
+
+  refresh_all_vts_table ();
 
   g_info ("%s: Updating Web Application VTs succeeded", __func__);
   setproctitle ("Syncing Web Application VTs: done");
@@ -7546,9 +7549,15 @@ update_web_application_vts (gboolean reset_db)
       return -1;
     }
 
-  create_web_application_vts_rebuild_tables ();
-
   /* Update into the new schema. */
+
+  if (feature_enabled (FEATURE_ID_WEB_APPLICATION_SCANNING) == FALSE)
+    {
+      g_debug ("%s: web application scanning disabled,"
+               " skipping metadata sync", __func__);
+      update_web_application_vts_end ();
+      return 0;
+    }
 
   g_debug ("%s: sync", __func__);
 
@@ -7595,6 +7604,262 @@ manage_sync_web_application_vts (sigset_t *sigmask_current)
                        sync_web_application_vts,
                        "Syncing Web Application VTs");
 }
+
+
+
+/* VT Technical Information */
+
+/**
+ * @brief Update timestamp in VT Technical Information db from feed timestamp.
+ */
+static void
+update_vt_tech_info_timestamp ()
+{
+  GError *error;
+  gchar *timestamp;
+  gsize len;
+  time_t stamp;
+
+  error = NULL;
+  g_file_get_contents (GVM_VT_TECH_INFO_DIR "/timestamp",
+                       &timestamp, &len, &error);
+  if (error)
+    {
+      if (error->code == G_FILE_ERROR_NOENT)
+        stamp = 0;
+      else
+        {
+          g_warning ("%s: Failed to get timestamp: %s",
+                     __func__,
+                     error->message);
+          stamp = time(NULL);
+        }
+    }
+  else
+    {
+      if (strlen (timestamp) < 8)
+        {
+          g_warning ("%s: Feed timestamp too short: %s",
+                     __func__,
+                     timestamp);
+          g_free (timestamp);
+          stamp = time(NULL);
+        }
+      else
+        {
+          timestamp[8] = '\0';
+          g_debug ("%s: parsing: %s", __func__, timestamp);
+          stamp = parse_feed_timestamp (timestamp);
+          g_free (timestamp);
+          if (stamp == 0)
+            stamp = time(NULL);
+        }
+    }
+
+  g_debug ("%s: setting last_vt_tech_info_update: %lld",
+           __func__, (long long) stamp);
+  sql ("INSERT INTO vts.meta (name, value)"
+       " VALUES ('last_vt_tech_info_update', '%lld')"
+       " ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value;",
+       (long long) stamp);
+}
+
+/**
+ * @brief Abort VT Technical Info update.
+ */
+static void
+abort_vt_tech_info_update ()
+{
+  if (manage_vt_tech_info_loaded ())
+    {
+      update_vt_tech_info_timestamp ();
+    }
+
+  g_info ("%s: Updating VT Technical Info aborted", __func__);
+  setproctitle ("Syncing VT Technical Info: aborted");
+}
+
+/**
+ * @brief Finish VT Technical Info update.
+ */
+static void
+update_vt_tech_info_end ()
+{
+  g_debug ("%s: update timestamp", __func__);
+
+  update_vt_tech_info_timestamp ();
+
+  /* Analyze. */
+
+  sql ("ANALYZE vts.vt_tech_info;");
+
+  refresh_all_vts_table ();
+
+  g_info ("%s: Updating VT Technical Info succeeded", __func__);
+  setproctitle ("Syncing VT Technical Info: done");
+}
+
+/**
+ * @brief Update all data in the VT Technical Info DB.
+ *
+ * @param[in]  reset_db  Whether to rebuild regardless of last_update.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+update_vt_tech_info (gboolean reset_db)
+{
+  if (reset_db)
+    g_warning ("%s: Full rebuild requested, resetting VT Technical Info db",
+               __func__);
+  else if (manage_vt_tech_info_loaded () == 0)
+    g_warning ("%s: No VT Technical Info db present,"
+               " rebuilding VT Technical Info db from scratch",
+               __func__);
+  else
+    {
+      int last_vt_tech_info_update;
+
+      last_vt_tech_info_update
+        = sql_int ("SELECT coalesce ((SELECT value"
+                   "                  FROM vts.meta"
+                   "                  WHERE name"
+                   "                    = 'last_vt_tech_info_update'),"
+                   "                 '-3');");
+      if (last_vt_tech_info_update == -3)
+        g_warning ("%s: VTs db missing last_vt_tech_info_update record,"
+                   " resetting VT Technical Info db",
+                   __func__);
+      else if (last_vt_tech_info_update < 0)
+        g_warning ("%s: Inconsistent data, resetting VT Technical Info db",
+                   __func__);
+      else
+        {
+          int last_feed_update;
+
+          last_feed_update = manage_feed_timestamp ("vt_tech_info");
+
+          if (last_feed_update == -1)
+            return -1;
+
+          if (last_vt_tech_info_update == last_feed_update)
+            {
+              setproctitle ("Syncing VT Technical Info: done");
+              return 0;
+            }
+
+          if (last_vt_tech_info_update > last_feed_update)
+            {
+              g_warning ("%s: last VT Technical Info update later than"
+                         " last feed update",
+                         __func__);
+              return -1;
+            }
+        }
+    }
+
+  /* Create a new schema, "vts". */
+
+  if (manage_db_init ("vts"))
+    {
+      g_warning ("%s: could not initialize VTs database schema",
+                 __func__);
+      return -1;
+    }
+
+  /* Update into the new schema. */
+
+  g_debug ("%s: sync", __func__);
+
+  g_info ("%s: Updating data from feed", __func__);
+
+  g_debug ("%s: secinfo_fast_init = %d", __func__, secinfo_fast_init);
+
+  g_debug ("%s: update VT technical descriptions", __func__);
+  setproctitle ("Syncing VT Technical Info: Technical Descriptions");
+
+  if (update_vt_tech_info_from_feed_files () == -1)
+    {
+      abort_vt_tech_info_update ();
+      return -1;
+    }
+
+  update_vt_tech_info_end ();
+  return 0;
+}
+
+/**
+ * @brief Sync the VT Technical Info DB.
+ *
+ * @return 0 success, -1 error.
+ */
+static int
+sync_vt_tech_info ()
+{
+  return update_vt_tech_info (FALSE);
+}
+
+/**
+ * @brief Sync the VT Technical Information DB.
+ *
+ * @param[in]  sigmask_current  Sigmask to restore in child.
+ *
+ * @return PID of the forked process handling the VT Technical Information sync,
+ *         -1 on error.
+ */
+pid_t
+manage_sync_vt_tech_info (sigset_t *sigmask_current)
+{
+  return sync_secinfo (sigmask_current,
+                       sync_vt_tech_info,
+                       "Syncing VT Technical Information");
+}
+
+
+/* All VTs */
+
+/**
+ * @brief Refresh the "all VTs" table.
+ */
+void
+refresh_all_vts_table ()
+{
+  g_info ("Refreshing all_vts table...");
+
+  sql_begin_immediate ();
+
+  sql ("TRUNCATE vts.all_vts;");
+
+  sql ("INSERT INTO vts.all_vts ("
+       "  oid, uuid, name, family, cvss_base, cve,"
+       "  summary, impact, solution_type, solution, detection,"
+       "  insight, affected, tag, type, type_metadata"
+       " )"
+       " SELECT"
+       "  oid, uuid, name, family, cvss_base, cve,"
+       "  summary, impact, solution_type, solution, detection,"
+       "  insight, affected, tag, 'nvt', ''"
+       " FROM nvts;");
+
+  if (manage_web_application_vts_loaded ())
+    {
+      sql ("INSERT INTO vts.all_vts ("
+           "  oid, uuid, name, family, cvss_base, cve,"
+           "  summary, impact, solution_type, solution, detection,"
+           "  insight, affected, tag, type, type_metadata"
+           " )"
+           " SELECT"
+           "  uuid, uuid, name, '', severity, '',"
+           "  description, '', '', solution, '',"
+           "  '', '', '', type, type_metadata"
+           " FROM vts.web_application_vts;");
+    }
+
+  sql_commit ();
+
+  g_info ("Finished all_vts table refresh");
+}
+
 
 
 /* Command line options. */

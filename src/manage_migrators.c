@@ -4196,6 +4196,120 @@ migrate_279_to_280 ()
   return 0;
 }
 
+/**
+ * @brief Migrate the database from version 280 to version 281.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+migrate_280_to_281 ()
+{
+  sql_begin_immediate ();
+
+  /* Ensure that the database is currently version 280. */
+
+  if (manage_db_version () != 280)
+    {
+      sql_rollback ();
+      return -1;
+    }
+
+  /* Rename the report integration exports table. */
+
+  sql ("ALTER TABLE IF EXISTS report_exports"
+       " RENAME TO integration_report_exports;");
+
+  /* Rename the associated indexes. */
+
+  sql ("ALTER INDEX IF EXISTS report_exports_by_report_id"
+       " RENAME TO integration_report_exports_by_report_id;");
+
+  sql ("ALTER INDEX IF EXISTS"
+       " report_exports_by_status_retry_count_retry_time"
+       " RENAME TO"
+       " integration_report_exports_by_status_retry_count_retry_time;");
+
+  /* Set the database version to 281. */
+
+  set_db_version (281);
+
+  sql_commit ();
+
+  return 0;
+}
+
+/**
+ * @brief Migrate the database from version 281 to version 282.
+ *
+ * Add OS information to agents and max_delay_seconds to agent groups.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+migrate_281_to_282 ()
+{
+  sql_begin_immediate ();
+
+  /* Ensure that the database is currently version 281. */
+  if (manage_db_version () != 281)
+    {
+      sql_rollback ();
+      return -1;
+    }
+
+  /* Add OS information to agents. */
+  sql ("ALTER TABLE IF EXISTS agents"
+       " ADD COLUMN IF NOT EXISTS os_cpe TEXT;");
+
+  sql ("ALTER TABLE IF EXISTS agents"
+       " ADD COLUMN IF NOT EXISTS os_status TEXT;");
+
+  /* Add max_delay_seconds to agent groups. */
+  sql ("ALTER TABLE IF EXISTS agent_groups"
+       " ADD COLUMN IF NOT EXISTS max_delay_seconds INTEGER NOT NULL DEFAULT 0;");
+
+  sql ("ALTER TABLE IF EXISTS agent_groups_trash"
+       " ADD COLUMN IF NOT EXISTS max_delay_seconds INTEGER NOT NULL DEFAULT 0;");
+
+  /* Set the database version to 282. */
+  set_db_version (282);
+
+  sql_commit ();
+
+  return 0;
+}
+
+/**
+ * @brief Migrate the database from version 282 to version 283.
+ *
+ * Add a source to active and trashed targets. Existing targets are manual.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+migrate_282_to_283 ()
+{
+  sql_begin_immediate ();
+
+  if (manage_db_version () != 282)
+    {
+      sql_rollback ();
+      return -1;
+    }
+
+  sql ("ALTER TABLE targets"
+       " ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';");
+
+  sql ("ALTER TABLE targets_trash"
+       " ADD COLUMN IF NOT EXISTS source text NOT NULL DEFAULT 'manual';");
+
+  set_db_version (283);
+
+  sql_commit ();
+
+  return 0;
+}
+
 #undef UPDATE_DASHBOARD_SETTINGS
 
 /**
@@ -4282,6 +4396,9 @@ static migrator_t database_migrators[] = {
   {278, migrate_277_to_278},
   {279, migrate_278_to_279},
   {280, migrate_279_to_280},
+  {281, migrate_280_to_281},
+  {282, migrate_281_to_282},
+  {283, migrate_282_to_283},
   /* End marker. */
   {-1, NULL}};
 
@@ -4340,7 +4457,7 @@ migrate_is_available (int old_version, int new_version)
  * @brief Check version and migrate of a specific SecInfo database.
  *
  * @param[in]  type_name   Name of the database type.
- * @param[in]  type        Type of the database (for gvm_migrate_secinfo).
+ * @param[in]  schema      Database schema (for gvm_migrate_secinfo).
  * @param[in]  get_old_version  Function to get the old version.
  * @param[in]  get_new_version  Function to get the new version.
  * @param[out] is_current_ret   Set to 1 if DB version is already current.
@@ -4350,7 +4467,7 @@ migrate_is_available (int old_version, int new_version)
  */
 static int
 check_secinfo_migration (const char *type_name,
-                         int type,
+                         secinfo_schema_t schema,
                          int get_old_version (),
                          int get_new_version (),
                          int *is_current_ret)
@@ -4378,7 +4495,7 @@ check_secinfo_migration (const char *type_name,
   else
     {
       g_message ("Migrating %s database", type_name);
-      switch (gvm_migrate_secinfo (type))
+      switch (gvm_migrate_secinfo (schema))
         {
         case 0:
           g_message ("%s database migrated successfully", type_name);
@@ -4487,7 +4604,7 @@ manage_migrate (GSList *log_config, const db_conn_info_t *database)
   /* Migrate SCAP, CERT and VT databases */
 
   ret = check_secinfo_migration ("SCAP",
-                                 SCAP_FEED,
+                                 SECINFO_SCHEMA_SCAP,
                                  manage_scap_db_version,
                                  manage_scap_db_supported_version,
                                  &scap_version_current);
@@ -4497,7 +4614,7 @@ manage_migrate (GSList *log_config, const db_conn_info_t *database)
     return -11;
 
   ret = check_secinfo_migration ("CERT",
-                                 CERT_FEED,
+                                 SECINFO_SCHEMA_CERT,
                                  manage_cert_db_version,
                                  manage_cert_db_supported_version,
                                  &cert_version_current);
@@ -4507,10 +4624,10 @@ manage_migrate (GSList *log_config, const db_conn_info_t *database)
     return -12;
 
   ret = check_secinfo_migration (
-                "Web Application VTs",
-                WEB_APPLICATION_VTS_FEED,
-                manage_web_application_vts_db_version,
-                manage_web_application_vts_db_supported_version,
+                "VTs",
+                SECINFO_SCHEMA_VTS,
+                manage_vts_db_version,
+                manage_vts_db_supported_version,
                 &web_application_vts_current);
       if (ret > 0)
         return 13;

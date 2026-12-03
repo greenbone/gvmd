@@ -91,15 +91,19 @@
 #include "debug_utils.h"
 #include "ipc.h"
 #include "manage.h"
+#include "manage_active_directory.h"
 #include "manage_secinfo.h"
 #include "manage_authentication.h"
 #include "manage_nvts.h"
-#include "manage_report_export_scheduler.h"
+#include "manage_integration_report_export_scheduler.h"
+#include "manage_oci_image_targets.h"
 #include "manage_runtime_flags.h"
 #include "manage_roles.h"
+#include "manage_scan_cluster.h"
 #include "manage_scan_queue.h"
 #include "manage_scanner_relays.h"
 #include "manage_settings.h"
+#include "manage_sql_secinfo.h"
 #include "manage_targets.h"
 #include "manage_users.h"
 #include "gmpd.h"
@@ -1263,11 +1267,13 @@ fork_update_nvt_cache (pid_t *child_pid_out)
   if (sigemptyset (&sigmask_all))
     {
       g_critical ("%s: Error emptying signal set", __func__);
+      update_in_progress = 0;
       return -1;
     }
   if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
     {
       g_critical ("%s: Error setting signal mask", __func__);
+      update_in_progress = 0;
       return -1;
     }
 
@@ -1326,6 +1332,7 @@ fork_update_nvt_cache (pid_t *child_pid_out)
         reinit_manage_process ();
         manage_session_init (current_credentials.uuid);
         manage_discovery_nvts ();
+        refresh_all_vts_table ();
 
         /* Exit. */
 
@@ -1546,12 +1553,12 @@ fork_queued_task_actions ()
 }
 
 /**
- * @brief  Fork process for handling the report export scheduling
+ * @brief  Fork process for handling the  integration report export scheduling
  *
  * @return 0 on success, -1 on error
  */
-int
-fork_report_export_scheduler ()
+static int
+fork_integration_report_export_scheduler ()
 {
   int pid;
   sigset_t sigmask_all, sigmask_current;
@@ -1574,7 +1581,7 @@ fork_report_export_scheduler ()
     case 0:
       /* Child */
       init_sentry ();
-      setproctitle ("Exporting reports");
+      setproctitle ("Exporting integration reports");
 
       if (sigmask_normal)
         pthread_sigmask (SIG_SETMASK, sigmask_normal, NULL);
@@ -1597,8 +1604,8 @@ fork_report_export_scheduler ()
           manager_socket_2 = -1;
         }
 
-      /* Run report export scheduler */
-      manage_report_export_scheduler ();
+      /* Run integration report export scheduler */
+      manage_integration_report_export_scheduler ();
 
       cleanup_manage_process (FALSE);
       gvm_close_sentry ();
@@ -1618,6 +1625,134 @@ fork_report_export_scheduler ()
     }
 }
 
+/**
+ * @brief Fork a worker process for a report export.
+ *
+ * @param[in] report_export  Report export to process.
+ *
+ * @return 0 on success, -1 on failure.
+ */
+static int
+fork_report_export_worker (report_export_t report_export)
+{
+  int pid;
+
+  pid = fork_with_handlers ();
+
+  switch (pid)
+    {
+    case 0:
+      {
+        int ret;
+
+        /* Child */
+        init_sentry ();
+        setproctitle ("Exporting report");
+
+        cleanup_manage_process (FALSE);
+        init_manage_process (&database);
+
+        if (manager_socket > -1)
+          {
+            close (manager_socket);
+            manager_socket = -1;
+          }
+
+        if (manager_socket_2 > -1)
+          {
+            close (manager_socket_2);
+            manager_socket_2 = -1;
+          }
+
+        if (manage_start_report_export (report_export, getpid ()))
+          ret = -1;
+        else
+          ret = process_report_export (report_export);
+
+        cleanup_manage_process (FALSE);
+        gvm_close_sentry ();
+
+        exit (ret == 0 ? EXIT_SUCCESS : EXIT_FAILURE);
+      }
+
+    case -1:
+      g_warning ("%s: fork: %s",
+                 __func__,
+                 strerror (errno));
+      return -1;
+
+    default:
+      g_debug ("%s: forked report export worker %i for export %lld",
+               __func__,
+               pid,
+               report_export);
+      return 0;
+    }
+}
+
+/**
+ * @brief Start workers for pending report exports.
+ *
+ * @return 0 on success, -1 on failure.
+ */
+static int
+run_pending_report_exports (void)
+{
+  iterator_t iterator;
+  get_data_t get = {0};
+  int worker_count;
+
+  cleanup_manage_process (FALSE);
+  init_manage_process (&database);
+
+  reset_stale_report_exports (REPORT_EXPORT_MAX_RETRIES,
+                              REPORT_EXPORT_STALE_TIMEOUT_SECONDS);
+
+  worker_count = report_export_worker_pid_count ();
+
+  if (worker_count >= REPORT_EXPORT_MAX_WORKERS)
+    {
+      g_debug ("%s: report export worker limit reached (%d/%d)",
+               __func__,
+               worker_count,
+               REPORT_EXPORT_MAX_WORKERS);
+      return 0;
+    }
+
+  if (init_report_export_iterator_pending (&iterator,
+                                           &get,
+                                           REPORT_EXPORT_MAX_RETRIES))
+    {
+      g_warning ("%s: failed to initialize pending report export iterator",
+                 __func__);
+      return -1;
+    }
+
+  while (next (&iterator))
+    {
+      report_export_t report_export;
+
+      if (worker_count >= REPORT_EXPORT_MAX_WORKERS)
+        break;
+
+      report_export = get_iterator_resource (&iterator);
+
+      if (fork_report_export_worker (report_export))
+        {
+          g_warning ("%s: failed to start worker for report export %lld",
+                     __func__,
+                     report_export);
+        }
+      else
+        {
+          worker_count++;
+        }
+    }
+
+  cleanup_iterator (&iterator);
+
+  return 0;
+}
 
 #if ENABLE_AGENTS
 /**
@@ -1644,12 +1779,14 @@ fork_agents_sync ()
   if (sigemptyset (&sigmask_all))
     {
       g_critical ("%s: Error emptying signal set", __func__);
+      agent_sync_in_progress = FALSE;
       return -1;
     }
 
   if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
     {
       g_critical ("%s: Error setting signal mask", __func__);
+      agent_sync_in_progress = FALSE;
       return -1;
     }
 
@@ -1746,12 +1883,14 @@ fork_asset_snapshot_delete_stale ()
   if (sigemptyset (&sigmask_all))
     {
       g_critical ("%s: Error emptying signal set", __func__);
+      asset_snapshot_delete_in_progress = FALSE;
       return -1;
     }
 
   if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
     {
       g_critical ("%s: Error setting signal mask", __func__);
+      asset_snapshot_delete_in_progress = FALSE;
       return -1;
     }
 
@@ -1808,16 +1947,281 @@ fork_asset_snapshot_delete_stale ()
 }
 
 /**
+ * @brief Forks a process for handling the scheduling of report exports.
+ *
+ * @return 0 on success, 1 if already in progress, -1 on error.
+ */
+static int
+fork_report_export_scheduler ()
+{
+  int pid;
+  sigset_t sigmask_all, sigmask_current;
+
+  if (sigemptyset (&sigmask_all))
+    {
+      g_critical ("%s: Error emptying signal set", __func__);
+      return -1;
+    }
+
+  if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
+    {
+      g_critical ("%s: Error setting signal mask", __func__);
+      return -1;
+    }
+
+  pid = fork_with_handlers ();
+
+  switch (pid)
+    {
+    case 0:
+      init_sentry ();
+      setproctitle ("Scheduling report exports");
+
+      if (sigmask_normal)
+        pthread_sigmask (SIG_SETMASK, sigmask_normal, NULL);
+      else
+        pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL);
+
+      cleanup_manage_process (FALSE);
+      init_manage_process (&database);
+
+      if (manager_socket > -1)
+        {
+          close (manager_socket);
+          manager_socket = -1;
+        }
+
+      if (manager_socket_2 > -1)
+        {
+          close (manager_socket_2);
+          manager_socket_2 = -1;
+        }
+
+      run_pending_report_exports ();
+
+      cleanup_manage_process (FALSE);
+      gvm_close_sentry ();
+      exit (EXIT_SUCCESS);
+
+    case -1:
+      g_warning ("%s: fork: %s", __func__, strerror (errno));
+
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+
+      return -1;
+
+    default:
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+
+      return 0;
+    }
+}
+
+/**
+ * @brief Forks a process to cleanup old report exports.
+ *
+ * @return 0 on success, 1 if already in progress, -1 on error.
+ */
+static int
+fork_cleanup_old_report_exports ()
+{
+  int pid;
+  sigset_t sigmask_all, sigmask_current;
+
+  static gboolean in_progress = FALSE;
+
+  if (in_progress)
+    {
+      g_debug (
+        "%s: Cleaning old report exports skipped"
+        " because one is already in progress",
+        __func__);
+      return 1;
+    }
+
+  in_progress = TRUE;
+
+  if (sigemptyset (&sigmask_all))
+    {
+      g_critical ("%s: Error emptying signal set", __func__);
+      in_progress = FALSE;
+      return -1;
+    }
+
+  if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
+    {
+      g_critical ("%s: Error setting signal mask", __func__);
+      in_progress = FALSE;
+      return -1;
+    }
+
+  pid = fork_with_handlers ();
+  switch (pid)
+    {
+    case 0:
+      /* Child */
+      init_sentry ();
+      setproctitle ("Cleaning up old report exports");
+
+      if (sigmask_normal)
+        pthread_sigmask (SIG_SETMASK, sigmask_normal, NULL);
+      else
+        pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL);
+
+      cleanup_manage_process (FALSE);
+
+      init_manage_process (&database);
+
+      if (manager_socket > -1)
+        {
+          close (manager_socket);
+          manager_socket = -1;
+        }
+
+      if (manager_socket_2 > -1)
+        {
+          close (manager_socket_2);
+          manager_socket_2 = -1;
+        }
+
+    /* Cleaning old report exports regarding REPORT_EXPORT_RETENTION_SECONDS */
+      manage_cleanup_old_report_exports (REPORT_EXPORT_RETENTION_SECONDS);
+
+      cleanup_manage_process (FALSE);
+      gvm_close_sentry ();
+      exit (EXIT_SUCCESS);
+
+    case -1:
+      g_warning ("%s: fork: %s", __func__, strerror (errno));
+      in_progress = FALSE;
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return -1;
+
+    default:
+      g_debug ("%s: %i forked %i", __func__, getpid (), pid);
+      in_progress = FALSE;
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return 0;
+    }
+}
+
+
+/**
+ * @brief Forks a process to handle cancel-requested report exports.
+ *
+ * @return 0 on success, 1 if already in progress, -1 on error.
+ */
+static int
+fork_process_cancel_requested_report_exports ()
+{
+  int pid;
+  sigset_t sigmask_all, sigmask_current;
+
+  static gboolean in_progress = FALSE;
+
+  if (in_progress)
+    {
+      g_debug (
+        "%s: Processing cancel-requested report exports skipped"
+        " because one is already in progress",
+        __func__);
+      return 1;
+    }
+
+  in_progress = TRUE;
+
+  if (sigemptyset (&sigmask_all))
+    {
+      g_critical ("%s: Error emptying signal set", __func__);
+      in_progress = FALSE;
+      return -1;
+    }
+
+  if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
+    {
+      g_critical ("%s: Error setting signal mask", __func__);
+      in_progress = FALSE;
+      return -1;
+    }
+
+  pid = fork_with_handlers ();
+  switch (pid)
+    {
+    case 0:
+      /* Child */
+      init_sentry ();
+      setproctitle ("Processing cancel-requested report exports");
+
+      if (sigmask_normal)
+        pthread_sigmask (SIG_SETMASK, sigmask_normal, NULL);
+      else
+        pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL);
+
+      cleanup_manage_process (FALSE);
+
+      init_manage_process (&database);
+
+      if (manager_socket > -1)
+        {
+          close (manager_socket);
+          manager_socket = -1;
+        }
+
+      if (manager_socket_2 > -1)
+        {
+          close (manager_socket_2);
+          manager_socket_2 = -1;
+        }
+
+    /*
+     * Processing cancel-requested report exports regarding
+     * REPORT_EXPORT_CANCEL_TIMEOUT_SECONDS
+     */
+      manage_process_cancel_requested_report_exports (
+        REPORT_EXPORT_CANCEL_TIMEOUT_SECONDS);
+
+      cleanup_manage_process (FALSE);
+      gvm_close_sentry ();
+      exit (EXIT_SUCCESS);
+
+    case -1:
+      g_warning ("%s: fork: %s", __func__, strerror (errno));
+      in_progress = FALSE;
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return -1;
+
+    default:
+      g_debug ("%s: %i forked %i", __func__, getpid (), pid);
+      in_progress = FALSE;
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return 0;
+    }
+}
+
+/**
  * @brief Periodic timestamps for background jobs in the main loop.
  */
 typedef struct
 {
   time_t last_feed_sync;   ///< Last time the feed sync was executed.
   time_t last_queue;       ///< Last time queued task actions were executed.
-  time_t last_report_export; ///< Last time report export was executed
+  time_t last_integration_report_export; ///< Last time integration report export
+                                         ///  was executed
   time_t last_agents_sync; ///< Last time the agents sync was executed.
   time_t last_asset_snapshot_stale_delete; ///< Last time the delete
                                            ///  asset snapshots was executed.
+  time_t last_report_export; ///< Last time the report export was executed.
+  time_t last_cleanup_old_report_export; ///< Last time old report exports
+                                         ///  cleanup was executed.
+  time_t last_process_cancel_requested_report_export; ///< Last time cancel
+                                                      /// requested report
+                                                      /// exports was executed.
 } periodic_times_t;
 
 /**
@@ -1889,11 +2293,16 @@ run_schedule (time_t* last_schedule, sigset_t* sigmask_current)
 static void
 run_feed_sync (periodic_times_t *t)
 {
+  int ret;
   time_t now = time (NULL);
+
   if (!time_to_run (t->last_feed_sync, SCHEDULE_PERIOD, now))
     return;
-  fork_feed_sync ();
-  set_last_run_time (&t->last_feed_sync, time (NULL));
+
+  ret = fork_feed_sync ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_feed_sync, time (NULL));
 }
 
 /**
@@ -1904,15 +2313,25 @@ run_feed_sync (periodic_times_t *t)
 static void
 run_queue (periodic_times_t *t)
 {
+  int ret;
   time_t now = time (NULL);
+
   if (!time_to_run (t->last_queue, QUEUE_PERIOD, now))
     return;
-  fork_queued_task_actions ();
-  set_last_run_time (&t->last_queue, time (NULL));
+
+  ret = fork_queued_task_actions ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_queue, time (NULL));
 }
 
+/**
+ * @brief Run integration report export if due; updates last timestamp when executed.
+ *
+ * @param t [in,out] Periodic timestamps; updates t->last_report_export on run.
+ */
 static void
-run_report_export (periodic_times_t *t)
+run_integration_report_export (periodic_times_t *t)
 {
   if (!feature_enabled (FEATURE_ID_SECURITY_INTELLIGENCE_EXPORT))
     {
@@ -1922,12 +2341,16 @@ run_report_export (periodic_times_t *t)
       return;
     }
 
+  int ret;
   time_t now = time (NULL);
-  if (!time_to_run (t->last_report_export, REPORT_EXPORT_PERIOD, now))
+
+  if (!time_to_run (t->last_integration_report_export, INTEGRATION_REPORT_EXPORT_PERIOD, now))
     return;
 
-  fork_report_export_scheduler();
-  set_last_run_time (&t->last_report_export, time (NULL));
+  ret = fork_integration_report_export_scheduler();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_integration_report_export, time (NULL));
 }
 
 /**
@@ -1945,11 +2368,17 @@ run_agents_sync (periodic_times_t *t)
               __func__);
       return;
     }
+
+  int ret;
   time_t now = time (NULL);
+
   if (!time_to_run (t->last_agents_sync, AGENT_SYNC_SCHEDULE_PERIOD, now))
     return;
-  fork_agents_sync ();
-  set_last_run_time (&t->last_agents_sync, time (NULL));
+
+  ret = fork_agents_sync ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_agents_sync, time (NULL));
 #else
   (void)t;
 #endif
@@ -1963,12 +2392,80 @@ run_agents_sync (periodic_times_t *t)
 static void
 run_asset_snapshot_delete_stale (periodic_times_t *t)
 {
+  int ret;
   time_t now = time (NULL);
+
   if (!time_to_run (t->last_asset_snapshot_stale_delete,
                     ASSET_SNAPSHOT_STALE_DELETE_PERIOD, now))
     return;
-  fork_asset_snapshot_delete_stale ();
-  set_last_run_time (&t->last_asset_snapshot_stale_delete, time (NULL));
+
+  ret = fork_asset_snapshot_delete_stale ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_asset_snapshot_stale_delete, time (NULL));
+}
+
+/**
+ * @brief Run to export reports.
+ *
+ * @param[in,out] t   Periodic timestamps; updates t->last_ on run.
+ */
+static void
+run_report_exports (periodic_times_t *t)
+{
+  int ret = 0;
+  time_t now = time (NULL);
+
+  if (!time_to_run (t->last_report_export,
+                    REPORT_EXPORT_PERIOD, now))
+    return;
+
+  ret = fork_report_export_scheduler ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_report_export, time (NULL));
+}
+
+/**
+ * @brief Run to clean up old report exports.
+ *
+ * @param[in,out] t   Periodic timestamps; updates t->last_ on run.
+ */
+static void
+run_cleanup_old_report_exports (periodic_times_t *t)
+{
+  int ret;
+  time_t now = time (NULL);
+
+  if (!time_to_run (t->last_cleanup_old_report_export,
+                    REPORT_EXPORT_CLEANUP_PERIOD, now))
+    return;
+
+  ret = fork_cleanup_old_report_exports ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_cleanup_old_report_export, time (NULL));
+}
+
+/**
+ * @brief Run to process cancel-requested report exports.
+ *
+ * @param[in,out] t   Periodic timestamps; updates t->last_ on run.
+ */
+static void
+run_process_cancel_requested_report_exports (periodic_times_t *t)
+{
+  int ret;
+  time_t now = time (NULL);
+
+  if (!time_to_run (t->last_process_cancel_requested_report_export,
+                    REPORT_EXPORT_CANCEL_PERIOD, now))
+    return;
+
+  ret = fork_process_cancel_requested_report_exports ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_process_cancel_requested_report_export, time (NULL));
 }
 
 /**
@@ -1982,8 +2479,11 @@ run_periodic_block (periodic_times_t *t)
   run_feed_sync (t);
   run_agents_sync (t);
   run_queue (t);
-  run_report_export (t);
+  run_integration_report_export (t);
   run_asset_snapshot_delete_stale (t);
+  run_report_exports (t);
+  run_cleanup_old_report_exports (t);
+  run_process_cancel_requested_report_exports (t);
 }
 
 /**
@@ -2704,6 +3204,7 @@ gvmd (int argc, char** argv, char *env[])
   static gboolean foreground = FALSE;
   static gboolean print_version = FALSE;
   static int max_ips_per_target = MANAGE_MAX_HOSTS;
+  static int max_images_per_oci_target = MANAGE_MAX_OCI_IMAGES;
   static int max_email_attachment_size = 0;
   static int max_email_include_size = 0;
   static int max_email_message_size = 0;
@@ -3008,6 +3509,11 @@ gvmd (int argc, char** argv, char *env[])
           &max_ips_per_target,
           "Maximum number of IPs per target.",
           "<number>" },
+        { "max-images-per-oci-target", '\0', 0, G_OPTION_ARG_INT,
+          &max_images_per_oci_target,
+          "Maximum number of images per OCI target."
+          " Default: "G_STRINGIFY (MANAGE_MAX_OCI_IMAGES),
+          "<number>" },
         { "mem-wait-retries", '\0', 0, G_OPTION_ARG_INT,
           &mem_wait_retries,
           "How often to try waiting for available memory. Default: 30."
@@ -3284,6 +3790,11 @@ gvmd (int argc, char** argv, char *env[])
   /* Initialize runtime flags */
   runtime_flags_init ();
 
+#if ENABLE_AD_INTEGRATION
+  /* Validate AD policy regardless of the runtime feature flag. */
+  load_active_directory_config ();
+#endif
+
   /* Handle --version option */
   if (print_version)
     {
@@ -3321,6 +3832,9 @@ gvmd (int argc, char** argv, char *env[])
 #endif
 #if ENABLE_WEB_APPLICATION_SCANNING == 1
       printf ("Web application scanning is enabled\n");
+#endif
+#if ENABLE_AD_INTEGRATION == 1
+      printf ("AD integration is enabled\n");
 #endif
       printf ("Copyright (C) 2009-2026 Greenbone AG\n");
       printf ("License: AGPL-3.0-or-later\n");
@@ -3701,6 +4215,19 @@ gvmd (int argc, char** argv, char *env[])
 #if ENABLE_JWT_AUTH
   if (feature_enabled (FEATURE_ID_JWT_AUTH))
     load_authentication_config ();
+#endif
+
+  /* Setup agent inventory authentication */
+#if ENABLE_AGENTS
+  if (feature_enabled (FEATURE_ID_AGENTS))
+    load_agent_inventory_authentication_config ();
+#endif
+
+  /* Load connection settings without disabling connection-free actions on
+   * configuration failure. The loader emits the relevant diagnostics. */
+#if ENABLE_SCAN_CLUSTER
+  if (feature_enabled (FEATURE_ID_SCAN_CLUSTER))
+    load_scan_cluster_config ();
 #endif
 
   /* Handle non-migrate options.
@@ -4272,7 +4799,7 @@ gvmd (int argc, char** argv, char *env[])
 
   switch (init_gmpd (log_config, &database, max_ips_per_target,
                      max_email_attachment_size, max_email_include_size,
-                     max_email_message_size,
+                     max_email_message_size, max_images_per_oci_target,
                      fork_connection_for_event, 0))
     {
       case 0:
@@ -4302,6 +4829,16 @@ gvmd (int argc, char** argv, char *env[])
                     __func__,
                     MANAGE_ABSOLUTE_MAX_IPS_PER_TARGET,
                     max_ips_per_target);
+        log_config_free ();
+        gvm_close_sentry ();
+        exit (EXIT_FAILURE);
+        break;
+      case -6:
+        g_critical ("%s: --max-images-per-oci-target out of range"
+                    " (min=1, max=%i, requested=%i)",
+                    __func__,
+                    MANAGE_ABSOLUTE_MAX_OCI_IMAGES,
+                    max_images_per_oci_target);
         log_config_free ();
         gvm_close_sentry ();
         exit (EXIT_FAILURE);
@@ -4462,6 +4999,9 @@ gvmd (int argc, char** argv, char *env[])
       gvm_close_sentry ();
       exit (EXIT_FAILURE);
     }
+
+  /* Recover report exports left active by the previous gvmd instance. */
+  recover_report_exports (REPORT_EXPORT_MAX_RETRIES);
 
   /* Load discovery OID cache once in the parent, before forking children. */
   nvts_discovery_oid_cache_reload ();

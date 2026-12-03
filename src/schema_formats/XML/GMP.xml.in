@@ -14,6 +14,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
   <!-- Types. -->
 
+  @IF_ENABLE_AD_INTEGRATION@
+  <type>
+    <name>ad_search_scope</name>
+    <summary>The scope of an Active Directory search</summary>
+    <pattern>
+      xsd:token { pattern = "base|onelevel|subtree" }
+    </pattern>
+  </type>
+  <type>
+    <name>ad_object_type</name>
+    <summary>An Active Directory object type</summary>
+    <pattern>xsd:token { pattern = "ou|container|computer|group" }</pattern>
+  </type>
+  @ENDIF_ENABLE_AD_INTEGRATION@
   <type>
     <name>alive_test</name>
     <summary>An alive test</summary>
@@ -592,21 +606,26 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <required>1</required>
       </attrib>
       <e>name</e>
-      <e>creation_time</e>
-      <e>modification_time</e>
-      <e>category</e>
-      <e>family</e>
-      <e>cvss_base</e>
-      <e>severities</e>
-      <e>qod</e>
-      <e>refs</e>
-      <e>tags</e>
-      <e>preference_count</e>
-      <e>timeout</e>
-      <e>default_timeout</e>
-      <e>solution</e>
-      <o><e>epss</e></o>
-      <e>preferences</e>
+      <o>
+        <g>
+          <e>creation_time</e>
+          <e>modification_time</e>
+          <e>category</e>
+          <e>family</e>
+          <e>cvss_base</e>
+          <e>severities</e>
+          <e>qod</e>
+          <e>refs</e>
+          <e>tags</e>
+          <e>discovery</e>
+          <o><e>preference_count</e></o>
+          <o><e>timeout</e></o>
+          <o><e>default_timeout</e></o>
+          <e>solution</e>
+          <o><e>epss</e></o>
+          <o><e>preferences</e></o>
+        </g>
+      </o>
     </pattern>
     <ele>
       <name>name</name>
@@ -627,6 +646,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <name>category</name>
       <summary>Category of the vulnerability test</summary>
       <pattern><t>integer</t></pattern>
+      <description>
+        <p>0: init</p>
+        <p>1: scanner</p>
+        <p>2: settings</p>
+        <p>3: infos</p>
+        <p>4: attack</p>
+        <p>5: mixed</p>
+        <p>6: destructive attack</p>
+        <p>7: denial</p>
+        <p>8: kill host</p>
+        <p>9: flood</p>
+        <p>10: end</p>
+        <p>11: unknown</p>
+      </description>
     </ele>
     <ele>
       <name>family</name>
@@ -645,31 +678,74 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     </ele>
     <ele>
       <name>qod</name>
-      <summary>Quality of Detection</summary>
+      <summary>The quality of detection (QoD) of the NVT</summary>
       <pattern>
         <e>value</e>
         <e>type</e>
       </pattern>
       <ele>
         <name>value</name>
-        <summary>The value of the QoD</summary>
+        <summary>The numeric QoD value</summary>
         <pattern><t>integer</t></pattern>
       </ele>
       <ele>
         <name>type</name>
-        <summary>The type of the QoD</summary>
-        <pattern><t>name</t></pattern>
+        <summary>The QoD type</summary>
+        <pattern>text</pattern>
       </ele>
     </ele>
     <ele>
       <name>refs</name>
-      <summary>List of references of the vulnerability test</summary>
-      <pattern><any><e>ref</e></any></pattern>
+      <summary>List of references of various types for this vulnerability test</summary>
+      <pattern>
+        <any><e>ref</e></any>
+        <o><e>warning</e></o>
+      </pattern>
+      <ele>
+        <name>ref</name>
+        <summary>A reference</summary>
+        <pattern>
+          <attrib>
+            <name>id</name>
+            <summary>ID of the reference</summary>
+            <type>text</type>
+          </attrib>
+          <attrib>
+            <name>type</name>
+            <summary>Type of the reference, for example "cve", "dfn-cert", "cert-bund"</summary>
+            <type>text</type>
+          </attrib>
+        </pattern>
+      </ele>
+      <ele>
+        <name>warning</name>
+        <summary>A warning message, e.g. when the CERT database is not available</summary>
+        <pattern>
+          text
+        </pattern>
+      </ele>
     </ele>
     <ele>
       <name>tags</name>
       <summary>Additional information about vulnerability test in pipe-separated syntax</summary>
       <pattern><t>text</t></pattern>
+    </ele>
+    <ele>
+      <name>discovery</name>
+      <summary>Whether the NVT is marked as a discovery NVT</summary>
+      <pattern><t>integer</t></pattern>
+    </ele>
+    <ele>
+      <name>tech_info</name>
+      <summary>Technical information available via GET_INFO with details enabled</summary>
+      <pattern>
+        <e>description_md</e>
+      </pattern>
+      <ele>
+        <name>description_md</name>
+        <summary>A technical description in Markdown format</summary>
+        <pattern>text</pattern>
+      </ele>
     </ele>
     <ele>
       <name>preference_count</name>
@@ -813,7 +889,74 @@ SPDX-License-Identifier: AGPL-3.0-or-later
     <ele>
       <name>preferences</name>
       <summary>The list of preferences</summary>
-      <pattern><t>text</t></pattern>
+      <pattern>
+        <any><e>preference</e></any>
+      </pattern>
+      <ele>
+        <name>preference</name>
+        <pattern>
+          <e>nvt</e>
+          <e>name</e>
+          <o><e>hr_name</e></o>
+          <e>id</e>
+          <e>type</e>
+          <e>value</e>
+          <o><e>default</e></o>
+          <any><e>alt</e></any>
+        </pattern>
+        <ele>
+          <name>nvt</name>
+          <summary>NVT to which preference applies</summary>
+          <pattern>
+            <attrib>
+              <name>oid</name>
+              <type>oid</type>
+              <required>1</required>
+            </attrib>
+            <e>name</e>
+          </pattern>
+          <ele>
+            <name>name</name>
+            <summary>The name of the NVT</summary>
+            <pattern><t>name</t></pattern>
+          </ele>
+        </ele>
+        <ele>
+          <name>name</name>
+          <summary>The compact name of the preference as used by the scanner</summary>
+          <pattern><t>name</t></pattern>
+        </ele>
+        <ele>
+          <name>hr_name</name>
+          <summary>The human readable name of the preference</summary>
+          <pattern><t>name</t></pattern>
+        </ele>
+        <ele>
+          <name>id</name>
+          <summary>The ID of the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>type</name>
+          <summary>The type of the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>value</name>
+          <summary>The value of the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>default</name>
+          <summary>The default value of the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>alt</name>
+          <summary>An alternate value for the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+      </ele>
     </ele>
   </element>
   <element>
@@ -1537,6 +1680,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <e>severities</e>
         <e>cpe</e>
         <e>tags</e>
+        <o><e>type_metadata</e></o>
         <o><e>epss</e></o>
         <e>refs</e>
       </pattern>
@@ -1574,6 +1718,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <name>tags</name>
         <summary>Tags associated with the NVT</summary>
         <pattern>text</pattern>
+      </ele>
+      <ele>
+        <name>type_metadata</name>
+        <summary>Additional, type specific information about vulnerability test as JSON</summary>
+        <pattern><t>text</t></pattern>
       </ele>
       <ele>
         <name>epss</name>
@@ -2996,6 +3145,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <name>host</name>
         <pattern>
           <e>ip</e>
+          <o><e>hostname</e></o>
           <e>asset</e>
           <e>start</e>
           <e>end</e>
@@ -3010,6 +3160,18 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <ele>
           <name>ip</name>
           <summary>IP of the host</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>hostname</name>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -3731,6 +3893,57 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       </response>
     </example>
   </command>
+  <command>
+    <name>cancel_report_export</name>
+    <summary>Cancel a report export</summary>
+    <description>
+      <p>
+        The client uses the cancel_report_export command to request
+        cancellation of a report export.
+      </p>
+      <p>
+        A pending report export is canceled immediately.
+        A running report export is moved to the cancel-requested state and
+        stops when the report export worker processes the cancellation.
+      </p>
+      <p>
+        Report exports that are already canceled are treated as successfully
+        canceled. Completed or failed report exports cannot be canceled.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_export_id</name>
+        <summary>ID of the report export to cancel</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Cancel a report export</summary>
+      <request>
+        <cancel_report_export
+          report_export_id="b553afd9-df88-4428-8623-587d839332d2"/>
+      </request>
+      <response>
+        <cancel_report_export_response status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
   @IF_ENABLE_AGENTS@
   <command>
     <name>create_agent_group</name>
@@ -3745,6 +3958,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <e>name</e>
       <o><e>comment</e></o>
       <o><e>scheduler_cron_time</e></o>
+      <o><e>max_delay_seconds</e></o>
       <o><e>agents</e></o>
       <o><e>copy</e></o>
     </pattern>
@@ -3765,6 +3979,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <summary>Scheduler cron time for the agent group</summary>
       <pattern><type>text</type></pattern>
       <required>1</required>
+    </ele>
+    <ele>
+      <name>max_delay_seconds</name>
+      <summary>Maximum scheduling delay in seconds (defaults to 0)</summary>
+      <pattern><type>integer</type></pattern>
+      <required>0</required>
     </ele>
     <ele>
       <name>agents</name>
@@ -3815,6 +4035,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           <name>Test Agent Group</name>
           <comment>Created via gvm-cli for testing</comment>
           <scheduler_cron_time>0 */1 * * *</scheduler_cron_time>
+          <max_delay_seconds>30</max_delay_seconds>
           <agents>
             <agent id="48c1b767-b699-45a4-a8bb-3325f2865913"/>
             <agent id="c947ffac-a562-4ac9-9bb5-361b597c67be"/>
@@ -4330,6 +4551,19 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         the manager creates a password only credential.  Otherwise the
         manager autogenerates a key-based credential.
       </p>
+      @IF_ENABLE_AD_INTEGRATION@
+      <p>
+        For AD credentials, the initial host and port must satisfy gvmd's
+        destination allow lists. Omitted ports use 389 for StartTLS or 636 for
+        LDAPS. Malformed hosts return status 400, "Invalid AD host"; policy
+        denial returns status 400, "Active Directory destination is not allowed."
+        Ordinary credential use and referrals are unaffected.
+      </p>
+      <p>
+        Creating or copying an Active Directory credential additionally requires the
+        verify_active_directory_credential permission.
+      </p>
+      @ENDIF_ENABLE_AD_INTEGRATION@
     </description>
     <pattern>
       <e>name</e>
@@ -4346,6 +4580,15 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <o><e>community</e></o>
       <o><e>privacy</e></o>
       <o><e>realm</e></o>
+      @IF_ENABLE_AD_INTEGRATION@
+      <o><e>host</e></o>
+      <o><e>port</e></o>
+      <o><e>bind_dn</e></o>
+      <o><e>bind_password</e></o>
+      <o><e>base_dn</e></o>
+      <o><e>tls_mode</e></o>
+      <o><e>ca_certificate</e></o>
+      @ENDIF_ENABLE_AD_INTEGRATION@
       <o><e>type</e></o>
     </pattern>
     <ele>
@@ -4492,6 +4735,43 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <pattern>text</pattern>
       <summary>The Kerberos realm</summary>
     </ele>
+    @IF_ENABLE_AD_INTEGRATION@
+    <ele>
+      <name>host</name>
+      <summary>Active Directory server hostname or address</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>port</name>
+      <summary>Connection port, from 1 through 65535</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_dn</name>
+      <summary>Distinguished name used for authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_password</name>
+      <summary>Password used for bind authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>base_dn</name>
+      <summary>Base distinguished name for directory searches</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>tls_mode</name>
+      <summary>TLS connection mode</summary>
+      <pattern><alts><alt>ldaps</alt><alt>starttls</alt></alts></pattern>
+    </ele>
+    <ele>
+      <name>ca_certificate</name>
+      <summary>CA certificates in PEM format used to verify the Active Directory server's TLS certificate</summary>
+      <pattern>text</pattern>
+    </ele>
+    @ENDIF_ENABLE_AD_INTEGRATION@
     <ele>
       <name>type</name>
       <summary>The type of credential to create</summary>
@@ -4504,6 +4784,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <p>snmp: SNMP</p>
         <p>up: User name + password</p>
         <p>usk: User name + SSH key</p>
+@IF_ENABLE_AD_INTEGRATION@
+        <p>ad: Active Directory</p>
+@ENDIF_ENABLE_AD_INTEGRATION@
       </description>
       <pattern>
         <alts>
@@ -4515,6 +4798,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           <alt>snmp</alt>
           <alt>up</alt>
           <alt>usk</alt>
+@IF_ENABLE_AD_INTEGRATION@
+          <alt>ad</alt>
+@ENDIF_ENABLE_AD_INTEGRATION@
         </alts>
       </pattern>
     </ele>
@@ -4616,6 +4902,30 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         </create_credential_response>
       </response>
     </example>
+@IF_ENABLE_AD_INTEGRATION@
+    <example>
+      <summary>Create an Active Directory credential</summary>
+      <request>
+        <create_credential>
+          <name>Active Directory service account</name>
+          <type>ad</type>
+          <host>dc.example.com</host>
+          <port>636</port>
+          <bind_dn>CN=svc-gvm,OU=Service Accounts,DC=example,DC=com</bind_dn>
+          <bind_password>example-password</bind_password>
+          <base_dn>DC=example,DC=com</base_dn>
+          <tls_mode>ldaps</tls_mode>
+        </create_credential>
+      </request>
+      <response>
+        <create_credential_response
+            status="201"
+            status_text="OK, resource created"
+            id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6">
+        </create_credential_response>
+      </response>
+    </example>
+@ENDIF_ENABLE_AD_INTEGRATION@
   </command>
   <command>
     <name>create_filter</name>
@@ -4924,14 +5234,14 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         </create_note>
       </request>
       <response>
-        <create_note_response status="202"
+        <create_note_response status="201"
                               status_text="OK, resource created"
                               id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6">
         </create_note_response>
       </response>
     </example>
   </command>
-  @IF_ENABLE_CONTAINER_SCANNNING@
+  @IF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>create_oci_image_target</name>
     <summary>Create an OCI image target</summary>
@@ -5038,7 +5348,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       </response>
     </example>
   </command>
-  @ENDIF_ENABLE_CONTAINER_SCANNNING@
+  @ENDIF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>create_override</name>
     <summary>Create an override</summary>
@@ -6198,9 +6508,16 @@ END:VCALENDAR
         also be set. The SSH elevate credential and the SSH credential
         must differ.
       </p>
+      <p>
+        The optional source element labels how the target was created.
+        It is supplied by the client and defaults to manual. When copying a
+        target, source is copied from the original and the element must be
+        omitted.
+      </p>
     </description>
     <pattern>
       <e>name</e>
+      <o><e>source</e></o>
       <o><e>comment</e></o>
       <o><e>copy</e></o>
       <or>
@@ -6236,6 +6553,11 @@ END:VCALENDAR
       <pattern>
         <t>name</t>
       </pattern>
+    </ele>
+    <ele>
+      <name>source</name>
+      <summary>Target source: manual or active_directory; defaults to manual</summary>
+      <pattern>text</pattern>
     </ele>
     <ele>
       <name>comment</name>
@@ -6486,6 +6808,17 @@ END:VCALENDAR
         </create_target_response>
       </response>
     </example>
+    <example>
+      <summary>Create a target from an Active Directory computer</summary>
+      <request>
+        <create_target>
+          <name>AD computer</name>
+          <source>active_directory</source>
+          <hosts>computer.example.com</hosts>
+          <port_list id="33d0cd82-57c6-11e1-8ed1-406186ea4fc5"/>
+        </create_target>
+      </request>
+    </example>
   </command>
   <command>
     <name>create_task</name>
@@ -6516,9 +6849,9 @@ END:VCALENDAR
       @IF_ENABLE_AGENTS@
       <e>agent_group</e>
       @ENDIF_ENABLE_AGENTS@
-      @IF_ENABLE_CONTAINER_SCANNNING@
+      @IF_ENABLE_CONTAINER_SCANNING@
       <e>oci_image_target</e>
-      @ENDIF_ENABLE_CONTAINER_SCANNNING@
+      @ENDIF_ENABLE_CONTAINER_SCANNING@
       @IF_ENABLE_WEB_APPLICATION_SCANNING@
       <e>web_application_target</e>
       @ENDIF_ENABLE_WEB_APPLICATION_SCANNING@
@@ -6599,7 +6932,7 @@ END:VCALENDAR
       </pattern>
     </ele>
     @ENDIF_ENABLE_AGENTS@
-    @IF_ENABLE_CONTAINER_SCANNNING@
+    @IF_ENABLE_CONTAINER_SCANNING@
     <ele>
       <name>oci_image_target</name>
       <summary>The OCI images scanned by the task</summary>
@@ -6611,7 +6944,7 @@ END:VCALENDAR
         </attrib>
       </pattern>
     </ele>
-    @ENDIF_ENABLE_CONTAINER_SCANNNING@
+    @ENDIF_ENABLE_CONTAINER_SCANNING@
     @IF_ENABLE_WEB_APPLICATION_SCANNING@
     <ele>
       <name>web_application_target</name>
@@ -6782,7 +7115,7 @@ END:VCALENDAR
       </response>
     </example>
     @ENDIF_ENABLE_AGENTS@
-    @IF_ENABLE_CONTAINER_SCANNNING@
+    @IF_ENABLE_CONTAINER_SCANNING@
     <example>
       <summary>Create an OCI image task</summary>
       <request>
@@ -6801,7 +7134,7 @@ END:VCALENDAR
         </create_task_response>
       </response>
     </example>
-    @ENDIF_ENABLE_CONTAINER_SCANNNING@
+    @ENDIF_ENABLE_CONTAINER_SCANNING@
     @IF_ENABLE_WEB_APPLICATION_SCANNING@
     <example>
       <summary>Create a web application task</summary>
@@ -7777,7 +8110,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @IF_ENABLE_CONTAINER_SCANNNING@
+  @IF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>delete_oci_image_target</name>
     <summary>Delete an OCI image target</summary>
@@ -7830,7 +8163,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @ENDIF_ENABLE_CONTAINER_SCANNNING@
+  @ENDIF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>delete_override</name>
     <summary>Delete an override</summary>
@@ -8540,6 +8873,52 @@ END:VCALENDAR
     </example>
   </command>
   <command>
+    <name>delete_tls_certificate</name>
+    <summary>Delete a TLS certificate</summary>
+    <description>
+      <p>
+        The client uses the delete_tls_certificate command to delete an existing
+        TLS certificate.
+      </p>
+      <p>
+        Since this is a destructive command, the client is advised to ask
+        for confirmation from the user before sending this command to the
+        Manager.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>tls_certificate_id</name>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Delete a TLS certificate</summary>
+      <request>
+        <delete_tls_certificate tls_certificate_id="267a3405-e84a-47da-97b2-5fa0d2e8995e">
+        </delete_tls_certificate>
+      </request>
+      <response>
+        <delete_tls_certificate_response status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  <command>
     <name>delete_user</name>
     <summary>Delete a user</summary>
     <description>
@@ -8763,11 +9142,207 @@ END:VCALENDAR
     </example>
   </command>
   <command>
+    <name>download_report_export</name>
+    <summary>Download a report export</summary>
+    <description>
+      <p>
+        The client uses the download_report_export command to download the
+        generated file of a completed report export.
+      </p>
+      <p>
+        The report export must have completed successfully before it can be
+        downloaded.
+      </p>
+      <p>
+        The response contains information about the report export and the
+        generated report file encoded as Base64 content.
+      </p>
+      <p>
+        A completed report export remains available for repeatable downloads
+        until retention cleanup removes the export and its generated file.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_export_id</name>
+        <summary>ID of the report export to download</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <e>report_export</e>
+      </pattern>
+      <ele>
+        <name>report_export</name>
+        <summary>The downloaded report export</summary>
+        <pattern>
+          <attrib>
+            <name>id</name>
+            <summary>ID of the report export</summary>
+            <type>uuid</type>
+            <required>1</required>
+          </attrib>
+          <e>type</e>
+          <e>status</e>
+          <e>progress</e>
+          <e>report</e>
+          <o><e>delta_report</e></o>
+          <e>report_format</e>
+          <o><e>report_config</e></o>
+          <e>file_size</e>
+          <e>content_type</e>
+          <e>extension</e>
+          <e>content</e>
+        </pattern>
+        <ele>
+          <name>type</name>
+          <summary>Type of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>scan</alt>
+              <alt>audit</alt>
+              <alt>delta_scan</alt>
+              <alt>delta_audit</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>status</name>
+          <summary>Processing status of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>done</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>progress</name>
+          <summary>Processing progress of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>completed</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report</name>
+          <summary>Report used to generate the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>delta_report</name>
+          <summary>Delta report used to generate the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the delta report</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report_format</name>
+          <summary>Report format used to generate the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report format</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report_config</name>
+          <summary>Report configuration used to generate the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report configuration</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>file_size</name>
+          <summary>Size of the generated report export file in bytes</summary>
+          <pattern><t>integer</t></pattern>
+        </ele>
+        <ele>
+          <name>content_type</name>
+          <summary>Content type of the generated report export file</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>extension</name>
+          <summary>File extension of the generated report export</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>content</name>
+          <summary>Base64 encoded content of the generated report export file</summary>
+          <pattern>text</pattern>
+        </ele>
+      </ele>
+    </response>
+    <example>
+      <summary>Download a completed report export</summary>
+      <request>
+        <download_report_export
+          report_export_id="b553afd9-df88-4428-8623-587d839332d2"/>
+      </request>
+      <response>
+        <download_report_export_response status="200" status_text="OK">
+          <report_export id="b553afd9-df88-4428-8623-587d839332d2">
+            <type>scan</type>
+            <status>done</status>
+            <progress>completed</progress>
+            <report id="c2cba4ff-2145-47f1-abe1-33b0c3859d65"/>
+            <report_format id="c402cc3e-b531-11e1-9163-406186ea4fc5"/>
+            <file_size>150298</file_size>
+            <content_type>application/pdf</content_type>
+            <extension>pdf</extension>
+            <content>JVBERi0xLjUK...</content>
+          </report_export>
+        </download_report_export_response>
+      </response>
+    </example>
+  </command>
+  <command>
     <name>empty_trashcan</name>
     <summary>Empty the trashcan</summary>
     <description>
       <p>
-        The client uses the empty_trashcan command to empty the trashcan.
+        The client uses the empty_trashcan command to empty the trashcan
+        of the current user.
+      </p>
+      <p>
+        Note that if the current user has access to resources in the trashcan
+        owned by other users, e.g. through the &quot;Super&quot; permission,
+        only the resources owned by the current user are deleted while
+        the resources owned by others have to be deleted manually with their
+        respective delete_... commands.
       </p>
     </description>
     <pattern>
@@ -8794,6 +9369,436 @@ END:VCALENDAR
       </request>
       <response>
         <empty_trashcan_response status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  <command>
+    <name>export_audit_report</name>
+    <summary>Create an asynchronous audit report export</summary>
+    <description>
+      <p>The client uses the export_audit_report command to create an asynchronous export request for an audit report.</p>
+      <p>The command validates the report, report format and optional report configuration, and then queues the report export for asynchronous processing.</p>
+      <p>The response contains the UUID and current status of the report export. The generated report file can be retrieved after the export reaches the done status.</p>
+      <p>When a matching report export already exists with a reusable status, the command returns the existing export instead of creating a duplicate.</p>
+      <p>Only audit reports are supported by this command. Delta reports are not supported.</p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_id</name>
+        <summary>UUID of the audit report to export</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>format_id</name>
+        <summary>UUID of the report format to apply</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>config_id</name>
+        <summary>UUID of an optional report configuration</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>filter</name>
+        <summary>Filter term to apply while generating the report</summary>
+        <type>text</type>
+      </attrib>
+      <attrib>
+        <name>ignore_pagination</name>
+        <summary>Whether pagination settings in the filter are ignored</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>lean</name>
+        <summary>Whether lean report data is generated</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>notes_details</name>
+        <summary>Whether note details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>overrides_details</name>
+        <summary>Whether override details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>result_tags</name>
+        <summary>Whether result tags are included</summary>
+        <type>boolean</type>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>id</name>
+          <summary>UUID of the created or existing report export</summary>
+          <type>uuid</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>export_status</name>
+          <summary>Current processing status of the report export</summary>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Create an asynchronous audit report export</summary>
+      <request>
+        <export_audit_report
+          report_id="c00e2b2b-6b3a-4be9-a6df-337f76262fe0"
+          format_id="a994b278-1f62-11e1-96ac-406186ea4fc5"
+          filter="compliance_levels=yniu"
+          ignore_pagination="1"
+          lean="0"
+          notes_details="1"
+          overrides_details="1"
+          result_tags="1"/>
+      </request>
+      <response>
+        <export_audit_report_response
+          status="200"
+          status_text="OK"
+          id="e6e2f6e1-daa9-411d-aa5a-1321c9894ab9"
+          export_status="pending"/>
+      </response>
+    </example>
+  </command>
+  <command>
+    <name>export_delta_audit_report</name>
+    <summary>Create an asynchronous delta audit report export</summary>
+    <description>
+      <p>The client uses the export_delta_audit_report command to create an asynchronous export request for a delta audit report.</p>
+      <p>The command validates the report, delta report, report format and optional report configuration, and then queues the report export for asynchronous processing.</p>
+      <p>The response contains the UUID and current status of the report export. The generated report file can be retrieved after the export reaches the done status.</p>
+      <p>When a matching report export already exists with a reusable status, the command returns the existing export instead of creating a duplicate.</p>
+      <p>Both reports must be audit reports and the delta report must be valid for the report being exported.</p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_id</name>
+        <summary>UUID of the audit report to export</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>delta_report_id</name>
+        <summary>UUID of the report used for delta comparison</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>format_id</name>
+        <summary>UUID of the report format to apply</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>config_id</name>
+        <summary>UUID of an optional report configuration</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>filter</name>
+        <summary>Filter term to apply while generating the report</summary>
+        <type>text</type>
+      </attrib>
+      <attrib>
+        <name>ignore_pagination</name>
+        <summary>Whether pagination settings in the filter are ignored</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>lean</name>
+        <summary>Whether lean report data is generated</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>notes_details</name>
+        <summary>Whether note details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>overrides_details</name>
+        <summary>Whether override details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>result_tags</name>
+        <summary>Whether result tags are included</summary>
+        <type>boolean</type>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>id</name>
+          <summary>UUID of the created or existing report export</summary>
+          <type>uuid</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>export_status</name>
+          <summary>Current processing status of the report export</summary>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Create an asynchronous delta audit report export</summary>
+      <request>
+        <export_delta_audit_report
+          report_id="c00e2b2b-6b3a-4be9-a6df-337f76262fe0"
+          delta_report_id="6587438c-4787-41e6-a0a7-765193dcd44f"
+          format_id="a994b278-1f62-11e1-96ac-406186ea4fc5"
+          filter="compliance_levels=yniu rows=-1 first=1"
+          ignore_pagination="1"
+          lean="0"
+          notes_details="1"
+          overrides_details="1"
+          result_tags="1"/>
+      </request>
+      <response>
+        <export_delta_audit_report_response
+          status="200"
+          status_text="OK"
+          id="e6e2f6e1-daa9-411d-aa5a-1321c9894ab9"
+          export_status="pending"/>
+      </response>
+    </example>
+  </command>
+  <command>
+    <name>export_delta_scan_report</name>
+    <summary>Create an asynchronous delta scan report export</summary>
+    <description>
+      <p>The client uses the export_delta_scan_report command to create an asynchronous export request for a delta scan report.</p>
+      <p>The command validates the report, delta report, report format and optional report configuration, and then queues the report export for asynchronous processing.</p>
+      <p>The response contains the UUID and current status of the report export. The generated report file can be retrieved after the export reaches the done status.</p>
+      <p>When a matching report export already exists with a reusable status, the command returns the existing export instead of creating a duplicate.</p>
+      <p>Both reports must be scan reports and the delta report must be valid for the report being exported.</p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_id</name>
+        <summary>UUID of the scan report to export</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>delta_report_id</name>
+        <summary>UUID of the report used for delta comparison</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>format_id</name>
+        <summary>UUID of the report format to apply</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>config_id</name>
+        <summary>UUID of an optional report configuration</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>filter</name>
+        <summary>Filter term to apply while generating the report</summary>
+        <type>text</type>
+      </attrib>
+      <attrib>
+        <name>ignore_pagination</name>
+        <summary>Whether pagination settings in the filter are ignored</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>lean</name>
+        <summary>Whether lean report data is generated</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>notes_details</name>
+        <summary>Whether note details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>overrides_details</name>
+        <summary>Whether override details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>result_tags</name>
+        <summary>Whether result tags are included</summary>
+        <type>boolean</type>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>id</name>
+          <summary>UUID of the created or existing report export</summary>
+          <type>uuid</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>export_status</name>
+          <summary>Current processing status of the report export</summary>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Create an asynchronous delta scan report export</summary>
+      <request>
+        <export_delta_scan_report
+          report_id="c2cba4ff-2145-47f1-abe1-33b0c3859d65"
+          delta_report_id="6587438c-4787-41e6-a0a7-765193dcd44f"
+          format_id="c402cc3e-b531-11e1-9163-406186ea4fc5"
+          filter="apply_overrides=0 levels=chml rows=-1 min_qod=70 first=1 sort-reverse=severity result_hosts_only=0 overrides=1"
+          ignore_pagination="1"
+          lean="0"
+          notes_details="1"
+          overrides_details="1"
+          result_tags="1"/>
+      </request>
+      <response>
+        <export_delta_scan_report_response
+          status="200"
+          status_text="OK"
+          id="e6e2f6e1-daa9-411d-aa5a-1321c9894ab9"
+          export_status="pending"/>
+      </response>
+    </example>
+  </command>
+  <command>
+    <name>export_scan_report</name>
+    <summary>Create an asynchronous scan report export</summary>
+    <description>
+      <p>The client uses the export_scan_report command to create an asynchronous export request for a scan report.</p>
+      <p>The command validates the report, report format and optional report configuration, and then queues the report export for asynchronous processing.</p>
+      <p>The response contains the UUID and current status of the report export. The generated report file can be retrieved after the export reaches the done status.</p>
+      <p>When a matching report export already exists with a reusable status, the command returns the existing export instead of creating a duplicate.</p>
+      <p>Audit reports and delta reports are not supported by this command.</p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_id</name>
+        <summary>UUID of the scan report to export</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>format_id</name>
+        <summary>UUID of the report format to apply</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>config_id</name>
+        <summary>UUID of an optional report configuration</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>filter</name>
+        <summary>Filter term to apply while generating the report</summary>
+        <type>text</type>
+      </attrib>
+      <attrib>
+        <name>ignore_pagination</name>
+        <summary>Whether pagination settings in the filter are ignored</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>lean</name>
+        <summary>Whether lean report data is generated</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>notes_details</name>
+        <summary>Whether note details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>overrides_details</name>
+        <summary>Whether override details are included</summary>
+        <type>boolean</type>
+      </attrib>
+      <attrib>
+        <name>result_tags</name>
+        <summary>Whether result tags are included</summary>
+        <type>boolean</type>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>id</name>
+          <summary>UUID of the created or existing report export</summary>
+          <type>uuid</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>export_status</name>
+          <summary>Current processing status of the report export</summary>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Create an asynchronous scan report export</summary>
+      <request>
+        <export_scan_report report_id="c00e2b2b-6b3a-4be9-a6df-337f76262fe0" format_id="a994b278-1f62-11e1-96ac-406186ea4fc5" filter="levels=hml apply_overrides=1" ignore_pagination="1" lean="0" notes_details="1" overrides_details="1" result_tags="1"/>
+      </request>
+      <response>
+        <export_scan_report_response status="200" status_text="OK" id="e6e2f6e1-daa9-411d-aa5a-1321c9894ab9" export_status="pending"/>
       </response>
     </example>
   </command>
@@ -8864,6 +9869,7 @@ END:VCALENDAR
           <e>in_use</e>
           <e>permissions</e>
           <e>scheduler_cron_time</e>
+          <e>max_delay_seconds</e>
           <e>scanner</e>
           <e>agents</e>
         </pattern>
@@ -8955,6 +9961,7 @@ END:VCALENDAR
               </permission>
             </permissions>
             <scheduler_cron_time>0 */1 * * *</scheduler_cron_time>
+            <max_delay_seconds>30</max_delay_seconds>
             <scanner id="3b4be213-281f-49ee-b457-5a5f34f71510">
               <name>Agent Controller</name>
             </scanner>
@@ -9057,6 +10064,61 @@ END:VCALENDAR
     </example>
   </command>
   <command>
+    <name>get_agent_inventory_token</name>
+    <summary>Get an agent inventory token</summary>
+    <description>
+      <p>
+        The client uses the get_agent_inventory_token command to get a
+        short-lived signed token for authenticating requests to the
+        agent-control API using Authorization: Bearer &lt;token&gt;.
+        The authenticated user must have the get_agents permission.
+      </p>
+      <p>
+        The command takes no attributes or child elements. Token issuance
+        requires the agents feature to be enabled and a valid agent inventory
+        authentication configuration. The token lifetime is configured by
+        agent_jwt_access_duration and defaults to 600 seconds.
+      </p>
+      <p>
+        The response status is 200 on success, 400 when permission is denied,
+        503 when token issuance is unavailable, or 500 when token generation
+        fails.
+      </p>
+    </description>
+    <pattern></pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <e>token</e>
+      </pattern>
+      <ele>
+        <name>token</name>
+        <type>text</type>
+        <summary>The signed agent inventory token</summary>
+      </ele>
+    </response>
+    <example>
+      <summary>Get an agent inventory token</summary>
+      <request>
+        <get_agent_inventory_token/>
+      </request>
+      <response>
+        <get_agent_inventory_token_response status="200" status_text="OK">
+          <token>eyJ2IjoxLCJpYXQiOjE3OTMxOTE3MTIsImV4cCI6MTc5MzE5MjMxMiwibm9uY2UiOiJ2aFZXc08tM0tjTXBacUxCRHYzUF9RIn0.T_KCd-tlekiS-tMnLpTaWBsygf7xoWiywid73i1uGbg</token>
+        </get_agent_inventory_token_response>
+      </response>
+    </example>
+  </command>
+  <command>
     <name>get_agent_support_bundle</name>
     <summary>Get a support bundle for an agent</summary>
     <description>
@@ -9070,6 +10132,11 @@ END:VCALENDAR
         data included in the bundle. If days is omitted, the agent controller
         default is used.
       </p>
+      <p>
+        The optional encryption and anonymized attributes control whether the
+        support bundle is encrypted and anonymized. By default, the bundle
+        is encrypted (1) and not anonymized (0).
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -9081,6 +10148,18 @@ END:VCALENDAR
       <attrib>
         <name>days</name>
         <summary>Number of days of diagnostic data to include</summary>
+        <type>integer</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>encryption</name>
+        <summary>Whether to encrypt the support bundle (0 or 1, default 1)</summary>
+        <type>integer</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>anonymized</name>
+        <summary>Whether to anonymize the support bundle (0 or 1, default 0)</summary>
         <type>integer</type>
         <required>0</required>
       </attrib>
@@ -9142,7 +10221,9 @@ END:VCALENDAR
       <request>
         <get_agent_support_bundle
           agent_uuid="31acafd6-5f48-43c5-bac0-dbeeccc526dd"
-          days="7"/>
+          days="7"
+          encryption="1"
+          anonymized="1"/>
       </request>
       <response>
         <get_agent_support_bundle_response status="200" status_text="OK">
@@ -9265,6 +10346,16 @@ END:VCALENDAR
             <summary>CPU architecture (e.g., amd64)</summary>
           </column>
           <column>
+            <name>os_cpe</name>
+            <type>text</type>
+            <summary>Operating system CPE identifier</summary>
+          </column>
+          <column>
+            <name>os_status</name>
+            <type>text</type>
+            <summary>Operating system support status</summary>
+          </column>
+          <column>
             <name>update_to_latest</name>
             <type>integer</type>
             <summary>Update-to-latest flag (1/0)</summary>
@@ -9369,6 +10460,8 @@ END:VCALENDAR
           <e>agent_version</e>
           <e>operating_system</e>
           <e>architecture</e>
+          <e>os_cpe</e>
+          <e>os_status</e>
           <e>update_to_latest</e>
           <e>agent_update_available</e>
           <e>updater_update_available</e>
@@ -9507,6 +10600,16 @@ END:VCALENDAR
           <pattern><type>text</type></pattern>
         </ele>
         <ele>
+          <name>os_cpe</name>
+          <summary>Operating system CPE identifier</summary>
+          <pattern><type>text</type></pattern>
+        </ele>
+        <ele>
+          <name>os_status</name>
+          <summary>Operating system support status</summary>
+          <pattern><type>text</type></pattern>
+        </ele>
+        <ele>
           <name>update_to_latest</name>
           <summary>Flag to update to latest version (1/0)</summary>
           <pattern><type>integer</type></pattern>
@@ -9538,6 +10641,7 @@ END:VCALENDAR
             <e>agent_control</e>
             <e>agent_script_executor</e>
             <e>heartbeat</e>
+            <e>file_search</e>
           </pattern>
           <ele>
             <name>agent_control</name>
@@ -9588,8 +10692,21 @@ END:VCALENDAR
               <pattern><any><e>item</e></any></pattern>
               <ele>
                 <name>item</name>
-                <summary>A cron expression defining execution schedule</summary>
-                <pattern><type>text</type></pattern>
+                <summary>Scheduler cron entry</summary>
+                <pattern>
+                  <e>cron</e>
+                  <e>max_delay_seconds</e>
+                </pattern>
+                <ele>
+                  <name>cron</name>
+                  <summary>Cron expression defining execution schedule</summary>
+                  <pattern><type>text</type></pattern>
+                </ele>
+                <ele>
+                  <name>max_delay_seconds</name>
+                  <summary>Maximum scheduling delay in seconds</summary>
+                  <pattern><type>integer</type></pattern>
+                </ele>
               </ele>
             </ele>
           </ele>
@@ -9608,6 +10725,34 @@ END:VCALENDAR
               <name>miss_until_inactive</name>
               <summary>Consecutive missed heartbeats before marking agent inactive</summary>
               <pattern><type>integer</type></pattern>
+            </ele>
+          </ele>
+          <ele>
+            <name>file_search</name>
+            <summary>File search configuration</summary>
+            <pattern><e>excluded_paths</e></pattern>
+            <ele>
+              <name>excluded_paths</name>
+              <summary>Paths excluded from file searches</summary>
+              <description>
+                <p>
+                  Paths are returned as text. An empty list has no item
+                  elements and an is_list value of 0.
+                </p>
+              </description>
+              <pattern>
+                <attrib>
+                  <name>is_list</name>
+                  <type>boolean</type>
+                  <required>0</required>
+                </attrib>
+                <any><e>item</e></any>
+              </pattern>
+              <ele>
+                <name>item</name>
+                <summary>Excluded file path</summary>
+                <pattern><type>text</type></pattern>
+              </ele>
             </ele>
           </ele>
         </ele>
@@ -9743,6 +10888,8 @@ END:VCALENDAR
             <agent_version>0.9.0</agent_version>
             <operating_system>Linux</operating_system>
             <architecture>amd64</architecture>
+            <os_status>supported</os_status>
+            <architecture>amd64</architecture>
             <update_to_latest>0</update_to_latest>
             <agent_update_available>1</agent_update_available>
             <updater_update_available>0</updater_update_available>
@@ -9761,13 +10908,23 @@ END:VCALENDAR
                 <bulk_throttle_time_in_ms>250</bulk_throttle_time_in_ms>
                 <indexer_dir_depth>3</indexer_dir_depth>
                 <scheduler_cron_time>
-                  <item>0 0 * * *</item>
+                  <item>
+                    <cron>0 0 * * *</cron>
+                    <max_delay_seconds>30</max_delay_seconds>
+                  </item>
                 </scheduler_cron_time>
               </agent_script_executor>
               <heartbeat>
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\ProgramData\Example\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </config>
           </agent>
           <filters id="">
@@ -9803,6 +10960,380 @@ END:VCALENDAR
     </example>
   </command>
   @ENDIF_ENABLE_AGENTS@
+  @IF_ENABLE_AD_INTEGRATION@
+  <command>
+    <name>get_active_directory_objects</name>
+    <summary>Search Active Directory objects</summary>
+    <description>
+      <p>
+        Search a live Active Directory using a saved Active Directory credential.
+        Objects are returned for processing without being persisted by this
+        command. The command requires ENABLE_AD_INTEGRATION at build time and
+        the Active Directory integration runtime feature to be enabled.
+        Admin and Super Admin have access by default. Other users require an
+        explicit get_active_directory_objects permission.
+      </p>
+      <p>
+        Before connecting, the saved credential's initial host and port must
+        satisfy the destination allow lists loaded at gvmd startup. Omitted
+        ports use 389 for StartTLS or 636 for LDAPS. Policy denial returns
+        status 400, "Active Directory destination is not allowed." Invalid
+        saved settings return status 400,
+        "Stored Active Directory credential configuration is invalid".
+        Referrals are unaffected.
+      </p>
+      <p>
+        An optional group_dn restricts results to explicit direct members of
+        that group. The base_dn remains the directory location in which members
+        are searched, defaulting to the credential's base DN. A supplied
+        base_dn and group_dn must be equal to or below the credential's base
+        DN. The group_dn may be outside a narrower supplied base_dn. The scope
+        defaults to onelevel: only matching entries immediately below base_dn
+        are returned. Use subtree to find members at all directory depths. The
+        containment checks may reject equivalent DNs with differently cased
+        attribute values.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_id</name>
+        <summary>ID of a saved Active Directory credential</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>scope</name>
+        <summary>Search scope: base, onelevel (default), or subtree</summary>
+        <type>ad_search_scope</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>max_results</name>
+        <summary>Maximum number of directory objects to fetch after LDAP filtering. Valid values are 1 through the configured [active_directory] max_results_limit. If omitted, that limit is used (1000 by default).</summary>
+        <type>integer</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>include_disabled_computers</name>
+        <summary>Whether to include disabled computers in the LDAP search; default 1</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>targets</name>
+        <summary>Whether to include matching target UUIDs and names for computers; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>tasks</name>
+        <summary>Include task and readable configuration UUIDs and names; requires targets="1"; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>details</name>
+        <summary>Include computer OS version and service principal names; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <o><e>base_dn</e></o>
+      <o><e>group_dn</e></o>
+      <o><e>object_types</e></o>
+    </pattern>
+    <ele>
+      <name>base_dn</name>
+      <summary>Nonempty search base DN within the credential's base DN; defaults to that base DN</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>group_dn</name>
+      <summary>Optional nonempty LDAPv3 DN within the credential's base DN, selecting explicit direct group members within the search base and scope</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>object_types</name>
+      <summary>Nonempty selection of distinct object types; defaults to ou, computer, and group</summary>
+      <pattern><any><e>object_type</e></any></pattern>
+      <ele>
+        <name>object_type</name>
+        <summary>Object type to include: ou, container, computer, or group</summary>
+        <pattern><t>ad_object_type</t></pattern>
+      </ele>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <o><e>objects</e></o>
+      </pattern>
+      <ele>
+        <name>objects</name>
+        <summary>Directory objects</summary>
+        <pattern>
+          <attrib>
+            <name>truncated</name>
+            <summary>Whether more directory objects were available</summary>
+            <type>boolean</type>
+            <required>1</required>
+          </attrib>
+          <e>count</e>
+          <any><e>object</e></any>
+        </pattern>
+        <ele>
+          <name>count</name>
+          <summary>Per-type counts within the fetched subset</summary>
+          <pattern>
+            <e>ou</e>
+            <e>container</e>
+            <e>group</e>
+            <e>computer</e>
+          </pattern>
+          <ele>
+            <name>ou</name>
+            <summary>Number of returned organizational units</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>container</name>
+            <summary>Number of returned containers</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>group</name>
+            <summary>Number of returned groups</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>computer</name>
+            <summary>Returned computer counts</summary>
+            <pattern>
+              <e>total</e>
+              <o><e>disabled</e></o>
+            </pattern>
+            <ele>
+              <name>total</name>
+              <summary>Number of returned computers after LDAP filtering</summary>
+              <pattern><t>integer</t></pattern>
+            </ele>
+            <ele>
+              <name>disabled</name>
+              <summary>Number of returned disabled computers; present only when include_disabled_computers="1"</summary>
+              <pattern><t>integer</t></pattern>
+            </ele>
+          </ele>
+        </ele>
+        <ele>
+          <name>object</name>
+          <summary>An organizational unit, container, computer, or group</summary>
+          <pattern>
+            <attrib>
+              <name>type</name>
+              <summary>Object type: ou, container, computer, or group</summary>
+              <type>ad_object_type</type>
+              <required>1</required>
+            </attrib>
+            <e>name</e>
+            <e>distinguished_name</e>
+            <e>parent_dn</e>
+            <e>description</e>
+            <o><e>dns_hostname</e></o>
+            <o><e>operating_system</e></o>
+            <o><e>operating_system_version</e></o>
+            <o><e>service_principal_names</e></o>
+            <o><e>disabled</e></o>
+            <o><e>targets</e></o>
+          </pattern>
+          <ele>
+            <name>name</name>
+            <summary>Directory object name</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>distinguished_name</name>
+            <summary>Directory object distinguished name</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>parent_dn</name>
+            <summary>Parent distinguished name, or empty if unavailable</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>description</name>
+            <summary>Description of the directory object, or empty if unavailable</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>dns_hostname</name>
+            <summary>Computer DNS hostname, when available</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>operating_system</name>
+            <summary>Computer operating system, when available</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>operating_system_version</name>
+            <summary>Computer operating system version, when available and details="1"</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>service_principal_names</name>
+            <summary>
+              All computer service principal names. Present for computers when
+              details="1", including an empty element when no values are
+              available; omitted otherwise.
+            </summary>
+            <pattern><any><e>service_principal_name</e></any></pattern>
+            <ele>
+              <name>service_principal_name</name>
+              <summary>A service principal name registered on the computer account</summary>
+              <pattern>text</pattern>
+            </ele>
+          </ele>
+          <ele>
+            <name>disabled</name>
+            <summary>
+              Whether the computer account is disabled. Omitted for
+              non-computer objects.
+            </summary>
+            <pattern><t>boolean</t></pattern>
+          </ele>
+          <ele>
+            <name>targets</name>
+            <summary>
+              Matching targets for a computer. Omitted unless targets="1";
+              empty when matching was requested but no readable
+              targets matched. A target with no readable tasks still matches.
+            </summary>
+            <pattern>
+              <any><e>target</e></any>
+            </pattern>
+            <ele>
+              <name>target</name>
+              <summary>A matching readable target</summary>
+              <pattern>
+                <attrib>
+                  <name>id</name>
+                  <type>uuid</type>
+                  <required>1</required>
+                </attrib>
+                <e>name</e>
+                <o><e>tasks</e></o>
+              </pattern>
+              <ele>
+                <name>name</name>
+                <summary>Target name</summary>
+                <pattern>text</pattern>
+              </ele>
+              <ele>
+                <name>tasks</name>
+                <summary>Readable non-trash tasks; present only with tasks="1", even when empty</summary>
+                <pattern><any><e>task</e></any></pattern>
+                <ele>
+                  <name>task</name>
+                  <summary>A readable task using this target</summary>
+                  <pattern>
+                    <attrib>
+                      <name>id</name>
+                      <type>uuid</type>
+                      <required>1</required>
+                    </attrib>
+                    <e>name</e>
+                    <o><e>config</e></o>
+                  </pattern>
+                  <ele>
+                    <name>name</name>
+                    <summary>Task name</summary>
+                    <pattern>text</pattern>
+                  </ele>
+                  <ele>
+                    <name>config</name>
+                    <summary>Task configuration, omitted unless readable and non-trash</summary>
+                    <pattern>
+                      <attrib>
+                        <name>id</name>
+                        <type>uuid</type>
+                        <required>1</required>
+                      </attrib>
+                      <e>name</e>
+                    </pattern>
+                    <ele>
+                      <name>name</name>
+                      <summary>Configuration name</summary>
+                      <pattern>text</pattern>
+                    </ele>
+                  </ele>
+                </ele>
+              </ele>
+            </ele>
+          </ele>
+        </ele>
+      </ele>
+    </response>
+    <example>
+      <summary>Search computers with details, matching targets, tasks and configurations</summary>
+      <request>
+        <get_active_directory_objects
+            credential_id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6"
+            scope="subtree" max_results="200"
+            include_disabled_computers="0" targets="1" tasks="1" details="1">
+          <base_dn>OU=Computers,DC=example,DC=com</base_dn>
+          <object_types><object_type>computer</object_type></object_types>
+        </get_active_directory_objects>
+      </request>
+      <response>
+        <get_active_directory_objects_response status="200" status_text="OK">
+          <objects truncated="0">
+            <count>
+              <ou>0</ou>
+              <container>0</container>
+              <group>0</group>
+              <computer><total>1</total></computer>
+            </count>
+            <object type="computer">
+              <name>workstation</name>
+              <distinguished_name>CN=workstation,OU=Computers,DC=example,DC=com</distinguished_name>
+              <parent_dn>OU=Computers,DC=example,DC=com</parent_dn>
+              <description>Office workstation</description>
+              <dns_hostname>workstation.example.com</dns_hostname>
+              <operating_system>Windows 11 Enterprise</operating_system>
+              <operating_system_version>10.0 (22631)</operating_system_version>
+              <service_principal_names>
+                <service_principal_name>HOST/workstation.example.com</service_principal_name>
+                <service_principal_name>HOST/workstation</service_principal_name>
+              </service_principal_names>
+              <disabled>0</disabled>
+              <targets>
+                <target id="1f28d970-17ef-4c69-ba8a-13827059f2b9">
+                  <name>Workstations</name>
+                  <tasks>
+                    <task id="8e12f1c0-d786-4f4c-82db-6ac77e596882">
+                      <name>Weekly workstation scan</name>
+                      <config id="daba56c8-73ec-11df-a475-002264764cea">
+                        <name>Full and fast</name>
+                      </config>
+                    </task>
+                  </tasks>
+                </target>
+              </targets>
+            </object>
+          </objects>
+        </get_active_directory_objects_response>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_AD_INTEGRATION@
   <command>
     <name>get_aggregates</name>
     <summary>Get aggregates of various resources</summary>
@@ -14225,13 +15756,13 @@ END:VCALENDAR
         <summary>Whether to include a list of targets using the credentials</summary>
         <type>boolean</type>
       </attrib>
-      @IF_ENABLE_CONTAINER_SCANNNING@
+      @IF_ENABLE_CONTAINER_SCANNING@
       <attrib>
         <name>oci_image_targets</name>
         <summary>Whether to include a list of OCI image targets using the credentials</summary>
         <type>boolean</type>
       </attrib>
-      @ENDIF_ENABLE_CONTAINER_SCANNNING@
+      @ENDIF_ENABLE_CONTAINER_SCANNING@
       <attrib>
         <name>format</name>
         <type>
@@ -14292,9 +15823,9 @@ END:VCALENDAR
           <o><e>public_key_info</e></o>
           <o><e>scanners</e></o>
           <o><e>targets</e></o>
-          @IF_ENABLE_CONTAINER_SCANNNING@
+          @IF_ENABLE_CONTAINER_SCANNING@
           <o><e>oci_image_targets</e></o>
-          @ENDIF_ENABLE_CONTAINER_SCANNNING@
+          @ENDIF_ENABLE_CONTAINER_SCANNING@
           <o>
             <or>
               <e>public_key</e>
@@ -14305,6 +15836,14 @@ END:VCALENDAR
           <o><e>kdc</e></o>
           <o><e>kdcs</e></o>
           <o><e>realm</e></o>
+@IF_ENABLE_AD_INTEGRATION@
+          <o><e>host</e></o>
+          <o><e>port</e></o>
+          <o><e>bind_dn</e></o>
+          <o><e>base_dn</e></o>
+          <o><e>tls_mode</e></o>
+          <o><e>ca_certificate</e></o>
+@ENDIF_ENABLE_AD_INTEGRATION@
         </pattern>
         <ele>
           <name>owner</name>
@@ -14438,6 +15977,9 @@ END:VCALENDAR
             <p>snmp: SNMP</p>
             <p>up: User name + password</p>
             <p>usk: User name + SSH key</p>
+@IF_ENABLE_AD_INTEGRATION@
+            <p>ad: Active Directory</p>
+@ENDIF_ENABLE_AD_INTEGRATION@
           </description>
           <pattern>
             <alts>
@@ -14449,6 +15991,9 @@ END:VCALENDAR
               <alt>snmp</alt>
               <alt>up</alt>
               <alt>usk</alt>
+@IF_ENABLE_AD_INTEGRATION@
+              <alt>ad</alt>
+@ENDIF_ENABLE_AD_INTEGRATION@
             </alts>
           </pattern>
         </ele>
@@ -14604,7 +16149,7 @@ END:VCALENDAR
             </ele>
           </ele>
         </ele>
-        @IF_ENABLE_CONTAINER_SCANNNING@
+        @IF_ENABLE_CONTAINER_SCANNING@
         <ele>
           <name>oci_image_targets</name>
           <summary>All OCI image targets using this credential</summary>
@@ -14634,7 +16179,7 @@ END:VCALENDAR
             </ele>
           </ele>
         </ele>
-        @ENDIF_ENABLE_CONTAINER_SCANNNING@
+        @ENDIF_ENABLE_CONTAINER_SCANNING@
         <ele>
           <name>public_key</name>
           <pattern>text</pattern>
@@ -14685,6 +16230,38 @@ END:VCALENDAR
           <pattern>text</pattern>
           <summary>The Kerberos realm</summary>
         </ele>
+@IF_ENABLE_AD_INTEGRATION@
+        <ele>
+          <name>host</name>
+          <summary>Active Directory server hostname or address</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>port</name>
+          <summary>Connection port, from 1 through 65535</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>bind_dn</name>
+          <summary>Distinguished name used for authentication</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>base_dn</name>
+          <summary>Base distinguished name for directory searches</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>tls_mode</name>
+          <summary>TLS connection mode</summary>
+          <pattern><alts><alt>ldaps</alt><alt>starttls</alt></alts></pattern>
+        </ele>
+        <ele>
+          <name>ca_certificate</name>
+          <summary>CA certificates in PEM format used to verify the Active Directory server's TLS certificate</summary>
+          <pattern>text</pattern>
+        </ele>
+@ENDIF_ENABLE_AD_INTEGRATION@
       </ele>
       <ele>
         <name>filters</name>
@@ -14907,7 +16484,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-@ENDIF_ENABLE_CREDENTIAL_STORES@
+@IF_ENABLE_CREDENTIAL_STORES@
   <command>
     <name>get_credential_stores</name>
     <summary>Get one or many credential stores</summary>
@@ -15505,7 +17082,7 @@ END:VCALENDAR
       <response>
         <get_features_response status="200" status_text="OK">
           <feature compiled_in="1" enabled="0">
-            <name>OPENVASD</name>
+            <name>ENABLE_OPENVASD</name>
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_CONTAINER_SCANNING</name>
@@ -15521,6 +17098,18 @@ END:VCALENDAR
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
+          </feature>
+          <feature compiled_in="1" enabled="0">
+            <name>ENABLE_JWT_AUTH</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_AD_INTEGRATION</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_SCAN_CLUSTER</name>
           </feature>
         </get_features_response>
       </response>
@@ -19373,7 +20962,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @IF_ENABLE_CONTAINER_SCANNNING@
+  @IF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>get_oci_image_targets</name>
     <summary>Get one or many OCI image targets</summary>
@@ -19891,7 +21480,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @ENDIF_ENABLE_CONTAINER_SCANNNING@
+  @ENDIF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>get_overrides</name>
     <summary>Get one or many overrides</summary>
@@ -24325,6 +25914,538 @@ END:VCALENDAR
     </example>
   </command>
   <command>
+    <name>get_report_exports</name>
+    <summary>Get report exports</summary>
+    <description>
+      <p>
+        The client uses the get_report_exports command to retrieve report
+        export information.
+      </p>
+      <p>
+        The command can return a list of report exports or a single report
+        export when the "report_export_id" attribute is specified.
+      </p>
+      <p>
+        Report export information includes the export type, processing status,
+        progress, associated report and report format, generated file metadata,
+        and error information.
+      </p>
+      <p>
+        The command can be used by clients to poll the state of asynchronous
+        report exports until processing has completed.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>report_export_id</name>
+        <summary>ID of a report export to get</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>filter</name>
+        <summary>Filter term to use for report export retrieval</summary>
+        <type>text</type>
+        <filter_keywords>
+          <option>
+            <name>first</name>
+            <type>integer</type>
+            <summary>
+              Index of the first report export returned, starting at 1
+            </summary>
+          </option>
+          <option>
+            <name>rows</name>
+            <type>integer</type>
+            <summary>Maximum number of report exports to return</summary>
+          </option>
+          <option>
+            <name>sort</name>
+            <type>text</type>
+            <summary>Column to sort by in ascending order</summary>
+          </option>
+          <option>
+            <name>sort-reverse</name>
+            <type>text</type>
+            <summary>Column to sort by in descending order</summary>
+          </option>
+          <column>
+            <name>uuid</name>
+            <type>uuid</type>
+            <summary>Unique ID of the report export</summary>
+          </column>
+          <column>
+            <name>name</name>
+            <type>text</type>
+            <summary>Name of the report export</summary>
+          </column>
+          <column>
+            <name>type</name>
+            <type>text</type>
+            <summary>Type of the report export</summary>
+          </column>
+          <column>
+            <name>status</name>
+            <type>text</type>
+            <summary>Processing status of the report export</summary>
+          </column>
+          <column>
+            <name>progress</name>
+            <type>text</type>
+            <summary>Processing progress of the report export</summary>
+          </column>
+        </filter_keywords>
+      </attrib>
+      <attrib>
+        <name>filt_id</name>
+        <summary>ID of filter to use to filter report exports</summary>
+        <type>uuid</type>
+      </attrib>
+      <attrib>
+        <name>details</name>
+        <summary>Whether to include report export details</summary>
+        <type>boolean</type>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <any><e>report_export</e></any>
+        <o><e>filters</e></o>
+        <o><e>sort</e></o>
+        <o><e>report_exports</e></o>
+        <o><e>report_export_count</e></o>
+      </pattern>
+      <ele>
+        <name>report_export</name>
+        <summary>A report export</summary>
+        <pattern>
+          <attrib>
+            <name>id</name>
+            <summary>ID of the report export</summary>
+            <type>uuid</type>
+            <required>1</required>
+          </attrib>
+          <e>owner</e>
+          <e>name</e>
+          <e>comment</e>
+          <e>creation_time</e>
+          <e>modification_time</e>
+          <e>writable</e>
+          <e>in_use</e>
+          <e>permissions</e>
+          <e>type</e>
+          <e>status</e>
+          <e>progress</e>
+          <e>report</e>
+          <o><e>delta_report</e></o>
+          <e>report_format</e>
+          <o><e>report_config</e></o>
+          <e>file_size</e>
+          <e>content_type</e>
+          <e>extension</e>
+          <e>error_message</e>
+          <e>attempt_count</e>
+          <e>start_time</e>
+          <e>end_time</e>
+        </pattern>
+        <ele>
+          <name>owner</name>
+          <summary>Owner of the report export</summary>
+          <pattern>
+            <e>name</e>
+          </pattern>
+          <ele>
+            <name>name</name>
+            <summary>Name of the owner</summary>
+            <pattern>text</pattern>
+          </ele>
+        </ele>
+        <ele>
+          <name>name</name>
+          <summary>Name of the report export</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>comment</name>
+          <summary>Comment of the report export</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>creation_time</name>
+          <summary>Time the report export was created</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>modification_time</name>
+          <summary>Time the report export was last modified</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>type</name>
+          <summary>Type of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>scan</alt>
+              <alt>audit</alt>
+              <alt>delta_scan</alt>
+              <alt>delta_audit</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>status</name>
+          <summary>Processing status of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>pending</alt>
+              <alt>running</alt>
+              <alt>done</alt>
+              <alt>error</alt>
+              <alt>cancel_requested</alt>
+              <alt>canceled</alt>
+              <alt>expired</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>progress</name>
+          <summary>Processing progress of the report export</summary>
+          <pattern>
+            <alts>
+              <alt>queued</alt>
+              <alt>preparing</alt>
+              <alt>generating</alt>
+              <alt>completed</alt>
+            </alts>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report</name>
+          <summary>Report being exported</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>delta_report</name>
+          <summary>Delta report used by the report export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the delta report</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report_format</name>
+          <summary>Report format used to generate the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report format</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>report_config</name>
+          <summary>Report configuration used by the export</summary>
+          <pattern>
+            <attrib>
+              <name>id</name>
+              <summary>ID of the report configuration</summary>
+              <type>uuid</type>
+              <required>1</required>
+            </attrib>
+          </pattern>
+        </ele>
+        <ele>
+          <name>file_size</name>
+          <summary>Size of the generated report export file in bytes</summary>
+          <pattern><t>integer</t></pattern>
+        </ele>
+        <ele>
+          <name>content_type</name>
+          <summary>Content type of the generated report export file</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>extension</name>
+          <summary>File extension of the generated report export</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>error_message</name>
+          <summary>Error message if report export processing failed</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>attempt_count</name>
+          <summary>Number of processing attempts for the report export</summary>
+          <pattern><t>integer</t></pattern>
+        </ele>
+        <ele>
+          <name>start_time</name>
+          <summary>Time processing of the report export started</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>end_time</name>
+          <summary>Time processing of the report export finished</summary>
+          <pattern>text</pattern>
+        </ele>
+      </ele>
+      <ele>
+        <name>filters</name>
+        <pattern>
+          <attrib>
+            <name>id</name>
+            <summary>UUID of filter if any, otherwise empty or 0</summary>
+            <type>uuid</type>
+          </attrib>
+          <e>term</e>
+          <e>keywords</e>
+        </pattern>
+        <ele>
+          <name>term</name>
+          <summary>Filter term</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>keywords</name>
+          <summary>Filter broken down into keywords</summary>
+          <pattern>
+            <any><e>keyword</e></any>
+          </pattern>
+          <ele>
+            <name>keyword</name>
+            <pattern>
+              <e>column</e>
+              <e>relation</e>
+              <e>value</e>
+            </pattern>
+            <ele>
+              <name>column</name>
+              <summary>Column prefix</summary>
+              <pattern>text</pattern>
+            </ele>
+            <ele>
+              <name>relation</name>
+              <summary>Relation operator</summary>
+              <pattern>
+                <alts>
+                  <alt>=</alt>
+                  <alt>:</alt>
+                  <alt>~</alt>
+                  <alt>&gt;</alt>
+                  <alt>&lt;</alt>
+                </alts>
+              </pattern>
+            </ele>
+            <ele>
+              <name>value</name>
+              <summary>Filter value</summary>
+              <pattern>text</pattern>
+            </ele>
+          </ele>
+        </ele>
+      </ele>
+      <ele>
+        <name>sort</name>
+        <pattern>
+          text
+          <e>field</e>
+        </pattern>
+        <ele>
+          <name>field</name>
+          <pattern>
+            text
+            <e>order</e>
+          </pattern>
+          <ele>
+            <name>order</name>
+            <pattern>
+              <alts>
+                <alt>ascending</alt>
+                <alt>descending</alt>
+              </alts>
+            </pattern>
+          </ele>
+        </ele>
+      </ele>
+      <ele>
+        <name>report_exports</name>
+        <pattern>
+          <attrib>
+            <name>start</name>
+            <summary>First report export</summary>
+            <type>integer</type>
+            <required>1</required>
+          </attrib>
+          <attrib>
+            <name>max</name>
+            <summary>Maximum number of report exports</summary>
+            <type>integer</type>
+            <required>1</required>
+          </attrib>
+        </pattern>
+      </ele>
+      <ele>
+        <name>report_export_count</name>
+        <pattern>
+          text
+          <e>filtered</e>
+          <e>page</e>
+        </pattern>
+        <ele>
+          <name>filtered</name>
+          <summary>Number of report exports after filtering</summary>
+          <pattern><t>integer</t></pattern>
+        </ele>
+        <ele>
+          <name>page</name>
+          <summary>Number of report exports on the current page</summary>
+          <pattern><t>integer</t></pattern>
+        </ele>
+      </ele>
+    </response>
+    <example>
+      <summary>Get report exports</summary>
+      <request>
+        <get_report_exports/>
+      </request>
+      <response>
+        <get_report_exports_response status="200" status_text="OK">
+          <report_export id="08a382cd-98e8-4983-9650-e16099bb39e6">
+            <owner>
+              <name>admin</name>
+            </owner>
+            <name>Report Export</name>
+            <comment/>
+            <creation_time>2026-09-01T08:40:50Z</creation_time>
+            <modification_time>2026-09-01T08:40:51Z</modification_time>
+            <writable>1</writable>
+            <in_use>0</in_use>
+            <permissions>
+              <permission>
+                <name>Everything</name>
+              </permission>
+            </permissions>
+            <type>scan</type>
+            <status>done</status>
+            <progress>completed</progress>
+            <report id="c2cba4ff-2145-47f1-abe1-33b0c3859d65"/>
+            <report_format id="a994b278-1f62-11e1-96ac-406186ea4fc5"/>
+            <file_size>66341</file_size>
+            <content_type>text/xml</content_type>
+            <extension>xml</extension>
+            <error_message/>
+            <attempt_count>1</attempt_count>
+            <start_time>2026-09-01T08:40:50Z</start_time>
+            <end_time>2026-09-01T08:40:50Z</end_time>
+          </report_export>
+          <filters id="">
+            <term>first=1 rows=10 sort=name</term>
+            <keywords>
+              <keyword>
+                <column>first</column>
+                <relation>=</relation>
+                <value>1</value>
+              </keyword>
+              <keyword>
+                <column>rows</column>
+                <relation>=</relation>
+                <value>10</value>
+              </keyword>
+              <keyword>
+                <column>sort</column>
+                <relation>=</relation>
+                <value>name</value>
+              </keyword>
+            </keywords>
+          </filters>
+          <sort>
+            <field>name<order>ascending</order></field>
+          </sort>
+          <report_exports start="1" max="1000"/>
+          <report_export_count>
+            1
+            <filtered>1</filtered>
+            <page>1</page>
+          </report_export_count>
+        </get_report_exports_response>
+      </response>
+    </example>
+    <example>
+      <summary>Get a single report export</summary>
+      <request>
+        <get_report_exports
+          report_export_id="08a382cd-98e8-4983-9650-e16099bb39e6"/>
+      </request>
+      <response>
+        <get_report_exports_response status="200" status_text="OK">
+          <report_export id="08a382cd-98e8-4983-9650-e16099bb39e6">
+            <owner>
+              <name>admin</name>
+            </owner>
+            <name>Report Export</name>
+            <comment/>
+            <creation_time>2026-09-01T08:40:50Z</creation_time>
+            <modification_time>2026-09-01T08:40:51Z</modification_time>
+            <writable>1</writable>
+            <in_use>0</in_use>
+            <permissions>
+              <permission>
+                <name>Everything</name>
+              </permission>
+            </permissions>
+            <type>scan</type>
+            <status>done</status>
+            <progress>completed</progress>
+            <report id="c2cba4ff-2145-47f1-abe1-33b0c3859d65"/>
+            <report_format id="a994b278-1f62-11e1-96ac-406186ea4fc5"/>
+            <file_size>66341</file_size>
+            <content_type>text/xml</content_type>
+            <extension>xml</extension>
+            <error_message/>
+            <attempt_count>1</attempt_count>
+            <start_time>2026-09-01T08:40:50Z</start_time>
+            <end_time>2026-09-01T08:40:50Z</end_time>
+          </report_export>
+          <filters id="">
+            <term>first=1 rows=10 sort=name</term>
+          </filters>
+          <sort>
+            <field>name<order>ascending</order></field>
+          </sort>
+          <report_exports start="1" max="1000"/>
+          <report_export_count>
+            1
+            <filtered>1</filtered>
+            <page>1</page>
+          </report_export_count>
+        </get_report_exports_response>
+      </response>
+    </example>
+  </command>
+  <command>
     <name>get_report_formats</name>
     <summary>Get one or many report formats</summary>
     <description>
@@ -25391,7 +27512,14 @@ END:VCALENDAR
         </ele>
         <ele>
           <name>hostname</name>
-          <summary>Hostname of the host</summary>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -27806,6 +29934,7 @@ END:VCALENDAR
               </results>
               <host>
                 <ip>127.0.1.1</ip>
+                <hostname>localhost</hostname>
                 <asset asset_id="167a7f18-df86-4695-a6ff-2516ffe2ad43"/>
                 <start>2010-02-21T15:35:31Z</start>
                 <end>2010-02-21T16:31:13Z</end>
@@ -29661,6 +31790,7 @@ END:VCALENDAR
               <e>agent_control</e>
               <e>agent_script_executor</e>
               <e>heartbeat</e>
+              <e>file_search</e>
             </pattern>
             <ele>
               <name>agent_control</name>
@@ -29736,6 +31866,34 @@ END:VCALENDAR
                 <name>miss_until_inactive</name>
                 <summary>Consecutive missed heartbeats before marking agent inactive</summary>
                 <pattern><type>integer</type></pattern>
+              </ele>
+            </ele>
+            <ele>
+              <name>file_search</name>
+              <summary>File search configuration</summary>
+              <pattern><e>excluded_paths</e></pattern>
+              <ele>
+                <name>excluded_paths</name>
+                <summary>Paths excluded from file searches</summary>
+                <description>
+                  <p>
+                    Paths are returned as text. An empty list has no item
+                    elements and an is_list value of 0.
+                  </p>
+                </description>
+                <pattern>
+                  <attrib>
+                    <name>is_list</name>
+                    <type>boolean</type>
+                    <required>0</required>
+                  </attrib>
+                  <any><e>item</e></any>
+                </pattern>
+                <ele>
+                  <name>item</name>
+                  <summary>Excluded file path</summary>
+                  <pattern><type>text</type></pattern>
+                </ele>
               </ele>
             </ele>
           </ele>
@@ -29951,6 +32109,13 @@ END:VCALENDAR
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\ProgramData\Example\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </agent_defaults>
             <agent_control_defaults>
               <update_to_latest>1</update_to_latest>
@@ -31369,6 +33534,7 @@ END:VCALENDAR
           <e>in_use</e>
           <e>permissions</e>
           <o><e>user_tags</e></o>
+          <e>source</e>
           <e>hosts</e>
           <e>exclude_hosts</e>
           <e>max_hosts</e>
@@ -31418,6 +33584,11 @@ END:VCALENDAR
           <name>modification_time</name>
           <summary>Date and time the target was last modified</summary>
           <pattern><t>iso_time</t></pattern>
+        </ele>
+        <ele>
+          <name>source</name>
+          <summary>How the target was created: manual or active_directory</summary>
+          <pattern>text</pattern>
         </ele>
         <ele>
           <name>hosts</name>
@@ -31944,6 +34115,7 @@ END:VCALENDAR
             <modification_time>2018-08-29T20:21:33Z</modification_time>
             <writable>0</writable>
             <in_use>7</in_use>
+            <source>manual</source>
             <hosts>localhost</hosts>
             <max_hosts>1</max_hosts>
             <ssh_credential id="">
@@ -31975,6 +34147,7 @@ END:VCALENDAR
             <modification_time>2018-08-29T20:21:33Z</modification_time>
             <writable>0</writable>
             <in_use>4</in_use>
+            <source>manual</source>
             <hosts>dik.example.org</hosts>
             <max_hosts>1</max_hosts>
             <ssh_credential id="58ff2793-2dc7-43fe-85f9-20bfac5a87e4">
@@ -32355,9 +34528,9 @@ END:VCALENDAR
               <e>usage_type</e>
               <e>config</e>
               <e>target</e>
-              @IF_ENABLE_CONTAINER_SCANNNING@
+              @IF_ENABLE_CONTAINER_SCANNING@
               <o><e>oci_image_target</e></o>
-              @ENDIF_ENABLE_CONTAINER_SCANNNING@
+              @ENDIF_ENABLE_CONTAINER_SCANNING@
               @IF_ENABLE_AGENTS@
               <o><e>agent_group</e></o>
               @ENDIF_ENABLE_AGENTS@
@@ -32578,7 +34751,7 @@ END:VCALENDAR
             <pattern><t>boolean</t></pattern>
           </ele>
         </ele>
-        @IF_ENABLE_CONTAINER_SCANNNING@
+        @IF_ENABLE_CONTAINER_SCANNING@
         <ele>
           <name>oci_image_target</name>
           <summary>The OCI images scanned by the task</summary>
@@ -32609,7 +34782,7 @@ END:VCALENDAR
             <pattern><t>boolean</t></pattern>
           </ele>
         </ele>
-        @ENDIF_ENABLE_CONTAINER_SCANNNING@
+        @ENDIF_ENABLE_CONTAINER_SCANNING@
         @IF_ENABLE_AGENTS@
         <ele>
           <name>agent_group</name>
@@ -36554,6 +38727,7 @@ END:VCALENDAR
           <o><e>agent_control</e></o>
           <o><e>agent_script_executor</e></o>
           <o><e>heartbeat</e></o>
+          <o><e>file_search</e></o>
         </pattern>
         <ele>
           <name>agent_control</name>
@@ -36586,8 +38760,21 @@ END:VCALENDAR
             <pattern><any><e>item</e></any></pattern>
             <ele>
               <name>item</name>
-              <summary>Cron expression</summary>
-              <pattern><type>text</type></pattern>
+              <summary>Scheduler cron entry</summary>
+              <pattern>
+                <e>cron</e>
+                <e>max_delay_seconds</e>
+              </pattern>
+              <ele>
+                <name>cron</name>
+                <summary>Cron expression</summary>
+                <pattern><type>text</type></pattern>
+              </ele>
+              <ele>
+                <name>max_delay_seconds</name>
+                <summary>Maximum scheduling delay in seconds</summary>
+                <pattern><type>integer</type></pattern>
+              </ele>
             </ele>
           </ele>
         </ele>
@@ -36607,6 +38794,36 @@ END:VCALENDAR
             <name>miss_until_inactive</name>
             <summary>Consecutive missed heartbeats before marking agent inactive</summary>
             <pattern><type>integer</type></pattern>
+          </ele>
+        </ele>
+        <ele>
+          <name>file_search</name>
+          <summary>File search configuration</summary>
+          <pattern><o><e>excluded_paths</e></o></pattern>
+          <ele>
+            <name>excluded_paths</name>
+            <summary>Paths excluded from file searches</summary>
+            <description>
+              <p>
+                An empty excluded_paths element clears the excluded paths.
+                Backslash pairs are converted to single backslashes before
+                paths are sent to the Agent Controller. Single backslashes
+                are preserved.
+              </p>
+            </description>
+            <pattern>
+              <attrib>
+                <name>is_list</name>
+                <type>boolean</type>
+                <required>0</required>
+              </attrib>
+              <any><e>item</e></any>
+            </pattern>
+            <ele>
+              <name>item</name>
+              <summary>Excluded file path</summary>
+              <pattern><type>text</type></pattern>
+            </ele>
           </ele>
         </ele>
       </ele>
@@ -36655,14 +38872,27 @@ END:VCALENDAR
                 <bulk_throttle_time_in_ms>100</bulk_throttle_time_in_ms>
                 <indexer_dir_depth>10</indexer_dir_depth>
                 <scheduler_cron_time is_list="1">
-                  <item>0 23 * * *</item>
-                  <item>0 22 * * *</item>
+                  <item>
+                    <cron>0 23 * * *</cron>
+                    <max_delay_seconds>30</max_delay_seconds>
+                  </item>
+                  <item>
+                    <cron>0 22 * * *</cron>
+                    <max_delay_seconds>60</max_delay_seconds>
+                  </item>
                 </scheduler_cron_time>
               </agent_script_executor>
               <heartbeat>
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\\ProgramData\\Example\\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </agent_defaults>
             <agent_control_defaults>
               <update_to_latest>1</update_to_latest>
@@ -36683,6 +38913,11 @@ END:VCALENDAR
         The agent_group_id attribute is required to identify which group
         should be modified.
       </p>
+      <p>
+        Omitting agents preserves the current membership. If agents is provided,
+        it must contain at least one agent and replaces the current membership.
+        An empty agents element is rejected with "No agents provided".
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -36693,6 +38928,7 @@ END:VCALENDAR
       <o><e>name</e></o>
       <o><e>comment</e></o>
       <o><e>scheduler_cron_time</e></o>
+      <o><e>max_delay_seconds</e></o>
       <o><e>agents</e></o>
     </pattern>
     <ele>
@@ -36711,6 +38947,12 @@ END:VCALENDAR
       <name>scheduler_cron_time</name>
       <summary>Scheduler cron time for the agent group</summary>
       <pattern><type>text</type></pattern>
+      <required>0</required>
+    </ele>
+    <ele>
+      <name>max_delay_seconds</name>
+      <summary>Maximum scheduling delay in seconds</summary>
+      <pattern><type>integer</type></pattern>
       <required>0</required>
     </ele>
     <ele>
@@ -36751,6 +38993,7 @@ END:VCALENDAR
           <name>Updated Group Name</name>
           <comment>Modified via gvm-cli</comment>
           <scheduler_cron_time>0 */1 * * *</scheduler_cron_time>
+          <max_delay_seconds>30</max_delay_seconds>
           <agents>
             <agent id="48c1b767-b699-45a4-a8bb-3325f2865913"/>
           </agents>
@@ -36818,6 +39061,7 @@ END:VCALENDAR
         <o><e>agent_control</e></o>
         <o><e>agent_script_executor</e></o>
         <o><e>heartbeat</e></o>
+        <o><e>file_search</e></o>
       </pattern>
       <ele>
         <name>agent_control</name>
@@ -36873,6 +39117,37 @@ END:VCALENDAR
           <pattern><type>integer</type></pattern>
         </ele>
       </ele>
+      <ele>
+        <name>file_search</name>
+        <summary>File search configuration</summary>
+        <pattern><o><e>excluded_paths</e></o></pattern>
+        <ele>
+          <name>excluded_paths</name>
+          <summary>Paths excluded from file searches</summary>
+          <description>
+            <p>
+              An empty excluded_paths element clears the excluded paths.
+              Backslash pairs are converted to single backslashes before
+              paths are sent to the Agent Controller. Single backslashes
+              are preserved.
+              Omit file_search to preserve the existing excluded paths.
+            </p>
+          </description>
+          <pattern>
+            <attrib>
+              <name>is_list</name>
+              <type>boolean</type>
+              <required>0</required>
+            </attrib>
+            <any><e>item</e></any>
+          </pattern>
+          <ele>
+            <name>item</name>
+            <summary>Excluded file path</summary>
+            <pattern><type>text</type></pattern>
+          </ele>
+        </ele>
+      </ele>
     </ele>
     <ele>
       <name>comment</name>
@@ -36923,6 +39198,13 @@ END:VCALENDAR
               <interval_in_seconds>300</interval_in_seconds>
               <miss_until_inactive>1</miss_until_inactive>
             </heartbeat>
+            <file_search>
+              <excluded_paths is_list="1">
+                <item>C:\\ProgramData\\Example\\Cache</item>
+                <item>/opt/private</item>
+                <item>/var/lib/example/cache</item>
+              </excluded_paths>
+            </file_search>
           </config>
           <comment>example update</comment>
         </modify_agent>
@@ -37488,6 +39770,21 @@ END:VCALENDAR
         The login and password can only be changed for password credentials.
         Modification of login or password on package credentials is forbidden.
       </p>
+      @IF_ENABLE_AD_INTEGRATION@
+      <p>
+        For AD credentials, the resulting supplied/retained host and port are
+        checked against gvmd's destination allow lists, even for unrelated
+        updates; rejection rolls back the modification. An empty port clears it
+        to the default (StartTLS 389, LDAPS 636). Malformed supplied hosts return
+        status 400, "Invalid AD host"; policy denial returns status 400,
+        "Active Directory destination is not allowed." Ordinary credential use
+        and referrals are unaffected.
+      </p>
+      <p>
+        Modifying an Active Directory credential also requires the
+        verify_active_directory_credential permission.
+      </p>
+      @ENDIF_ENABLE_AD_INTEGRATION@
     </description>
     <pattern>
       <attrib>
@@ -37509,6 +39806,15 @@ END:VCALENDAR
       <o><e>auth_algorithm</e></o>
       <o><e>privacy</e></o>
       <o><e>realm</e></o>
+      @IF_ENABLE_AD_INTEGRATION@
+      <o><e>host</e></o>
+      <o><e>port</e></o>
+      <o><e>bind_dn</e></o>
+      <o><e>bind_password</e></o>
+      <o><e>base_dn</e></o>
+      <o><e>tls_mode</e></o>
+      <o><e>ca_certificate</e></o>
+      @ENDIF_ENABLE_AD_INTEGRATION@
     </pattern>
     <ele>
       <name>name</name>
@@ -37647,6 +39953,43 @@ END:VCALENDAR
       <pattern>text</pattern>
       <summary>The Kerberos realm</summary>
     </ele>
+    @IF_ENABLE_AD_INTEGRATION@
+    <ele>
+      <name>host</name>
+      <summary>Active Directory server hostname or address</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>port</name>
+      <summary>Connection port, from 1 through 65535</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_dn</name>
+      <summary>Distinguished name used for authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_password</name>
+      <summary>Password used for bind authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>base_dn</name>
+      <summary>Base distinguished name for directory searches</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>tls_mode</name>
+      <summary>TLS connection mode</summary>
+      <pattern><alts><alt>ldaps</alt><alt>starttls</alt></alts></pattern>
+    </ele>
+    <ele>
+      <name>ca_certificate</name>
+      <summary>CA certificates in PEM format used to verify the Active Directory server's TLS certificate</summary>
+      <pattern>text</pattern>
+    </ele>
+    @ENDIF_ENABLE_AD_INTEGRATION@
     <response>
       <pattern>
         <attrib>
@@ -37674,6 +40017,130 @@ END:VCALENDAR
       </response>
     </example>
   </command>
+  @IF_ENABLE_CREDENTIAL_STORES@
+  <command>
+    <name>modify_credential_store</name>
+    <summary>Modify an existing credential store</summary>
+    <description>
+      <p>
+        The client uses the modify_credential_store command to update the
+        connection configuration of an existing credential store.
+      </p>
+      <p>
+        This command is only available when gvmd is built with
+        ENABLE_CREDENTIAL_STORES.  Elements omitted from the request leave
+        their existing values unchanged.
+      </p>
+      <p>
+        A successful response has status 200.  Missing or invalid request
+        data, invalid preference values, and missing permission result in
+        status 400; a credential store that cannot be found results in status
+        404; and an unexpected error results in status 500.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_store_id</name>
+        <summary>ID of the credential store to modify</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <o><e>active</e></o>
+      <o><e>host</e></o>
+      <o><e>path</e></o>
+      <o><e>port</e></o>
+      <o><e>comment</e></o>
+      <o><e>preferences</e></o>
+    </pattern>
+    <ele>
+      <name>active</name>
+      <summary>Whether the credential store is active</summary>
+      <pattern><t>boolean</t></pattern>
+    </ele>
+    <ele>
+      <name>host</name>
+      <summary>Host address or hostname of the external service</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>path</name>
+      <summary>Path of the external service</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>port</name>
+      <summary>
+        Port of the external service.  Use an integer from 1 through 65535,
+        or an empty element to remove the configured port.
+      </summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>comment</name>
+      <summary>Comment on the credential store</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>preferences</name>
+      <summary>Preference values to update</summary>
+      <description>
+        Each preference name must exist for the credential store.  Omitting a
+        preference value resets that preference to its default value.
+      </description>
+      <pattern>
+        <any><e>preference</e></any>
+      </pattern>
+      <ele>
+        <name>preference</name>
+        <pattern>
+          <e>name</e>
+          <o><e>value</e></o>
+        </pattern>
+        <ele>
+          <name>name</name>
+          <summary>Name of an existing credential store preference</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>value</name>
+          <summary>New value for the preference</summary>
+          <pattern>text</pattern>
+        </ele>
+      </ele>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Modify a credential store comment and preference</summary>
+      <request>
+        <modify_credential_store credential_store_id="a84a4c36-6687-4cd5-baf2-87f79c5897b4">
+          <comment>CyberArk credentials for production systems.</comment>
+          <preferences>
+            <preference>
+              <name>app_id</name>
+              <value>gvmd</value>
+            </preference>
+          </preferences>
+        </modify_credential_store>
+      </request>
+      <response>
+        <modify_credential_store_response status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_CREDENTIAL_STORES@
   <command>
     <name>modify_filter</name>
     <summary>Modify an existing filter</summary>
@@ -38090,7 +40557,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @IF_ENABLE_CONTAINER_SCANNNING@
+  @IF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>modify_oci_image_target</name>
     <summary>Modify an existing OCI image target</summary>
@@ -38173,7 +40640,7 @@ END:VCALENDAR
       </response>
     </example>
   </command>
-  @ENDIF_ENABLE_CONTAINER_SCANNNING@
+  @ENDIF_ENABLE_CONTAINER_SCANNING@
   <command>
     <name>modify_override</name>
     <summary>Modify an existing override</summary>
@@ -39087,6 +41554,7 @@ END:VCALENDAR
         <type>uuid</type>
         <required>1</required>
       </attrib>
+      <o><e>source</e></o>
       <o><e>comment</e></o>
       <o><e>name</e></o>
       <o><e>hosts</e></o>
@@ -39119,6 +41587,11 @@ END:VCALENDAR
       <name>name</name>
       <summary>Name of target</summary>
       <pattern><t>name</t></pattern>
+    </ele>
+    <ele>
+      <name>source</name>
+      <summary>Target source: manual or active_directory; omitted to keep the current source</summary>
+      <pattern>text</pattern>
     </ele>
     <ele>
       <name>hosts</name>
@@ -39341,9 +41814,9 @@ END:VCALENDAR
         @IF_ENABLE_AGENTS@
         <e>agent_group</e>
         @ENDIF_ENABLE_AGENTS@
-        @IF_ENABLE_CONTAINER_SCANNNING@
+        @IF_ENABLE_CONTAINER_SCANNING@
         <e>oci_image_target</e>
-        @ENDIF_ENABLE_CONTAINER_SCANNNING@
+        @ENDIF_ENABLE_CONTAINER_SCANNING@
         @IF_ENABLE_WEB_APPLICATION_SCANNING@
         <e>web_application_target</e>
         @ENDIF_ENABLE_WEB_APPLICATION_SCANNING@
@@ -39466,7 +41939,7 @@ END:VCALENDAR
       </pattern>
     </ele>
     @ENDIF_ENABLE_AGENTS@
-    @IF_ENABLE_CONTAINER_SCANNNING@
+    @IF_ENABLE_CONTAINER_SCANNING@
     <ele>
       <name>oci_image_target</name>
       <summary>The OCI images scanned by the task</summary>
@@ -39478,7 +41951,7 @@ END:VCALENDAR
         </attrib>
       </pattern>
     </ele>
-    @ENDIF_ENABLE_CONTAINER_SCANNNING@
+    @ENDIF_ENABLE_CONTAINER_SCANNING@
     @IF_ENABLE_WEB_APPLICATION_SCANNING@
     <ele>
       <name>web_application_target</name>
@@ -40407,6 +42880,191 @@ END:VCALENDAR
       </response>
     </example>
   </command>
+  @IF_ENABLE_AD_INTEGRATION@
+  <command>
+    <name>verify_active_directory_credential</name>
+    <summary>Verify an Active Directory credential</summary>
+    <description>
+      <p>
+        The client uses the verify_active_directory_credential command to test
+        an Active Directory connection and bind credentials. Admin and Super
+        Admin have access by default. Other users require an explicit
+        verify_active_directory_credential permission.
+      </p>
+      <p>
+        The request must contain either only the credential_id attribute to
+        verify a saved Active Directory credential, or the inline connection
+        fields.  The two forms cannot be combined.  In the inline form, host,
+        bind_dn, bind_password, base_dn, and tls_mode are required; port and
+        ca_certificate are optional.
+      </p>
+      <p>
+        Both forms check the initial host and port against gvmd's destination
+        allow lists before connecting; referrals are unaffected. Omitted ports
+        use 389 for StartTLS or 636 for LDAPS. Malformed inline hosts return
+        status 400, "Invalid AD host"; policy denial returns status 400,
+        "Active Directory destination is not allowed." Invalid saved settings
+        return status 400, "Stored Active Directory credential configuration is invalid".
+      </p>
+      <p>
+        This command is only available when gvmd is built with
+        ENABLE_AD_INTEGRATION.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_id</name>
+        <summary>ID of a saved Active Directory credential to verify</summary>
+        <type>uuid</type>
+        <required>0</required>
+      </attrib>
+      <o>
+        <g>
+          <e>host</e>
+          <o><e>port</e></o>
+          <e>bind_dn</e>
+          <e>bind_password</e>
+          <e>base_dn</e>
+          <e>tls_mode</e>
+          <o><e>ca_certificate</e></o>
+        </g>
+      </o>
+    </pattern>
+    <ele>
+      <name>host</name>
+      <summary>Active Directory server hostname or address</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>port</name>
+      <summary>Connection port, from 1 through 65535</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_dn</name>
+      <summary>Distinguished name used for authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_password</name>
+      <summary>Password used for bind authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>base_dn</name>
+      <summary>Base distinguished name for directory searches</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>tls_mode</name>
+      <summary>TLS connection mode</summary>
+      <pattern><alts><alt>ldaps</alt><alt>starttls</alt></alts></pattern>
+    </ele>
+    <ele>
+      <name>ca_certificate</name>
+      <summary>CA certificates in PEM format used to verify the Active Directory server's TLS certificate</summary>
+      <pattern>text</pattern>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Verify a saved Active Directory credential</summary>
+      <request>
+        <verify_active_directory_credential
+            credential_id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6"/>
+      </request>
+      <response>
+        <verify_active_directory_credential_response
+            status="200" status_text="OK"/>
+      </response>
+    </example>
+    <example>
+      <summary>Verify inline Active Directory connection settings</summary>
+      <request>
+        <verify_active_directory_credential>
+          <host>dc.example.com</host>
+          <port>636</port>
+          <bind_dn>CN=svc-gvm,OU=Service Accounts,DC=example,DC=com</bind_dn>
+          <bind_password>example-password</bind_password>
+          <base_dn>DC=example,DC=com</base_dn>
+          <tls_mode>ldaps</tls_mode>
+        </verify_active_directory_credential>
+      </request>
+      <response>
+        <verify_active_directory_credential_response
+            status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_AD_INTEGRATION@
+  @IF_ENABLE_CREDENTIAL_STORES@
+  <command>
+    <name>verify_credential_store</name>
+    <summary>Verify a credential store</summary>
+    <description>
+      <p>
+        The client uses the verify_credential_store command to validate the
+        configuration of an existing credential store and test its connection
+        to the external service.
+      </p>
+      <p>
+        This command is only available when gvmd is built with
+        ENABLE_CREDENTIAL_STORES.  In such a build, a disabled credential
+        store runtime feature results in status 400.
+      </p>
+      <p>
+        A successful verification has status 200.  Missing or invalid request
+        data, invalid credential store configuration, missing permission, or a
+        disabled runtime feature result in status 400; a credential store that
+        cannot be found results in status 404; a failed connection results in
+        status 503; and an unexpected error results in status 500.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_store_id</name>
+        <summary>ID of the credential store to verify</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+    </pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Verify a credential store</summary>
+      <request>
+        <verify_credential_store credential_store_id="a84a4c36-6687-4cd5-baf2-87f79c5897b4"/>
+      </request>
+      <response>
+        <verify_credential_store_response status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_CREDENTIAL_STORES@
   <command>
     <name>verify_report_format</name>
     <summary>Verify a report format</summary>

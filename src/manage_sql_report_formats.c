@@ -22,6 +22,7 @@
 #include "sql.h"
 #include "utils.h"
 
+#include <assert.h>
 #include <cjson/cJSON.h>
 #include <errno.h>
 #include <glib.h>
@@ -283,6 +284,7 @@ find_signature (const gchar *location, const gchar *installer_filename,
 
               g_error_free (error);
               error = NULL;
+              g_free (signature_filename);
               signature_filename = g_build_filename (GVMD_STATE_DIR,
                                                      "signatures",
                                                      location,
@@ -327,6 +329,7 @@ find_signature (const gchar *location, const gchar *installer_filename,
           g_error_free (error);
           return -1;
         }
+      g_free (signature_filename);
       g_free (signature_basename);
       return 0;
     }
@@ -593,7 +596,7 @@ save_report_format_files (const gchar *report_id, array_t *files,
   index = 0;
   while ((file_name = (gchar*) g_ptr_array_index (files, index++)))
     {
-      gchar *contents, *file, *full_file_name;
+      gchar *contents, *file, *executable, *full_file_name;
       gsize contents_size;
       GError *error;
       int ret;
@@ -606,6 +609,8 @@ save_report_format_files (const gchar *report_id, array_t *files,
         }
 
       file = file_name + strlen (file_name) + 1;
+      executable = file + strlen (file) + 1;
+
       if (strlen (file))
         contents = (gchar*) g_base64_decode (file, &contents_size);
       else
@@ -641,8 +646,7 @@ save_report_format_files (const gchar *report_id, array_t *files,
           g_free (dir);
           return -1;
         }
-
-      if (strcmp (file_name, "generate") == 0)
+      if (strcmp (executable, "1") == 0 || strcmp (file_name, "generate") == 0)
         ret = chmod (full_file_name, 0755 /* rwxr-xr-x */);
       else
         ret = chmod (full_file_name, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
@@ -4219,6 +4223,7 @@ apply_report_format (gchar *report_format_id,
     }
   g_free (files_xml);
   g_hash_table_destroy (subreports);
+  g_free (rf_dependencies_string);
   if (close (output_fd))
     {
       g_warning ("%s: close of output_fd failed: %s",

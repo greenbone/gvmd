@@ -16,13 +16,25 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ALL_FEATURE_FLAGS: >-
+    -DENABLE_OPENVASD=1
+    -DENABLE_AGENTS=1
+    -DENABLE_CONTAINER_SCANNING=1
+    -DENABLE_WEB_APPLICATION_SCANNING=1
+    -DENABLE_JWT_AUTH=1
+    -DENABLE_SECURITY_INTELLIGENCE_EXPORT=1
+    -DENABLE_CREDENTIAL_STORES=1
+    -DENABLE_AD_INTEGRATION=1
+    -DENABLE_SCAN_CLUSTER=1
+
 jobs:
   check-format:
     name: Check formatting
     runs-on: ubuntu-latest
     steps:
       - name: Check out gvmd
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check Source Format
         run: |
           clang-format -i -style=file src/gmp_{base,delete,get,tickets}.h \
@@ -35,7 +47,7 @@ jobs:
     container: ghcr.io/greenbone/gvm-libs:stable
     steps:
       - name: Check out gvmd
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install clang tools
         run: |
           apt update
@@ -48,7 +60,7 @@ jobs:
           scan-build -o ~/scan-build-report cmake --build build
       - name: Upload scan-build report
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: scan-build-report
           path: ~/scan-build-report/
@@ -65,6 +77,10 @@ jobs:
               name: stable
               container: stable
           - build:
+              name: stable with all features
+              container: stable
+              flags: "$ALL_FEATURE_FLAGS"
+          - build:
               name: oldstable
               container: oldstable
           - build:
@@ -80,7 +96,7 @@ jobs:
               flags: "-DENABLE_OPENVASD=1 -DENABLE_CONTAINER_SCANNING=1"
     container: ghcr.io/greenbone/gvm-libs:${{ matrix.build.container }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install build dependencies
         run: sh .github/install-dependencies.sh .github/build-dependencies.list
       - name: Configure and compile gvmd
@@ -90,12 +106,21 @@ jobs:
           cmake --build build -j $(nproc) -- install
 
   test-units:
-    name: Unit Tests
+    name: Unit Tests (${{ matrix.build.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - build:
+              name: default features
+          - build:
+              name: all features
+              flags: "$ALL_FEATURE_FLAGS"
     container: ghcr.io/greenbone/gvm-libs:stable
     steps:
       - name: Check out gvmd
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install git for Codecov uploader
         run: |
           apt update
@@ -108,7 +133,7 @@ jobs:
         run: git config --global --add safe.directory '*'
       - name: Build gvmd
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=1
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DENABLE_COVERAGE=1 ${{ matrix.build.flags || '' }}
           cmake --build build
       - name: Configure and run tests
         run: CTEST_OUTPUT_ON_FAILURE=1 cmake --build build -- tests test
@@ -124,7 +149,7 @@ jobs:
     name: Check CMake Formatting
     runs-on: "ubuntu-latest"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: greenbone/actions/uv@v3
         with:
           install: gersemi
