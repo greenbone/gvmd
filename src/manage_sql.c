@@ -5436,15 +5436,15 @@ authenticate_any_method (const gchar *username, const gchar *password,
 
 #if ENABLE_JWT_AUTH
 /**
- * @brief Generate a new JSON web token for the given username.
+ * @brief Generate a new JSON web token for the given user UUID.
  *
- * @param[in]  username   Username to generate token for.
+ * @param[in]  user_uuid  UUID of the user to generate token for.
  * @param[out] token_ret  Return pointer for newly allocated token.
  *
  * @return 0 success, -1 error.
  */
 static int
-generate_jwt_for_user (const char *username, gchar **token_ret)
+generate_jwt_for_user (const char *user_uuid, gchar **token_ret)
 {
   gvm_jwt_generate_token_err_t generate_token_err
     = GVM_JWT_GENERATE_TOKEN_ERR_INTERNAL_ERROR;
@@ -5461,7 +5461,7 @@ generate_jwt_for_user (const char *username, gchar **token_ret)
       return -1;
     }
 
-  token = gvm_jwt_generate_token (secret, username,
+  token = gvm_jwt_generate_token (secret, user_uuid,
                                   get_jwt_access_duration (),
                                   &generate_token_err);
 
@@ -5525,23 +5525,23 @@ authenticate (credentials_t* credentials)
       sub = gvm_jwt_claims_get_sub (claims);
       if (sub == NULL)
         {
-          g_debug ("%s: subject (username) missing in token claims", __func__);
+          g_debug ("%s: subject (user UUID) missing in token claims", __func__);
           gvm_jwt_claims_free (claims);
           return 1;
         }
 
-      credentials->username = g_strdup (sub);
+      credentials->uuid = g_strdup (sub);
       gvm_jwt_claims_free (claims);
 
-      credentials->uuid = sql_string_ps ("SELECT uuid FROM users"
-                                         " WHERE name = $1",
-                                         SQL_STR_PARAM (credentials->username),
-                                         NULL);
+      credentials->username = sql_string_ps ("SELECT name FROM users"
+                                             " WHERE uuid = $1",
+                                             SQL_STR_PARAM (credentials->uuid),
+                                             NULL);
 
-      if (credentials->uuid == NULL)
+      if (credentials->username == NULL)
         {
           g_debug ("%s: user '%s' not found",
-                     __func__, credentials->username);
+                     __func__, credentials->uuid);
           return 1;
         }
 
@@ -5624,7 +5624,7 @@ authenticate (credentials_t* credentials)
     {
 #if ENABLE_JWT_AUTH
       char *new_jwt = NULL;
-      if (generate_jwt_for_user (credentials->username, &new_jwt))
+      if (generate_jwt_for_user (credentials->uuid, &new_jwt))
         {
           free (credentials->uuid);
           credentials->uuid = NULL;
