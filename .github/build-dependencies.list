@@ -6,6 +6,7 @@ git
 lcov
 libbsd-dev
 libcjson-dev
+libcurl4-openssl-dev
 libglib2.0-dev
 libgnutls28-dev
 libgpgme-dev

@@ -14,10 +14,11 @@ Prerequisites:
 * glib-2.0 >= 2.42
 * gnutls >= 3.2.15
 * gpgme
-* [gvm-libs](https://github.com/greenbone/gvm-libs/) >= 23.17.0 (or 23.18 if ENABLE_AGENTS)
+* [gvm-libs](https://github.com/greenbone/gvm-libs/) >= 23.19.0
 * [gvm-auth-lib](https://github.com/greenbone/gvm-auth-lib/) >= 0.3 (if ENABLE_SECURITY_INTELLIGENCE_EXPORT or ENABLE_JWT_AUTH is enabled or 0.4 ENABLE_AGENTS is enabled)
 * libical >= 3.0.11
 * libbsd
+* libcurl >= 7.83.0 (if ENABLE_HTTP_SCANNER, ENABLE_SECURITY_INTELLIGENCE_EXPORT or ENABLE_SCAN_CLUSTER is enabled)
 * pkg-config
 * PostgreSQL database >= 9.6
 * xsltproc
@@ -28,6 +29,7 @@ Install these prerequisites on Debian stable:
       cmake \
       gcc \
       libcjson-dev \
+      libcurl4-openssl-dev \
       libglib2.0-dev \
       libgnutls28-dev \
       libgpgme-dev \
@@ -801,6 +803,60 @@ jwt_secret_type = shared
 jwt_decode_secret = <INSERT_SECRET_HERE>
 jwt_encode_secret = <INSERT_SECRET_HERE>
 ```
+
+## Scan Cluster Connection Configuration
+
+Scan cluster support requires the scan cluster feature flag to be enabled as documented in [Feature Flags Overview](docs/feature-flags.md#scan-cluster-integration).
+
+It can be configured in the `[scan_cluster]` section of
+`gvmd.conf`.
+
+| Option | Environment override | Value |
+| --- | --- | --- |
+| `node_manager_base_url` | `GVMD_NODE_MANAGER_BASE_URL` | HTTPS base URL of the node manager |
+| `node_manager_client_cert` | `GVMD_NODE_MANAGER_CLIENT_CERT` | Inline PEM client certificate or chain |
+| `node_manager_client_cert_path` | `GVMD_NODE_MANAGER_CLIENT_CERT_PATH` | Client certificate PEM file |
+| `node_manager_client_key` | `GVMD_NODE_MANAGER_CLIENT_KEY` | Inline unencrypted PEM private key |
+| `node_manager_client_key_path` | `GVMD_NODE_MANAGER_CLIENT_KEY_PATH` | Unencrypted private key PEM file |
+| `node_manager_ca_cert` | `GVMD_NODE_MANAGER_CA_CERT` | Inline PEM CA certificate or bundle |
+| `node_manager_ca_cert_path` | `GVMD_NODE_MANAGER_CA_CERT_PATH` | CA certificate PEM file |
+| `scanner_client_cert` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT` | Inline PEM scanner client certificate or chain |
+| `scanner_client_cert_path` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT_PATH` | Scanner client certificate PEM file |
+| `scanner_client_key` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY` | Inline unencrypted PEM scanner client private key |
+| `scanner_client_key_path` | `GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY_PATH` | Unencrypted scanner client private key PEM file |
+| `scanner_ca_cert` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT` | Inline PEM scanner CA certificate or bundle |
+| `scanner_ca_cert_path` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT_PATH` | Scanner CA certificate PEM file |
+
+To fully enable the integration, set the `node_manager_base_url` to the absolute base URL of the node manager and define the node manager client certificate, client key and CA certificate, and the scanner client certificate, client key and CA certificate.
+
+One option for providing the certificates is to set paths for the certificates:
+
+```ini
+[scan_cluster]
+node_manager_base_url = https://node-manager.example.com:8443
+node_manager_client_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-cert.pem
+node_manager_client_key_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-client-key.pem
+node_manager_ca_cert_path = /var/lib/gvm/gvmd/scan-cluster/node-manager-ca-cert.pem
+scanner_client_cert_path = /var/lib/gvm/gvmd/scan-cluster/scanner-client-cert.pem
+scanner_client_key_path = /var/lib/gvm/gvmd/scan-cluster/scanner-client-key.pem
+scanner_ca_cert_path = /var/lib/gvm/gvmd/scan-cluster/scanner-ca-cert.pem
+```
+
+Alternatively, you can also use inline PEM in `gvmd.conf` with `\n` escapes for newlines, for example:
+
+```ini
+node_manager_client_cert = -----BEGIN CERTIFICATE-----\n<BASE64_DATA>\n-----END CERTIFICATE-----\n
+```
+
+Inline environment values contain literal PEM newlines; they are not unescaped
+again.
+
+Files must contain nonempty PEM data without embedded NUL bytes.
+
+All certificates and private keys must be unencrypted PEM.
+
+The base URL must be an absolute HTTPS URL with a nonempty host and an optional port from 1 to 65535.
+Credentials, queries, fragments, internal whitespace, and control characters are rejected. Surrounding whitespace and trailing slashes are removed.
 
 ## Static code analysis with the Clang Static Analyzer
 

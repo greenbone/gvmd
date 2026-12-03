@@ -19,6 +19,14 @@ pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 
+if(
+  ENABLE_HTTP_SCANNER
+  OR ENABLE_SECURITY_INTELLIGENCE_EXPORT
+  OR ENABLE_SCAN_CLUSTER
+)
+  pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
+endif()
+
 if(ENABLE_HTTP_SCANNER)
   pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.9)
   pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=22.41)
@@ -87,6 +95,13 @@ if(ENABLE_AD_INTEGRATION)
 else(ENABLE_AD_INTEGRATION)
   message(STATUS "ENABLE_AD_INTEGRATION flag is not enabled")
 endif(ENABLE_AD_INTEGRATION)
+
+if(ENABLE_SCAN_CLUSTER)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.19)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.19)
+else(ENABLE_SCAN_CLUSTER)
+  message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
+endif(ENABLE_SCAN_CLUSTER)
 
 pkg_check_modules(GNUTLS REQUIRED gnutls>=3.2.15)
 pkg_check_modules(GLIB REQUIRED glib-2.0>=2.42)
@@ -164,9 +179,11 @@ else(WITH_LIBTHEIA)
 endif(WITH_LIBTHEIA)
 
 include_directories(
+  ${CURL_INCLUDE_DIRS}
   ${LIBGVM_AD_CONNECTOR_INCLUDE_DIRS}
   ${LIBGVM_AGENT_CONTROLLER_INCLUDE_DIRS}
   ${LIBGVM_GMP_INCLUDE_DIRS}
+  ${LIBGVM_HTTP_INCLUDE_DIRS}
   ${LIBGVM_OPENVASD_INCLUDE_DIRS}
   ${LIBGVM_BASE_INCLUDE_DIRS}
   ${LIBGVM_UTIL_INCLUDE_DIRS}
@@ -295,6 +312,10 @@ endif()
 
 if(ENABLE_AD_INTEGRATION)
   list(APPEND ALL_MANAGE_SRC manage_active_directory.c)
+endif()
+
+if(ENABLE_SCAN_CLUSTER)
+  list(APPEND ALL_MANAGE_SRC manage_scan_cluster.c)
 endif()
 
 set(
@@ -514,6 +535,7 @@ target_link_libraries(
   ${PostgreSQL_LIBRARIES}
   ${LIBBSD_LDFLAGS}
   ${CJSON_LDFLAGS}
+  ${CURL_LDFLAGS}
   ${GLIB_LDFLAGS}
   ${GTHREAD_LDFLAGS}
   ${LIBGVM_AGENT_CONTROLLER_LDFLAGS}
@@ -735,6 +757,10 @@ set(
 )
 set(EXTRA_SRC ${ALL_MANAGE_SRC})
 add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
+
+if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
+endif()
 
 if(ENABLE_AGENTS)
   add_unit_test(

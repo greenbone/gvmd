@@ -17082,7 +17082,7 @@ END:VCALENDAR
       <response>
         <get_features_response status="200" status_text="OK">
           <feature compiled_in="1" enabled="0">
-            <name>OPENVASD</name>
+            <name>ENABLE_OPENVASD</name>
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_CONTAINER_SCANNING</name>
@@ -17098,6 +17098,18 @@ END:VCALENDAR
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
+          </feature>
+          <feature compiled_in="1" enabled="0">
+            <name>ENABLE_JWT_AUTH</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_AD_INTEGRATION</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_SCAN_CLUSTER</name>
           </feature>
         </get_features_response>
       </response>
