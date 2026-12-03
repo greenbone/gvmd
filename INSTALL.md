@@ -18,6 +18,7 @@ Prerequisites:
 * [gvm-auth-lib](https://github.com/greenbone/gvm-auth-lib/) >= 0.3 (if ENABLE_SECURITY_INTELLIGENCE_EXPORT or ENABLE_JWT_AUTH is enabled or 0.4 ENABLE_AGENTS is enabled)
 * libical >= 3.0.11
 * libbsd
+* libcurl >= 7.83.0 (if ENABLE_HTTP_SCANNER, ENABLE_SECURITY_INTELLIGENCE_EXPORT or ENABLE_SCAN_CLUSTER is enabled)
 * pkg-config
 * PostgreSQL database >= 9.6
 * xsltproc
@@ -28,6 +29,7 @@ Install these prerequisites on Debian stable:
       cmake \
       gcc \
       libcjson-dev \
+      libcurl4-openssl-dev \
       libglib2.0-dev \
       libgnutls28-dev \
       libgpgme-dev \
