@@ -13765,6 +13765,16 @@ handle_get_features (gmp_parser_t *gmp_parser, GError **error)
     "<feature compiled_in=\"%d\" enabled=\"%d\"><name>%s</name></feature>",
     compiled_in, enabled, "ENABLE_AD_INTEGRATION");
 
+  /* SCAN_CLUSTER */
+  compiled_in = feature_compiled_in (FEATURE_ID_SCAN_CLUSTER) ? 1 : 0;
+  if (compiled_in)
+    enabled = feature_enabled (FEATURE_ID_SCAN_CLUSTER) ? 1 : 0;
+  else
+    enabled = 0;
+  SENDF_TO_CLIENT_OR_FAIL (
+    "<feature compiled_in=\"%d\" enabled=\"%d\"><name>%s</name></feature>",
+    compiled_in, enabled, "ENABLE_SCAN_CLUSTER");
+
   SEND_TO_CLIENT_OR_FAIL ("</get_features_response>");
   set_client_state (CLIENT_AUTHENTIC);
 }
@@ -17762,7 +17772,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#if ENABLE_OPENVASD
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
         {
@@ -17819,7 +17828,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#endif
 #if ENABLE_AGENTS
       case SCANNER_TYPE_AGENT_CONTROLLER:
       case SCANNER_TYPE_AGENT_CONTROLLER_SENSOR:
@@ -19056,7 +19064,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#if ENABLE_OPENVASD
   else if (alive_tests & ALIVE_TEST_HOST_DISCOVERY_IPV6)
     {
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
@@ -19065,7 +19072,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#endif
   else {
     if (alive_tests & ALIVE_TEST_ARP)
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
@@ -28938,6 +28944,14 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
+                case -10:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task",
+                     "Host Discovery IPv6 is not supported by OSP scanners"));
+                  log_event_fail ("task", "Task",
+                                  resume_task_data->task_id,
+                                  "resumed");
+                  break;
                 default: /* Programming error. */
                   assert (0);
                   SEND_TO_CLIENT_OR_FAIL (XML_INTERNAL_ERROR ("resume_task"));
@@ -29204,6 +29218,14 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                     "Task cannot be started or resumed in maintenance window"));
+                  log_event_fail ("task", "Task",
+                                  start_task_data->task_id,
+                                  "started");
+                  break;
+                case -10:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task",
+                     "Host Discovery IPv6 is not supported by OSP scanners"));
                   log_event_fail ("task", "Task",
                                   start_task_data->task_id,
                                   "started");

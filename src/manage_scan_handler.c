@@ -12,6 +12,7 @@
 #include "manage_osp.h"
 #include "manage_sql.h"
 #include "manage_sql_scan_queue.h"
+#include "manage_sql_targets.h"
 #include "manage_scan_handler.h"
 #include "manage_openvasd.h"
 #include "manage_users.h"
@@ -52,6 +53,18 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
         {
           int rc;
           target_t target = task_target (task);
+
+          if (target_alive_tests (target) & ALIVE_TEST_HOST_DISCOVERY_IPV6)
+            {
+              set_task_interrupted (
+                task,
+                "Host Discovery IPv6 is not supported by OSP scanners");
+              set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
+              set_task_end_time_epoch (task, time (NULL));
+              set_scan_end_time_epoch (report, time (NULL));
+              return -3;
+            }
+
           rc = handle_osp_scan_start (task, target, scan_id, start_from,
                                       TRUE, &discovery_scan);
           /* Set discovery flag to the report */
@@ -68,7 +81,6 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
 
 }
 
-#if ENABLE_OPENVASD
 /**
  * @brief Handle a OpenVASD scan in the gvmd scan queue.
  *
@@ -110,7 +122,6 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report,
     }
 
 }
-#endif /* ENABLE_OPENVASD */
 
 /**
  * @brief Handle a scan in the gvmd scan queue.
@@ -136,11 +147,9 @@ handle_queued_scan (const char *scan_id, report_t report, task_t task,
       case SCANNER_TYPE_OPENVAS:
       case SCANNER_TYPE_OSP_SENSOR:
         return handle_queued_osp_scan (scan_id, report, task, start_from);
-#if ENABLE_OPENVASD
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
         return handle_queued_openvasd_scan (scan_id, report, task, start_from);
-#endif /* ENABLE_OPENVASD */
       default:
         {
           g_warning ("%s: Scanner type not supported by queue: %d",

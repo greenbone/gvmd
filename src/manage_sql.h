@@ -547,7 +547,6 @@ check_host_detail_exists (report_t, const char *, const char *, const char *,
                           const char *, const char *, const char *, char **,
                           GHashTable *);
 
-#if ENABLE_HTTP_SCANNER
 void
 parse_http_scanner_report (task_t, report_t, GSList *, time_t, time_t);
 
@@ -560,7 +559,6 @@ get_http_scanner_nvti_qod (const char *);
 
 char *
 convert_http_scanner_type_to_osp_type (const char *);
-#endif
 
 int
 vector_find_filter (const gchar **, const gchar *);

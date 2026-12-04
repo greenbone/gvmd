@@ -8,7 +8,6 @@
  * @brief Greenbone Vulnerability Manager OpenVASD scan handling.
  */
 
-#if ENABLE_OPENVASD
 
 #ifndef _GVMD_MANAGE_OPENVASD_H
 #define _GVMD_MANAGE_OPENVASD_H
@@ -31,4 +30,3 @@ int
 verify_openvasd_scanner_connection (scanner_t);
 
 #endif /* not _GVMD_MANAGE_OPENVASD_H */
-#endif /* ENABLE_OPENVASD */
