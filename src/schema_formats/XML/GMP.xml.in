@@ -17034,6 +17034,16 @@ END:VCALENDAR
         If the command sent by the client was valid, the manager will
         reply with a list of features to the client.
       </p>
+      <p>
+        ENABLE_OPENVASD always reports compiled_in="1". It is disabled at
+        runtime by default. Enable it with GVMD_ENABLE_OPENVASD or
+        [features] enable_openvasd in gvmd.conf. The environment variable
+        takes precedence. The enabled attribute reports the runtime state.
+      </p>
+      <p>
+        Enabling OpenVASD does not change the default scanner. Fresh databases
+        use OSP. Feed operations use the configured default scanner type.
+      </p>
     </description>
     <pattern></pattern>
     <response>
@@ -42526,6 +42536,10 @@ END:VCALENDAR
         The client uses the resume_task command to manually resume a
         stopped task.
       </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -42671,6 +42685,10 @@ END:VCALENDAR
       <p>
         The client uses the start_task command to manually start an
         existing task.
+      </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
       </p>
     </description>
     <pattern>

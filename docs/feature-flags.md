@@ -41,7 +41,7 @@ If a line is missing, gvmd does not apply a value from the config file.
 |-------------------------------------|-----------------------------------------------------------|--------------------------------------------|-------------------------------------------|
 | Agents                              | `ENABLE_AGENTS`                                           | `GVMD_ENABLE_AGENTS`                       | `enable_agents`                           |
 | Container Scanning                  | `ENABLE_CONTAINER_SCANNING`                               | `GVMD_ENABLE_CONTAINER_SCANNING`           | `enable_container_scanning`               |
-| OpenVASd Integration                | `ENABLE_OPENVASD`                                         | `GVMD_ENABLE_OPENVASD`                     | `enable_openvasd`                         |
+| OpenVASd Integration                | Always exists in binary                                   | `GVMD_ENABLE_OPENVASD`                     | `enable_openvasd`                         |
 | Credential Stores                   | `ENABLE_CREDENTIAL_STORES`                                | `GVMD_ENABLE_CREDENTIAL_STORES`            | `enable_credential_store`                 |
 | VT Metadata Feed                    | Always exists in binary                                   | `GVMD_ENABLE_VT_METADATA`                  | `enable_vt_metadata`                      |
 | Security Intelligence Report Export | `ENABLE_SECURITY_INTELLIGENCE_EXPORT`                     | `GVMD_ENABLE_SECURITY_INTELLIGENCE_EXPORT` | `enable_security_intelligence_export`     |
@@ -51,6 +51,10 @@ If a line is missing, gvmd does not apply a value from the config file.
 | Scan Cluster Integration            | `ENABLE_SCAN_CLUSTER`                                     | `GVMD_ENABLE_SCAN_CLUSTER`                 | `enable_scan_cluster`                     |
 
 ---
+
+OpenVASD support is always compiled in. Its runtime flag controls availability,
+not the default scanner type. Fresh databases use the OSP scanner at the default
+socket. Feed operations use the configured default scanner type.
 
 ## Accepted Runtime Values
 

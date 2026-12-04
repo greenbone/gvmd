@@ -128,9 +128,7 @@
 #include "manage_web_application_targets.h"
 #include "manage_web_application_scanner.h"
 #endif /* ENABLE_WEB_APPLICATION_SCANNING */
-#if ENABLE_OPENVASD
 #include "manage_openvasd.h"
-#endif /* ENABLE_OPENVASD */
 #if ENABLE_CONTAINER_SCANNING
 #include "manage_container_image_scanner.h"
 #endif /* ENABLE_CONTAINER_SCANNING */
@@ -3464,55 +3462,23 @@ check_db_scanners ()
                SCANNER_UUID_DEFAULT) == 0)
     {
       /* Create default scanner */
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          sql ("INSERT INTO scanners"
-               " (uuid, owner, name, host, port, type, ca_pub, credential,"
-               "  creation_time, modification_time)"
-               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-               " 'localhost', 3000, %d, NULL, NULL, m_now (), m_now ());",
-               SCANNER_TYPE_OPENVASD);
-        }
-      else
-        {
-          sql ("INSERT INTO scanners"
-               " (uuid, owner, name, host, port, type, ca_pub, credential,"
-               "  creation_time, modification_time)"
-               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-               " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
-               OPENVAS_DEFAULT_SOCKET,
-               SCANNER_TYPE_OPENVAS);
-        }
+      sql ("INSERT INTO scanners"
+           " (uuid, owner, name, host, port, type, ca_pub, credential,"
+           "  creation_time, modification_time)"
+           " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+           " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
+           OPENVAS_DEFAULT_SOCKET,
+           SCANNER_TYPE_OPENVAS);
     }
-  else
+  else if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER)
+           && get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT)
+                == SCANNER_TYPE_OPENVASD)
     {
-      /* Check existing default scanner against runtime feature flag */
-      scanner_type_t sc_type = get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT);
-
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          /* Runtime: openvasd scanner should be used */
-          if (sc_type != SCANNER_TYPE_OPENVASD)
-            {
-              g_warning ("The openvasd scanner feature is enabled, but the "
-                         "default scanner with UUID %s uses a different type. "
-                         "Not updating the scanner automatically; please adjust "
-                         "the scanner configuration manually if needed.",
-                         SCANNER_UUID_DEFAULT);
-            }
-        }
-      else
-        {
-          /* Runtime: ospd-openvas scanner should be used */
-          if (sc_type == SCANNER_TYPE_OPENVASD)
-            {
-              g_warning ("Default scanner with UUID %s is of type openvasd, "
-                         "but the openvasd scanner feature is disabled. "
-                         "Not updating the scanner automatically; please adjust "
-                         "the scanner configuration manually if needed.",
-                         SCANNER_UUID_DEFAULT);
-            }
-        }
+      g_warning ("Default scanner with UUID %s is of type openvasd, "
+                 "but the openvasd scanner feature is disabled. "
+                 "Not updating the scanner automatically; please adjust "
+                 "the scanner configuration manually if needed.",
+                 SCANNER_UUID_DEFAULT);
     }
 
 #if ENABLE_CONTAINER_SCANNING
@@ -23500,7 +23466,6 @@ osp_get_details_from_iterator (iterator_t *iterator, char **desc,
   return 0;
 }
 
-#if ENABLE_OPENVASD
 /**
  * @brief Get an openvasd Scanner's get_scanner_preferences info.
  *
@@ -23537,7 +23502,6 @@ openvasd_get_details_from_iterator (iterator_t *iterator, char **desc,
   http_scanner_connector_free (connection);
   return 0;
 }
-#endif
 
 /**
  * @brief Verify a scanner.
@@ -23574,7 +23538,6 @@ verify_scanner (const char *scanner_id, char **version)
         return 2;
       return 0;
     }
-#if ENABLE_OPENVASD
   else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_OPENVASD
            || scanner_iterator_type (&scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
     {
@@ -23586,7 +23549,6 @@ verify_scanner (const char *scanner_id, char **version)
         return 2;
       return 0;
     }
-#endif
 #if ENABLE_AGENTS
   else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_AGENT_CONTROLLER
            || scanner_iterator_type (&scanner)
@@ -27123,7 +27085,6 @@ cleanup_ids_for_table (const char *table)
   return 0;
 }
 
-#if ENABLE_HTTP_SCANNER
 
 /**
  * @brief Get the QoD value for a given nvti OID.
@@ -27454,7 +27415,6 @@ parse_http_scanner_report (task_t task, report_t report, GSList *results,
   g_free (defs_file);
   g_free (rep_aux);
 }
-#endif
 
 /**
  * @brief Initializes a PostgreSQL timezones iterator.
