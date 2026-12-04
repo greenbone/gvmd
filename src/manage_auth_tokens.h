@@ -33,6 +33,18 @@ void auth_token_pair_free (auth_token_pair_t);
 #if ENABLE_JWT_AUTH
 
 int
+generate_auth_token_pair (user_t, auth_token_pair_t *);
+
+int
+generate_refresh_token (gchar **);
+
+gchar *
+hash_refresh_token (const gchar *);
+
+int
+store_refresh_token (user_t, const gchar *, const gchar *, refresh_token_t *);
+
+int
 generate_jwt_for_user (const char *, gchar **);
 
 #endif /* ENABLE_JWT_AUTH */

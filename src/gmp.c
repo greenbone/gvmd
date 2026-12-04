@@ -21671,12 +21671,15 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   }
 
                 if (current_credentials.jwt_requested
-                    && current_credentials.jwt)
+                    && current_credentials.jwt
+                    && current_credentials.refresh_token)
                   {
                     buffer_xml_append_printf (
                       response,
-                      "<token>%s</token>",
-                      current_credentials.jwt
+                      "<token>%s</token>"
+                      "<refresh_token>%s</refresh_token>",
+                      current_credentials.jwt,
+                      current_credentials.refresh_token
                     );
                   }
 

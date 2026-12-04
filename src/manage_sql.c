@@ -5578,16 +5578,23 @@ authenticate (credentials_t* credentials)
   if (credentials->jwt_requested)
     {
 #if ENABLE_JWT_AUTH
-      char *new_jwt = NULL;
-      if (generate_jwt_for_user (credentials->uuid, &new_jwt))
+      user_t owner = 0;
+      auth_token_pair_t pair = NULL;
+
+      if (sql_int64_ps (&owner,
+                        "SELECT id FROM users WHERE uuid = $1;",
+                        SQL_STR_PARAM (credentials->uuid), NULL)
+          || generate_auth_token_pair (owner, &pair))
         {
-          free (credentials->uuid);
-          credentials->uuid = NULL;
-          credentials->role = NULL;
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
           return 2;
         }
       g_free (credentials->jwt);
-      credentials->jwt = new_jwt;
+      g_free (credentials->refresh_token);
+      credentials->jwt = pair->access_token;
+      credentials->refresh_token = pair->refresh_token;
+      g_free (pair);
 #else /* ENABLE_JWT_AUTH */
       return 2;
 #endif /* ENABLE_JWT_AUTH */
