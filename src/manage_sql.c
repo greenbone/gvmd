@@ -19142,20 +19142,16 @@ manage_task_remove_file (const gchar *task_id, const char *name)
   else if (task == 0)
     return 1;
 
-  if (sql_int ("SELECT count(*) FROM task_files"
-               " WHERE task = %llu AND name = '%s';",
-               task))
-    {
-      gchar* quoted_name = sql_quote (name);
-      sql ("DELETE FROM task_files WHERE task = %llu AND name = '%s';",
-           task,
-           quoted_name);
-      sql ("UPDATE tasks SET modification_time = m_now () WHERE id = %llu;",
-           task);
-      g_free (quoted_name);
-      return 0;
-    }
-  return -1;
+  if (sql_int_ps ("SELECT count(*) FROM task_files"
+                  " WHERE task = $1 AND name = $2;",
+                  SQL_RESOURCE_PARAM (task), SQL_STR_PARAM (name), NULL) == 0)
+    return -1;
+
+  sql_ps ("DELETE FROM task_files WHERE task = $1 AND name = $2;",
+          SQL_RESOURCE_PARAM (task), SQL_STR_PARAM (name), NULL);
+  sql_ps ("UPDATE tasks SET modification_time = m_now () WHERE id = $1;",
+          SQL_RESOURCE_PARAM (task), NULL);
+  return 0;
 }
 
 /**
