@@ -208,6 +208,23 @@ init_report_host_os_iterator (iterator_t *iterator, report_host_t report_host)
 }
 
 /**
+ * @brief Get the FQDN for a report host.
+ *
+ * @param[in]  report_host  Report host whose FQDN is retrieved.
+ *
+ * @return FQDN of the report host, or NULL if unavailable.
+ */
+static char *
+get_report_host_fqdn (report_host_t report_host)
+{
+  return sql_string_ps ("SELECT value FROM report_host_details"
+                        "   WHERE report_host = $1 AND name = 'fqdn'"
+                        "   LIMIT 1;",
+                        SQL_RESOURCE_PARAM (report_host),
+                        NULL);
+}
+
+/**
  * @brief Get the hostname  for a report host.
  *
  * @param[in]  report_host  Report host whose OS information is retrieved.
@@ -222,6 +239,35 @@ get_report_host_hostname (report_host_t report_host)
                         "   LIMIT 1 ;",
                         SQL_RESOURCE_PARAM (report_host),
                         NULL);
+}
+
+/**
+ * @brief Print a report host's hostname, with FQDN as fallback.
+ *
+ * @param[in]  report_host  Report host.
+ * @param[in]  stream       File stream to write to.
+ * @param[in]  lean         Whether to return lean report.
+ *
+ * @return 0 on success, -1 on error.
+ */
+static int
+print_report_host_hostname_xml (report_host_t report_host, FILE *stream,
+                                int lean)
+{
+  g_autofree gchar *hostname = NULL;
+
+  hostname = get_report_host_hostname (report_host);
+  if (hostname == NULL || *hostname == '\0')
+    {
+      g_free (hostname);
+      hostname = get_report_host_fqdn (report_host);
+    }
+
+  if (lean && (hostname == NULL || *hostname == '\0'))
+    return 0;
+
+  PRINT (stream, "<hostname>%s</hostname>", hostname ? hostname : "");
+  return 0;
 }
 
 /**
@@ -250,7 +296,6 @@ print_report_host_summary_xml (print_report_context_t *ctx,
   int apps_count;
   const char *os_cpe = NULL;
   const char *os_name = NULL;
-  const char *hostname = NULL;
 
   if (ctx == NULL || stream == NULL || host_key == NULL)
     return -1;
@@ -263,8 +308,6 @@ print_report_host_summary_xml (print_report_context_t *ctx,
       os_cpe = report_host_os_iterator_cpe (&os_iterator);
       os_name = report_host_os_iterator_name (&os_iterator);
     }
-
-  hostname = get_report_host_hostname (report_host);
 
   PRINT (stream,
          "<app_count><page>%d</page></app_count>",
@@ -286,13 +329,11 @@ print_report_host_summary_xml (print_report_context_t *ctx,
     PRINT (stream,
          "<best_os_txt></best_os_txt>");
 
-  if (hostname && strlen (hostname))
-    PRINT (stream,
-         "<hostname>%s</hostname>",
-         hostname);
-  else if (lean == 0)
-    PRINT (stream,
-         "<hostname></hostname>");
+  if (print_report_host_hostname_xml (report_host, stream, lean))
+    {
+      cleanup_iterator (&os_iterator);
+      return -1;
+    }
 
   max_severity = g_hash_table_lookup (ctx->f_host_max_severity, host_key);
   if (max_severity && *max_severity)
@@ -588,6 +629,11 @@ print_report_host_xml (print_report_context_t *ctx,
          "<ip>%s</ip>",
          host ? host : host_iterator_host (hosts));
 
+  if (!is_get_report_hosts
+      && print_report_host_hostname_xml (host_iterator_report_host (hosts),
+                                         stream, lean))
+    return -1;
+
   print_report_host_asset_xml (ctx, stream, hosts, host, lean);
 
   if (strcmp (usage_type, "audit") == 0)
@@ -764,6 +810,14 @@ print_container_scan_report_host_xml (print_report_context_t *ctx,
          "<host>"
          "<ip>%s</ip>",
          host);
+
+  if (!is_get_report_hosts
+      && print_report_host_hostname_xml (host_iterator_report_host (hosts),
+                                         stream, lean))
+    {
+      g_free (host_key);
+      return -1;
+    }
 
   print_report_host_asset_xml (ctx, stream, hosts, host, lean);
 

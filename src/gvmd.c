@@ -91,6 +91,7 @@
 #include "debug_utils.h"
 #include "ipc.h"
 #include "manage.h"
+#include "manage_active_directory.h"
 #include "manage_secinfo.h"
 #include "manage_authentication.h"
 #include "manage_nvts.h"
@@ -98,6 +99,7 @@
 #include "manage_oci_image_targets.h"
 #include "manage_runtime_flags.h"
 #include "manage_roles.h"
+#include "manage_scan_cluster.h"
 #include "manage_scan_queue.h"
 #include "manage_scanner_relays.h"
 #include "manage_settings.h"
@@ -1217,13 +1219,8 @@ update_nvt_cache_retry ()
                   }
                 else
                   {
-                    if (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER))
-                      g_critical ("%s: Default scanner is an openvasd one,"
+                    g_critical ("%s: Default scanner is an openvasd one,"
                                 " but openvasd runtime flag is disabled.",
-                                __func__);
-                    else
-                      g_critical ("%s: Default scanner is an openvasd one,"
-                                " but gvmd is not built to support this.",
                                 __func__);
 
                     exit (EXIT_FAILURE);
@@ -3788,6 +3785,11 @@ gvmd (int argc, char** argv, char *env[])
   /* Initialize runtime flags */
   runtime_flags_init ();
 
+#if ENABLE_AD_INTEGRATION
+  /* Validate AD policy regardless of the runtime feature flag. */
+  load_active_directory_config ();
+#endif
+
   /* Handle --version option */
   if (print_version)
     {
@@ -3808,9 +3810,7 @@ gvmd (int argc, char** argv, char *env[])
           else
             printf ("Sentry support disabled\n");
         }
-#if ENABLE_OPENVASD == 1
       printf ("OpenVASD is enabled\n");
-#endif
 #if ENABLE_AGENTS == 1
       printf ("Agent scanning and management enabled\n");
 #endif
@@ -4210,22 +4210,26 @@ gvmd (int argc, char** argv, char *env[])
     load_authentication_config ();
 #endif
 
+  /* Setup agent inventory authentication */
+#if ENABLE_AGENTS
+  if (feature_enabled (FEATURE_ID_AGENTS))
+    load_agent_inventory_authentication_config ();
+#endif
+
+  /* Load connection settings without disabling connection-free actions on
+   * configuration failure. The loader emits the relevant diagnostics. */
+#if ENABLE_SCAN_CLUSTER
+  if (feature_enabled (FEATURE_ID_SCAN_CLUSTER))
+    load_scan_cluster_config ();
+#endif
+
   /* Handle non-migrate options.
    *
    * These can run concurrently, so they set the shared lock gvm-helping, and
    * release gvm-checking, via option_lock. */
 
   if (osp_vt_update)
-    {
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          g_critical ("%s: openvasd scanner is enabled."
-                      " The --osp-vt-update command was not executed.",
-                      __func__);
-        }
-      else
-        set_osp_vt_update_socket (osp_vt_update);
-    }
+    set_osp_vt_update_socket (osp_vt_update);
 
   if (disable_password_policy)
     gvm_disable_password_policy ();
@@ -4986,7 +4990,7 @@ gvmd (int argc, char** argv, char *env[])
   /* Load discovery OID cache once in the parent, before forking children. */
   nvts_discovery_oid_cache_reload ();
 
-  if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+  if (get_scanner_type_by_uuid (scanner_uuid_default ()) == SCANNER_TYPE_OPENVAS)
     {
       if (check_osp_vt_update_socket ())
         {

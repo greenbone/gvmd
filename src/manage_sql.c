@@ -128,9 +128,7 @@
 #include "manage_web_application_targets.h"
 #include "manage_web_application_scanner.h"
 #endif /* ENABLE_WEB_APPLICATION_SCANNING */
-#if ENABLE_OPENVASD
 #include "manage_openvasd.h"
-#endif /* ENABLE_OPENVASD */
 #if ENABLE_CONTAINER_SCANNING
 #include "manage_container_image_scanner.h"
 #endif /* ENABLE_CONTAINER_SCANNING */
@@ -3464,55 +3462,23 @@ check_db_scanners ()
                SCANNER_UUID_DEFAULT) == 0)
     {
       /* Create default scanner */
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          sql ("INSERT INTO scanners"
-               " (uuid, owner, name, host, port, type, ca_pub, credential,"
-               "  creation_time, modification_time)"
-               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-               " 'localhost', 3000, %d, NULL, NULL, m_now (), m_now ());",
-               SCANNER_TYPE_OPENVASD);
-        }
-      else
-        {
-          sql ("INSERT INTO scanners"
-               " (uuid, owner, name, host, port, type, ca_pub, credential,"
-               "  creation_time, modification_time)"
-               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-               " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
-               OPENVAS_DEFAULT_SOCKET,
-               SCANNER_TYPE_OPENVAS);
-        }
+      sql ("INSERT INTO scanners"
+           " (uuid, owner, name, host, port, type, ca_pub, credential,"
+           "  creation_time, modification_time)"
+           " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+           " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
+           OPENVAS_DEFAULT_SOCKET,
+           SCANNER_TYPE_OPENVAS);
     }
-  else
+  else if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER)
+           && get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT)
+                == SCANNER_TYPE_OPENVASD)
     {
-      /* Check existing default scanner against runtime feature flag */
-      scanner_type_t sc_type = get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT);
-
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          /* Runtime: openvasd scanner should be used */
-          if (sc_type != SCANNER_TYPE_OPENVASD)
-            {
-              g_warning ("The openvasd scanner feature is enabled, but the "
-                         "default scanner with UUID %s uses a different type. "
-                         "Not updating the scanner automatically; please adjust "
-                         "the scanner configuration manually if needed.",
-                         SCANNER_UUID_DEFAULT);
-            }
-        }
-      else
-        {
-          /* Runtime: ospd-openvas scanner should be used */
-          if (sc_type == SCANNER_TYPE_OPENVASD)
-            {
-              g_warning ("Default scanner with UUID %s is of type openvasd, "
-                         "but the openvasd scanner feature is disabled. "
-                         "Not updating the scanner automatically; please adjust "
-                         "the scanner configuration manually if needed.",
-                         SCANNER_UUID_DEFAULT);
-            }
-        }
+      g_warning ("Default scanner with UUID %s is of type openvasd, "
+                 "but the openvasd scanner feature is disabled. "
+                 "Not updating the scanner automatically; please adjust "
+                 "the scanner configuration manually if needed.",
+                 SCANNER_UUID_DEFAULT);
     }
 
 #if ENABLE_CONTAINER_SCANNING
@@ -4221,12 +4187,15 @@ check_db_permissions ()
     {
       if (strstr (command[0].name, "DESCRIBE_AUTH") == NULL
           && strcmp (command[0].name, "GET_VERSION")
+          && strcmp (command[0].name, "GET_ACTIVE_DIRECTORY_OBJECTS")
           && strcmp (command[0].name, "MODIFY_AUTH")
           && strcmp (command[0].name, "MODIFY_LICENSE")
           && strstr (command[0].name, "GROUP") == NULL
           && strstr (command[0].name, "ROLE") == NULL
           && strstr (command[0].name, "SYNC") == NULL
-          && strstr (command[0].name, "USER") == NULL)
+          && strstr (command[0].name, "USER") == NULL
+          && strcmp (command[0].name,
+                     "VERIFY_ACTIVE_DIRECTORY_CREDENTIAL"))
         add_role_permission (ROLE_UUID_USER, command[0].name);
       command++;
     }
@@ -4247,6 +4216,7 @@ check_db_permissions ()
   while (command[0].name)
     {
       if ((strstr (command[0].name, "GET") == command[0].name)
+          && strcmp (command[0].name, "GET_ACTIVE_DIRECTORY_OBJECTS")
           && strcmp (command[0].name, "GET_GROUPS")
           && strcmp (command[0].name, "GET_ROLES")
           && strcmp (command[0].name, "GET_USERS")
@@ -4267,6 +4237,9 @@ check_db_permissions ()
   // Delete revoked permissions for built-in roles
   sql ("DELETE FROM permissions"
        " WHERE name = 'modify_auth' AND owner IS NULL;");
+  sql ("DELETE FROM permissions"
+       " WHERE name = 'verify_active_directory_credential'"
+       " AND owner IS NULL;");
 }
 
 /**
@@ -11057,10 +11030,11 @@ where_qod (int min_qod)
     { "results.qod_type", "qod_type", KEYWORD_TYPE_STRING },                  \
     { "(CASE WHEN (hostname IS NULL) OR (hostname = '')"                      \
       " THEN (SELECT value FROM report_host_details"                          \
-      "       WHERE name = 'hostname'"                                        \
+      "       WHERE name IN ('hostname', 'fqdn')"                             \
       "         AND report_host = (SELECT id FROM report_hosts"               \
       "                            WHERE report_hosts.host=results.host"      \
       "                            AND report_hosts.report = results.report)" \
+      "       ORDER BY (name = 'hostname') DESC"                              \
       "       LIMIT 1)"                                                       \
       " ELSE hostname"                                                        \
       " END)",                                                                \
@@ -11183,11 +11157,13 @@ where_qod (int min_qod)
       "(CASE WHEN (" hostname_col " IS NULL) "                                \
       "           OR (" hostname_col " = '')"                                 \
       " THEN (SELECT value FROM report_host_details"                          \
-      "       WHERE name = 'hostname'"                                        \
+      "       WHERE name IN ('hostname', 'fqdn')"                             \
       "         AND report_host = (SELECT id FROM report_hosts "              \
       "                            WHERE report_hosts.host = " host_col       \
       "                            AND"                                       \
       "                            report_hosts.report = " report_col ")"     \
+      "         AND value != '' "                                             \
+      "       ORDER BY (name = 'hostname') DESC"                              \
       "       LIMIT 1)"                                                       \
       " ELSE " hostname_col                                                   \
       " END)"
@@ -23490,7 +23466,6 @@ osp_get_details_from_iterator (iterator_t *iterator, char **desc,
   return 0;
 }
 
-#if ENABLE_OPENVASD
 /**
  * @brief Get an openvasd Scanner's get_scanner_preferences info.
  *
@@ -23527,7 +23502,6 @@ openvasd_get_details_from_iterator (iterator_t *iterator, char **desc,
   http_scanner_connector_free (connection);
   return 0;
 }
-#endif
 
 /**
  * @brief Verify a scanner.
@@ -23564,7 +23538,6 @@ verify_scanner (const char *scanner_id, char **version)
         return 2;
       return 0;
     }
-#if ENABLE_OPENVASD
   else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_OPENVASD
            || scanner_iterator_type (&scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
     {
@@ -23576,7 +23549,6 @@ verify_scanner (const char *scanner_id, char **version)
         return 2;
       return 0;
     }
-#endif
 #if ENABLE_AGENTS
   else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_AGENT_CONTROLLER
            || scanner_iterator_type (&scanner)
@@ -24828,11 +24800,11 @@ manage_restore (const char *id)
         }
 
       sql ("INSERT INTO targets"
-           " (uuid, owner, name, hosts, exclude_hosts, comment,"
+           " (uuid, owner, name, source, hosts, exclude_hosts, comment,"
            "  port_list, reverse_lookup_only, reverse_lookup_unify,"
            "  alive_test, allow_simultaneous_ips,"
            "  creation_time, modification_time)"
-           " SELECT uuid, owner, name, hosts, exclude_hosts, comment,"
+           " SELECT uuid, owner, name, source, hosts, exclude_hosts, comment,"
            "        port_list, reverse_lookup_only, reverse_lookup_unify,"
            "        alive_test, allow_simultaneous_ips,"
            "        creation_time, modification_time"
@@ -27113,7 +27085,6 @@ cleanup_ids_for_table (const char *table)
   return 0;
 }
 
-#if ENABLE_HTTP_SCANNER
 
 /**
  * @brief Get the QoD value for a given nvti OID.
@@ -27308,40 +27279,7 @@ add_http_scanner_result_to_report (http_scanner_result_t res, gpointer *results_
 
   /* Add report host if it doesn't exist. */
   manage_report_host_add (rep_aux->report, host, 0, 0);
-  if (!strcmp (port, "general/Host_Details"))
-    {
-      gchar *hash_value = NULL;
-      gchar *r_uuid = report_uuid (rep_aux->report);
-      if (!check_host_detail_exists (rep_aux->report, host,
-                                     res->detail_source_type,
-                                     res->detail_source_name,
-                                     res->detail_source_description,
-                                     res->detail_name,
-                                     res->detail_value,
-                                     &hash_value,
-                                     rep_aux->hash_hostdetails))
-        {
-          insert_report_host_detail (rep_aux->report, host,
-                                     res->detail_source_type,
-                                     res->detail_source_name,
-                                     res->detail_source_description,
-                                     res->detail_name,
-                                     res->detail_value,
-                                     hash_value);
-        }
-      /* Add host identifiers to asset snapshot array */
-      asset_snapshot_add_report_host_identifier (host,
-                                                  res->detail_name,
-                                                  res->detail_value,
-                                                  r_uuid,
-                                                  res->detail_source_name);
-      desc = res->message;
-      g_free (hash_value);
-      g_free (type);
-      g_free (r_uuid);
-      return;
-    }
-  else if (g_str_has_prefix (test_id, "1.3.6.1.4.1.25623.1."))
+  if (g_str_has_prefix (test_id, "1.3.6.1.4.1.25623.1."))
     {
       nvt_id = g_strdup (test_id);
       severity_str = nvt_severity (test_id, type);
@@ -27357,10 +27295,6 @@ add_http_scanner_result_to_report (http_scanner_result_t res, gpointer *results_
     {
       /* TODO: This should probably be handled by the "Host Detail"
        *        result type with extra source info in OSP.
-       *
-       * TODO: 17.12.2025 ozgen - For openvasd scans, host details do not pass through
-       *       manage_report_host_detail(). When "in_assets" is enabled, this may
-       *       prevent host identifiers from being added as assets.
        */
       if (manage_report_host_detail (rep_aux->report, host, desc,
                                      rep_aux->hash_hostdetails))
@@ -27400,6 +27334,7 @@ add_http_scanner_result_to_report (http_scanner_result_t res, gpointer *results_
 
   g_free (nvt_id);
   g_free (type);
+  g_free (severity_str);
 
   return;
 }
@@ -27480,7 +27415,6 @@ parse_http_scanner_report (task_t task, report_t report, GSList *results,
   g_free (defs_file);
   g_free (rep_aux);
 }
-#endif
 
 /**
  * @brief Initializes a PostgreSQL timezones iterator.

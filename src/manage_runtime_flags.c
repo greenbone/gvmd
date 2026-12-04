@@ -36,13 +36,6 @@
 #define ENABLE_CONTAINER_SCANNING 0
 #endif
 
-#ifndef ENABLE_OPENVASD
-/**
- * @brief Whether to enable openvasd scanners.
- */
-#define ENABLE_OPENVASD 0
-#endif
-
 #ifndef ENABLE_CREDENTIAL_STORES
 /**
  * @brief Whether to enable credential stores.
@@ -87,7 +80,7 @@ static feature_state_t feature_container_scanning =
  * @brief State of a single feature.
  */
 static feature_state_t feature_openvasd =
-  {ENABLE_OPENVASD, 0};
+  {1, 0};
 
 /**
  * @brief State of a single feature.
@@ -126,6 +119,12 @@ static feature_state_t feature_ad_integration =
   {ENABLE_AD_INTEGRATION, 0};
 
 /**
+ * @brief State of a single feature.
+ */
+static feature_state_t feature_scan_cluster =
+  {ENABLE_SCAN_CLUSTER, 0};
+
+/**
  * @brief Feature flags as read from the configuration file.
  */
 struct conf_feature_flags
@@ -156,6 +155,9 @@ struct conf_feature_flags
 
   int has_ad_integration;           ///< Whether flag is present.
   int ad_integration;               ///< Value of flag.
+
+  int has_scan_cluster;           ///< Whether flag is present.
+  int scan_cluster;               ///< Value of flag.
 };
 
 /**
@@ -226,6 +228,10 @@ load_conf_file_feature_flags (struct conf_feature_flags *out)
   gvmd_config_get_boolean (kf, "features", "enable_ad_integration",
                            &out->has_ad_integration,
                            &out->ad_integration);
+
+  gvmd_config_get_boolean (kf, "features", "enable_scan_cluster",
+                           &out->has_scan_cluster,
+                           &out->scan_cluster);
 
   return 0;
 }
@@ -342,6 +348,11 @@ runtime_flags_init ()
                    conf_flags.has_ad_integration,
                    conf_flags.ad_integration);
 
+  resolve_feature (&feature_scan_cluster,
+                   "GVMD_ENABLE_SCAN_CLUSTER",
+                   conf_flags.has_scan_cluster,
+                   conf_flags.scan_cluster);
+
   return 0;
 }
 
@@ -379,6 +390,8 @@ feature_enabled (feature_id_t t)
       return feature_web_application_scanning.enabled;
     case FEATURE_ID_AD_INTEGRATION:
       return feature_ad_integration.enabled;
+    case FEATURE_ID_SCAN_CLUSTER:
+      return feature_scan_cluster.enabled;
     default:
       return 0;
     }
@@ -414,6 +427,8 @@ feature_compiled_in (feature_id_t t)
       return feature_web_application_scanning.compiled_in;
     case FEATURE_ID_AD_INTEGRATION:
       return feature_ad_integration.compiled_in;
+    case FEATURE_ID_SCAN_CLUSTER:
+      return feature_scan_cluster.compiled_in;
     default:
       return 0;
     }
@@ -441,6 +456,7 @@ runtime_append_disabled_commands (GString *buf)
         "modify_agent_group,"
         "delete_agent_group,"
         "get_agent_installer_instruction,"
+        "get_agent_inventory_token,"
         "get_agent_support_bundle,"
         "sync_agents");
     }
@@ -488,6 +504,9 @@ runtime_append_disabled_commands (GString *buf)
   /* AD_INTEGRATION */
   if (!feature_enabled (FEATURE_ID_AD_INTEGRATION))
     {
-      /* TODO: Append new commands for AD_INTEGRATION when added */
+      append_commands (
+        buf,
+        "verify_active_directory_credential,"
+        "get_active_directory_objects");
     }
 }

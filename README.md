@@ -72,6 +72,40 @@ The configuration of gvmd is handled via the following methods:
 * A configuration file (`gvmd.conf`) that is located in `${GVM_SYSCONF_DIR}`
   (`etc/gvm` in the given installation prefix for the default build setup).
 
+#### General configuration notes
+
+Configuration-file values and environment overrides are read at startup; restart
+gvmd to apply changes. 
+
+Environment overrides take precedence over their
+corresponding configuration keys. If neither is provided, the option's default
+applies, where defined. Missing sections or keys do not supply a value;
+explicitly empty values are distinct. Validation and empty-value behavior are
+option-specific.
+
+List values use comma-separated entries with surrounding whitespace trimmed.
+
+#### GMP socket timeout
+
+The `[gmp]` section configures the timeout for draining a full GMP client output
+buffer.
+
+| Config file key | Environment variable   | Type    | Default value | Description                                                  |
+|-----------------|------------------------|---------|---------------|--------------------------------------------------------------|
+| write_timeout   | GVMD_GMP_WRITE_TIMEOUT | integer | 30            | Maximum time in seconds to drain a full client output buffer |
+
+The environment variable takes precedence over the config file value. If neither
+is set, the default is 30 seconds. Values must be between 1 and 2147483; invalid
+values produce a warning and use the default. The client connection is closed if
+the timeout expires.
+
+For example, set `GVMD_GMP_WRITE_TIMEOUT=60`, or add this to `gvmd.conf`:
+
+```ini
+[gmp]
+write_timeout = 60
+```
+
 #### Authentication options
 
 Options for the GMP authentication can be found in `[authentication]` section
@@ -90,6 +124,126 @@ For gvmd to be able to verify JSON web tokens in the `<authenticate>` GMP
 command, both the JWT secret type and a decode secret must be given. For it
 to be able to generate JWTs, the secret type and an encode secret must be
 given. The supported secret types are `ECDSA`, `RSA` and `shared`.
+
+#### Agent inventory authentication options
+
+Options for signing agent inventory tokens are configured in the
+`[agent_inventory_authentication]` section. They apply to agent support
+independently of JWT login authentication.
+
+| Config file key              | Environment variable              | Type      | Default value | Description                                       |
+|------------------------------|-----------------------------------|-----------|---------------|---------------------------------------------------|
+| agent_jwt_access_duration    | GVMD_AGENT_JWT_ACCESS_DURATION    | integer   | 600           | Lifetime of agent inventory tokens in seconds     |
+| agent_jwt_encode_secret      | AGENT_CONTROL_USER_TOKEN_SECRET   | string    |               | Shared secret used to sign agent inventory tokens |
+| agent_jwt_encode_secret_path | GVMD_AGENT_JWT_ENCODE_SECRET_PATH | file path |               | Path to a file containing the shared secret       |
+
+For example, the configuration template contains:
+
+```ini
+[agent_inventory_authentication]
+agent_jwt_access_duration = 600
+agent_jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/agent-inventory-secret
+# agent_jwt_encode_secret = <shared-secret>
+```
+
+The build replaces `@GVMD_STATE_DIR@` with the configured gvmd state directory.
+Environment variables take precedence over their corresponding configuration
+keys. The secret is selected in this order:
+
+1. `AGENT_CONTROL_USER_TOKEN_SECRET`.
+2. `agent_jwt_encode_secret` in the configuration file.
+3. File contents from `GVMD_AGENT_JWT_ENCODE_SECRET_PATH`, or from
+   `agent_jwt_encode_secret_path` if that environment variable is unset.
+
+#### Active Directory destination allow lists
+
+The `[active_directory]` section restricts the initial server host and effective
+port for AD `create_credential`, `modify_credential`, and
+`verify_active_directory_credential` (inline or saved credentials).
+
+| Config file key | Environment variable | Format | Built-in default |
+|-----------------|----------------------|--------|------------------|
+| allowed_hosts | GVMD_AD_ALLOWED_HOSTS | Comma-separated hostnames, IPv4 or IPv6 literals | Empty (all valid hosts) |
+| allowed_ports | GVMD_AD_ALLOWED_PORTS | Comma-separated decimal ports, 1–65535 | 389,636,3268,3269 |
+
+Overrides replace each list independently.
+Missing options use their built-in defaults. Explicitly empty or whitespace-only
+lists allow all valid values; both lists must permit the destination.
+**An unreadable or invalid selected host or port list denies every destination.**
+Such failures warn without using defaults, retaining partial lists, or retrying
+a lower-priority source. Unreadable file values overridden by environment values
+are ignored. General configuration-file loading failures retain existing behavior.
+
+Duplicates are ignored; empty entries in nonempty lists and quoting are invalid.
+Only individual hosts and decimal ports are accepted, not patterns, CIDRs,
+ranges, or URLs. Hostnames match without DNS lookups, case-insensitively and
+ignoring one trailing dot. IPs match only
+within the same family; names, IPs, and DNS aliases are not interchangeable.
+Credential input validation and stored values are unchanged.
+
+Example restrictions:
+
+```ini
+[active_directory]
+allowed_hosts = dc1.example.com,192.0.2.10
+allowed_ports = 389,636
+```
+
+Set both `allowed_hosts =` and `allowed_ports =` to allow all valid destinations.
+The default ports cover LDAP/StartTLS, LDAPS, and Global Catalog (3268/3269).
+Omitted credential ports select StartTLS 389 or LDAPS 636; Global Catalog ports
+must be explicit. Nonstandard ports require an override or an empty port list.
+Denial never retries another port.
+
+Modification checks supplied and retained destination fields, even for unrelated
+updates, and rolls back on rejection. Verification checks before connecting.
+Ordinary credential use and scans are unaffected. Referrals and referral chains
+remain trusted outside the lists; there is no DNS pinning/rebinding protection.
+This is not a comprehensive outbound network policy.
+
+The policy is loaded at startup; changes require restart. AD-enabled builds load
+the policy even when the runtime feature is disabled;
+other builds ignore these options and environment
+variables. The policy does not enable AD integration.
+
+#### Active Directory timeouts
+
+The following `[active_directory]` settings are read at startup; changes require
+restart. Environment variables take precedence over configuration-file values.
+
+AD-enabled builds read these settings even when the AD runtime feature is
+disabled. Other builds ignore these settings and their environment overrides.
+
+| Config file key | Environment variable | Accepted range | Default |
+|-----------------|----------------------|----------------|---------|
+| network_timeout_seconds | GVMD_AD_NETWORK_TIMEOUT_SECONDS | 1–120 seconds | 10 |
+| operation_timeout_seconds | GVMD_AD_OPERATION_TIMEOUT_SECONDS | 1–300 seconds | 30 |
+
+The network timeout applies to connection establishment. The operation timeout
+applies to individual LDAP operations. Each LDAP page search receives a separate
+operation timeout, so fetching multiple pages can take longer than the configured
+timeout in total. The operation timeout does not limit local result processing or
+target/task enrichment and is not a deadline for the whole GMP command.
+
+The timeout ceilings are application policy limits. Zero is invalid and does not
+disable timeout protection. Values above the ceilings are invalid and follow the
+warning-and-default behavior described below.
+
+Missing settings use the built-in defaults. Invalid or unreadable selected
+settings log a warning and use the corresponding built-in default, without
+retrying a lower-priority source.
+
+#### Active Directory result limit
+
+`max_results_limit` in `[active_directory]` sets both the maximum permitted GMP
+`max_results` and the result limit when that attribute is omitted. Clients can
+request fewer objects explicitly. Accepted values range from 1 to 10,000.
+`GVMD_AD_MAX_RESULTS_LIMIT` overrides the configuration file. Out-of-range or
+otherwise invalid values log a warning and use the built-in default of 1,000.
+
+Like AD timeouts, this setting is loaded at startup in AD-enabled builds,
+regardless of the runtime feature flag. Changes require restart. Larger limits
+increase potential memory use, response size and target/task enrichment work.
 
 #### Feature flags
 
@@ -119,7 +273,7 @@ Options for CVE scan matching can be found in the `[cve_scan]` section of the
 configuration file.
 
 | Config file key           | Environment variable           | Type    | Default value | Description                                                                                                                                                                                                                                                                     |
-| ------------------------- | ------------------------------ | ------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|---------------------------|--------------------------------|---------|---------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | cve_scan_matching_version | GVMD_CVE_SCAN_MATCHING_VERSION | integer | 0             | Selects the CPE-to-CVE matching implementation. Version `0` matches detected CPEs against CVE affected-product lists. Version `1` evaluates CVE match criteria from the SCAP data. If version `1` is configured but the required SCAP data is unavailable, version `0` is used. |
 
 ## Support

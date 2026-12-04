@@ -18,9 +18,11 @@
 #include "manage_sql_resources.h"
 #include "manage_sql_credentials.h"
 #include "lsc_user.h"
+#if ENABLE_AD_INTEGRATION
+#include "manage_active_directory.h"
+#endif
 
 #include <ctype.h>
-#include <gnutls/x509.h> /* for gnutls_x509_crt_... */
 
 #include <gvm/base/hosts.h>
 #include <gvm/util/fileutils.h>
@@ -67,31 +69,23 @@ typedef enum
 #endif
 } credential_type_t;
 
-
 #if ENABLE_AD_INTEGRATION
 /**
- * @brief Reset the AD connector data structure.
+ * @brief Check that AD integration is enabled and the user may manage AD
+ *        credentials.
  *
- * @param[in,out] ad  Pointer to the AD connector data structure to reset.
- *
- * This function frees all dynamically allocated fields within the
- * credential_ad_connector_data_t structure and sets them to NULL.
+ * @return CREDENTIAL_OK if allowed, a credential_return_t error otherwise.
  */
-static void
-credential_ad_connector_data_reset (credential_ad_connector_data_t *ad)
+static credential_return_t
+check_ad_credential_access (void)
 {
-  if (ad == NULL)
-    return;
+  if (!feature_enabled (FEATURE_ID_AD_INTEGRATION))
+    return CREDENTIAL_AD_INTEGRATION_UNAVAILABLE;
 
-  g_free (ad->host);
-  g_free (ad->port);
-  g_free (ad->bind_dn);
-  g_free (ad->bind_password);
-  g_free (ad->base_dn);
-  g_free (ad->tls_mode);
-  g_free (ad->ca_certificate);
+  if (!acl_user_may ("verify_active_directory_credential"))
+    return CREDENTIAL_PERMISSION_DENIED;
 
-  memset (ad, 0, sizeof (*ad));
+  return CREDENTIAL_OK;
 }
 #endif
 
@@ -136,7 +130,7 @@ credential_data_reset (credential_data_t *data)
 #endif
 
 #if ENABLE_AD_INTEGRATION
-  credential_ad_connector_data_reset (&data->ad_connector);
+  ad_credential_data_reset (&data->ad_credential_data);
 #endif
 
   memset (data, 0, sizeof (*data));
@@ -222,7 +216,7 @@ try_gpgme_import (const char *key_str, GArray *key_types,
                   gpgme_protocol_t protocol)
 {
   int ret = 0;
-  gpgme_ctx_t ctx;
+  gpgme_ctx_t ctx = NULL;
   char gpg_temp_dir[] = "/tmp/gvmd-gpg-XXXXXX";
 
   if (mkdtemp (gpg_temp_dir) == NULL)
@@ -230,8 +224,12 @@ try_gpgme_import (const char *key_str, GArray *key_types,
       g_warning ("%s: mkdtemp failed", __func__);
       return -1;
     }
-
-  gpgme_new (&ctx);
+  gpgme_check_version (NULL);
+  if (gpgme_new (&ctx))
+    {
+      gvm_file_remove_recurse (gpg_temp_dir);
+      return -1;
+    }
   gpgme_ctx_set_engine_info (ctx, protocol, NULL, gpg_temp_dir);
   gpgme_set_protocol (ctx, protocol);
 
@@ -388,6 +386,19 @@ copy_credential (const char *name,
         result = CREDENTIAL_INTERNAL_ERROR;
         break;
     }
+
+#if ENABLE_AD_INTEGRATION
+  if (result == CREDENTIAL_OK)
+    {
+      gchar *type = credential_type (*new_credential);
+
+      if (type == NULL)
+        result = CREDENTIAL_INTERNAL_ERROR;
+      else if (g_str_equal (type, "ad"))
+        result = check_ad_credential_access ();
+      g_free (type);
+    }
+#endif
 
   if (result == CREDENTIAL_OK)
     sql_commit ();
@@ -1489,88 +1500,35 @@ fail:
 
 #if ENABLE_AD_INTEGRATION
 
-/**
- * @brief Validate an Active Directory port.
- *
- * @param text The port as a string.
- *
- * @return TRUE if the port is valid or NULL, FALSE otherwise.
- */
-static gboolean
-valid_ad_port (const char *text)
-{
-  char *end;
-  guint64 port;
 
-  if (text == NULL)
-    return TRUE;  /* use the connector default. */
-
-  if (!g_ascii_isdigit ((guchar) text[0]))
-    return FALSE;
-
-  port = g_ascii_strtoull (text, &end, 10);
-  return *end == '\0' && port >= 1 && port <= 65535;
-}
-
-/**
- * @brief Validate an Active Directory CA certificate.
- *
- * @param pem The CA certificate in PEM format.
- *
- * @return TRUE if the certificate is valid, FALSE otherwise.
- */
-static gboolean
-valid_ad_ca_certificate (const char *pem)
-{
-  gnutls_x509_crt_t *certs = NULL;
-  unsigned int count = 0;
-  gnutls_datum_t input;
-  gsize length;
-  gboolean valid;
-  int ret;
-
-  if (pem == NULL || *pem == '\0')
-    return FALSE;
-
-  length = strlen (pem);
-  if (length > G_MAXUINT)
-    return FALSE;
-
-  input.data = (unsigned char *) pem;
-  input.size = (unsigned int) length;
-
-  ret = gnutls_x509_crt_list_import2 (&certs, &count, &input,
-                                      GNUTLS_X509_FMT_PEM, 0);
-
-  valid = (ret == GNUTLS_E_SUCCESS && count > 0);
-  gvm_x509_cert_list_free (certs, count);
-  return valid;
-}
 
 /**
  * @brief Create an Active Directory credential.
  *
- * @param data The credential data.
- * @param new_credential The newly created credential.
+ * The caller owns the transaction and must roll back errors.
  *
- * @return CREDENTIAL_OK on success, or an error code on failure.
+ * @param[in]  data Borrowed credential data, not modified or retained.
+ * @param[out] new_credential Caller-owned row ID; zeroed before validation.
+ *
+ * @return CREDENTIAL_OK or a structural/policy/storage error.
  */
 static credential_return_t
 create_active_directory_credential (const credential_data_t *data,
                                     credential_t *new_credential)
 {
   credential_return_t ret;
-  const credential_ad_connector_data_t *ad;
+  const ad_credential_data_t *ad;
 
   if (data == NULL || new_credential == NULL)
     return CREDENTIAL_INTERNAL_ERROR;
 
   *new_credential = 0;
 
-  if (!feature_enabled (FEATURE_ID_AD_INTEGRATION))
-    return CREDENTIAL_AD_INTEGRATION_UNAVAILABLE;
+  ret = check_ad_credential_access ();
+  if (ret != CREDENTIAL_OK)
+    return ret;
 
-  ad = &data->ad_connector;
+  ad = &data->ad_credential_data;
 
  if (ad->host == NULL || ad->host[0] == '\0')
     return CREDENTIAL_AD_HOST_REQUIRED;
@@ -1586,6 +1544,9 @@ create_active_directory_credential (const credential_data_t *data,
   if (!valid_ad_port (ad->port))
     return CREDENTIAL_AD_INVALID_PORT;
 
+  if (!valid_ad_host (ad->host))
+    return CREDENTIAL_AD_INVALID_HOST;
+
   if (!g_str_equal (ad->tls_mode, "ldaps")
       && !g_str_equal (ad->tls_mode, "starttls"))
     return CREDENTIAL_AD_INVALID_TLS_MODE;
@@ -1593,6 +1554,10 @@ create_active_directory_credential (const credential_data_t *data,
   if (ad->ca_certificate != NULL
       && !valid_ad_ca_certificate (ad->ca_certificate))
     return CREDENTIAL_AD_INVALID_CA_CERTIFICATE;
+
+  if (check_active_directory_destination (ad->host, ad->port, ad->tls_mode,
+                                          NULL) != AD_DESTINATION_OK)
+    return CREDENTIAL_AD_DESTINATION_NOT_ALLOWED;
 
   ret = insert_credential_base (data, "ad", new_credential);
   if (ret != CREDENTIAL_OK)
@@ -2642,31 +2607,91 @@ modify_credential_common_fields (const credential_data_t *data,
 /**
  * @brief Modify an Active Directory credential.
  *
- * @param data  The credential data.
- * @param credential  The credential row ID.
+ * The caller owns the transaction and must roll back errors.
  *
- * @return CREDENTIAL_OK on success, or an error code on failure.
+ * @param[in] data Borrowed partial update, not modified or retained. Absent
+ *                 destination fields retain stored values; empty port clears it.
+ * @param[in] credential Existing credential row ID.
+ *
+ * @return CREDENTIAL_OK or a structural/policy/storage error.
  */
 static credential_return_t
 modify_active_directory_credential (const credential_data_t *data,
                                     credential_t credential)
 {
-  const credential_ad_connector_data_t *ad;
+  const ad_credential_data_t *ad;
   gboolean changed = FALSE;
   credential_return_t ret;
 
   if (data == NULL || credential == 0)
     return CREDENTIAL_INTERNAL_ERROR;
 
-  if (!feature_enabled (FEATURE_ID_AD_INTEGRATION))
-    return CREDENTIAL_AD_INTEGRATION_UNAVAILABLE;
+  ret = check_ad_credential_access ();
+  if (ret != CREDENTIAL_OK)
+    return ret;
 
-  ad = &data->ad_connector;
+  ad = &data->ad_credential_data;
+
+  /* Preserve supplied-field validation order before checking membership. */
+  if (ad->host && !*ad->host)
+    return CREDENTIAL_AD_HOST_REQUIRED;
+  if (ad->bind_dn && !*ad->bind_dn)
+    return CREDENTIAL_AD_BIND_DN_REQUIRED;
+  if (ad->base_dn && !*ad->base_dn)
+    return CREDENTIAL_AD_BASE_DN_REQUIRED;
+  if (ad->port && *ad->port && !valid_ad_port (ad->port))
+    return CREDENTIAL_AD_INVALID_PORT;
+  if (ad->tls_mode && !g_str_equal (ad->tls_mode, "ldaps")
+      && !g_str_equal (ad->tls_mode, "starttls"))
+    return CREDENTIAL_AD_INVALID_TLS_MODE;
+  if (ad->ca_certificate && *ad->ca_certificate
+      && !valid_ad_ca_certificate (ad->ca_certificate))
+    return CREDENTIAL_AD_INVALID_CA_CERTIFICATE;
+  if (ad->bind_password && !*ad->bind_password)
+    return CREDENTIAL_AD_BIND_PASSWORD_REQUIRED;
+
+  {
+    gchar *saved_host = ad->host ? NULL
+                                 : credential_value (credential, "ad_host");
+    gchar *saved_port = ad->port ? NULL
+                                 : credential_value (credential, "ad_port");
+    gchar *saved_tls_mode = ad->tls_mode ? NULL
+                           : credential_value (credential, "ad_tls_mode");
+    const gchar *host = ad->host ? ad->host : saved_host;
+    const gchar *port = ad->port ? (*ad->port ? ad->port : NULL) : saved_port;
+    const gchar *tls_mode = ad->tls_mode ? ad->tls_mode : saved_tls_mode;
+    ad_destination_return_t destination;
+
+    destination = check_active_directory_destination (host, port, tls_mode,
+                                                      NULL);
+    switch (destination)
+      {
+      case AD_DESTINATION_OK:
+        ret = CREDENTIAL_OK;
+        break;
+      case AD_DESTINATION_INVALID_HOST:
+        ret = host && *host ? CREDENTIAL_AD_INVALID_HOST
+                            : CREDENTIAL_AD_HOST_REQUIRED;
+        break;
+      case AD_DESTINATION_INVALID_PORT:
+        ret = CREDENTIAL_AD_INVALID_PORT;
+        break;
+      case AD_DESTINATION_INVALID_TLS_MODE:
+        ret = CREDENTIAL_AD_INVALID_TLS_MODE;
+        break;
+      case AD_DESTINATION_NOT_ALLOWED:
+        ret = CREDENTIAL_AD_DESTINATION_NOT_ALLOWED;
+        break;
+      }
+    g_free (saved_host);
+    g_free (saved_port);
+    g_free (saved_tls_mode);
+    if (ret != CREDENTIAL_OK)
+      return ret;
+  }
 
   if (ad->host != NULL)
     {
-      if (*ad->host == '\0')
-        return CREDENTIAL_AD_HOST_REQUIRED;
       if (set_credential_data (credential, "ad_host", ad->host))
         return CREDENTIAL_INTERNAL_ERROR;
       changed = TRUE;
@@ -2674,8 +2699,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->bind_dn != NULL)
     {
-      if (*ad->bind_dn == '\0')
-        return CREDENTIAL_AD_BIND_DN_REQUIRED;
       if (set_credential_data (credential, "ad_bind_dn", ad->bind_dn))
         return CREDENTIAL_INTERNAL_ERROR;
       changed = TRUE;
@@ -2683,8 +2706,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->base_dn != NULL)
     {
-      if (*ad->base_dn == '\0')
-        return CREDENTIAL_AD_BASE_DN_REQUIRED;
       if (set_credential_data (credential, "ad_base_dn", ad->base_dn))
         return CREDENTIAL_INTERNAL_ERROR;
       changed = TRUE;
@@ -2692,10 +2713,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->port != NULL)
     {
-      // Allow clearing the port
-      if (*ad->port != '\0' && !valid_ad_port (ad->port))
-        return CREDENTIAL_AD_INVALID_PORT;
-
       if (set_credential_data (credential, "ad_port",
                                *ad->port ? ad->port : NULL))
         return CREDENTIAL_INTERNAL_ERROR;
@@ -2704,9 +2721,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->tls_mode != NULL)
     {
-      if (!g_str_equal (ad->tls_mode, "ldaps")
-          && !g_str_equal (ad->tls_mode, "starttls"))
-        return CREDENTIAL_AD_INVALID_TLS_MODE;
       if (set_credential_data (credential, "ad_tls_mode", ad->tls_mode))
         return CREDENTIAL_INTERNAL_ERROR;
       changed = TRUE;
@@ -2714,10 +2728,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->ca_certificate != NULL)
     {
-      // Allow clearing the CA certificate
-      if (*ad->ca_certificate != '\0'
-          && !valid_ad_ca_certificate (ad->ca_certificate))
-        return CREDENTIAL_AD_INVALID_CA_CERTIFICATE;
       if (set_credential_data (credential, "ad_ca_certificate",
                                *ad->ca_certificate
                                  ? ad->ca_certificate : NULL))
@@ -2727,8 +2737,6 @@ modify_active_directory_credential (const credential_data_t *data,
 
   if (ad->bind_password != NULL)
     {
-      if (*ad->bind_password == '\0')
-        return CREDENTIAL_AD_BIND_PASSWORD_REQUIRED;
       ret = store_credential_password (credential, ad->bind_password);
       if (ret != CREDENTIAL_OK)
         return ret;

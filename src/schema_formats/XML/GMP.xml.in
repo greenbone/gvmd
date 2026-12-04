@@ -14,6 +14,20 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
   <!-- Types. -->
 
+  @IF_ENABLE_AD_INTEGRATION@
+  <type>
+    <name>ad_search_scope</name>
+    <summary>The scope of an Active Directory search</summary>
+    <pattern>
+      xsd:token { pattern = "base|onelevel|subtree" }
+    </pattern>
+  </type>
+  <type>
+    <name>ad_object_type</name>
+    <summary>An Active Directory object type</summary>
+    <pattern>xsd:token { pattern = "ou|container|computer|group" }</pattern>
+  </type>
+  @ENDIF_ENABLE_AD_INTEGRATION@
   <type>
     <name>alive_test</name>
     <summary>An alive test</summary>
@@ -3131,6 +3145,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <name>host</name>
         <pattern>
           <e>ip</e>
+          <o><e>hostname</e></o>
           <e>asset</e>
           <e>start</e>
           <e>end</e>
@@ -3145,6 +3160,18 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <ele>
           <name>ip</name>
           <summary>IP of the host</summary>
+          <pattern>text</pattern>
+        </ele>
+        <ele>
+          <name>hostname</name>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -4524,6 +4551,19 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         the manager creates a password only credential.  Otherwise the
         manager autogenerates a key-based credential.
       </p>
+      @IF_ENABLE_AD_INTEGRATION@
+      <p>
+        For AD credentials, the initial host and port must satisfy gvmd's
+        destination allow lists. Omitted ports use 389 for StartTLS or 636 for
+        LDAPS. Malformed hosts return status 400, "Invalid AD host"; policy
+        denial returns status 400, "Active Directory destination is not allowed."
+        Ordinary credential use and referrals are unaffected.
+      </p>
+      <p>
+        Creating or copying an Active Directory credential additionally requires the
+        verify_active_directory_credential permission.
+      </p>
+      @ENDIF_ENABLE_AD_INTEGRATION@
     </description>
     <pattern>
       <e>name</e>
@@ -6468,9 +6508,16 @@ END:VCALENDAR
         also be set. The SSH elevate credential and the SSH credential
         must differ.
       </p>
+      <p>
+        The optional source element labels how the target was created.
+        It is supplied by the client and defaults to manual. When copying a
+        target, source is copied from the original and the element must be
+        omitted.
+      </p>
     </description>
     <pattern>
       <e>name</e>
+      <o><e>source</e></o>
       <o><e>comment</e></o>
       <o><e>copy</e></o>
       <or>
@@ -6506,6 +6553,11 @@ END:VCALENDAR
       <pattern>
         <t>name</t>
       </pattern>
+    </ele>
+    <ele>
+      <name>source</name>
+      <summary>Target source: manual or active_directory; defaults to manual</summary>
+      <pattern>text</pattern>
     </ele>
     <ele>
       <name>comment</name>
@@ -6755,6 +6807,17 @@ END:VCALENDAR
                                 id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6">
         </create_target_response>
       </response>
+    </example>
+    <example>
+      <summary>Create a target from an Active Directory computer</summary>
+      <request>
+        <create_target>
+          <name>AD computer</name>
+          <source>active_directory</source>
+          <hosts>computer.example.com</hosts>
+          <port_list id="33d0cd82-57c6-11e1-8ed1-406186ea4fc5"/>
+        </create_target>
+      </request>
     </example>
   </command>
   <command>
@@ -9271,7 +9334,15 @@ END:VCALENDAR
     <summary>Empty the trashcan</summary>
     <description>
       <p>
-        The client uses the empty_trashcan command to empty the trashcan.
+        The client uses the empty_trashcan command to empty the trashcan
+        of the current user.
+      </p>
+      <p>
+        Note that if the current user has access to resources in the trashcan
+        owned by other users, e.g. through the &quot;Super&quot; permission,
+        only the resources owned by the current user are deleted while
+        the resources owned by others have to be deleted manually with their
+        respective delete_... commands.
       </p>
     </description>
     <pattern>
@@ -9993,6 +10064,61 @@ END:VCALENDAR
     </example>
   </command>
   <command>
+    <name>get_agent_inventory_token</name>
+    <summary>Get an agent inventory token</summary>
+    <description>
+      <p>
+        The client uses the get_agent_inventory_token command to get a
+        short-lived signed token for authenticating requests to the
+        agent-control API using Authorization: Bearer &lt;token&gt;.
+        The authenticated user must have the get_agents permission.
+      </p>
+      <p>
+        The command takes no attributes or child elements. Token issuance
+        requires the agents feature to be enabled and a valid agent inventory
+        authentication configuration. The token lifetime is configured by
+        agent_jwt_access_duration and defaults to 600 seconds.
+      </p>
+      <p>
+        The response status is 200 on success, 400 when permission is denied,
+        503 when token issuance is unavailable, or 500 when token generation
+        fails.
+      </p>
+    </description>
+    <pattern></pattern>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <e>token</e>
+      </pattern>
+      <ele>
+        <name>token</name>
+        <type>text</type>
+        <summary>The signed agent inventory token</summary>
+      </ele>
+    </response>
+    <example>
+      <summary>Get an agent inventory token</summary>
+      <request>
+        <get_agent_inventory_token/>
+      </request>
+      <response>
+        <get_agent_inventory_token_response status="200" status_text="OK">
+          <token>eyJ2IjoxLCJpYXQiOjE3OTMxOTE3MTIsImV4cCI6MTc5MzE5MjMxMiwibm9uY2UiOiJ2aFZXc08tM0tjTXBacUxCRHYzUF9RIn0.T_KCd-tlekiS-tMnLpTaWBsygf7xoWiywid73i1uGbg</token>
+        </get_agent_inventory_token_response>
+      </response>
+    </example>
+  </command>
+  <command>
     <name>get_agent_support_bundle</name>
     <summary>Get a support bundle for an agent</summary>
     <description>
@@ -10515,6 +10641,7 @@ END:VCALENDAR
             <e>agent_control</e>
             <e>agent_script_executor</e>
             <e>heartbeat</e>
+            <e>file_search</e>
           </pattern>
           <ele>
             <name>agent_control</name>
@@ -10598,6 +10725,34 @@ END:VCALENDAR
               <name>miss_until_inactive</name>
               <summary>Consecutive missed heartbeats before marking agent inactive</summary>
               <pattern><type>integer</type></pattern>
+            </ele>
+          </ele>
+          <ele>
+            <name>file_search</name>
+            <summary>File search configuration</summary>
+            <pattern><e>excluded_paths</e></pattern>
+            <ele>
+              <name>excluded_paths</name>
+              <summary>Paths excluded from file searches</summary>
+              <description>
+                <p>
+                  Paths are returned as text. An empty list has no item
+                  elements and an is_list value of 0.
+                </p>
+              </description>
+              <pattern>
+                <attrib>
+                  <name>is_list</name>
+                  <type>boolean</type>
+                  <required>0</required>
+                </attrib>
+                <any><e>item</e></any>
+              </pattern>
+              <ele>
+                <name>item</name>
+                <summary>Excluded file path</summary>
+                <pattern><type>text</type></pattern>
+              </ele>
             </ele>
           </ele>
         </ele>
@@ -10763,6 +10918,13 @@ END:VCALENDAR
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\ProgramData\Example\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </config>
           </agent>
           <filters id="">
@@ -10798,6 +10960,380 @@ END:VCALENDAR
     </example>
   </command>
   @ENDIF_ENABLE_AGENTS@
+  @IF_ENABLE_AD_INTEGRATION@
+  <command>
+    <name>get_active_directory_objects</name>
+    <summary>Search Active Directory objects</summary>
+    <description>
+      <p>
+        Search a live Active Directory using a saved Active Directory credential.
+        Objects are returned for processing without being persisted by this
+        command. The command requires ENABLE_AD_INTEGRATION at build time and
+        the Active Directory integration runtime feature to be enabled.
+        Admin and Super Admin have access by default. Other users require an
+        explicit get_active_directory_objects permission.
+      </p>
+      <p>
+        Before connecting, the saved credential's initial host and port must
+        satisfy the destination allow lists loaded at gvmd startup. Omitted
+        ports use 389 for StartTLS or 636 for LDAPS. Policy denial returns
+        status 400, "Active Directory destination is not allowed." Invalid
+        saved settings return status 400,
+        "Stored Active Directory credential configuration is invalid".
+        Referrals are unaffected.
+      </p>
+      <p>
+        An optional group_dn restricts results to explicit direct members of
+        that group. The base_dn remains the directory location in which members
+        are searched, defaulting to the credential's base DN. A supplied
+        base_dn and group_dn must be equal to or below the credential's base
+        DN. The group_dn may be outside a narrower supplied base_dn. The scope
+        defaults to onelevel: only matching entries immediately below base_dn
+        are returned. Use subtree to find members at all directory depths. The
+        containment checks may reject equivalent DNs with differently cased
+        attribute values.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_id</name>
+        <summary>ID of a saved Active Directory credential</summary>
+        <type>uuid</type>
+        <required>1</required>
+      </attrib>
+      <attrib>
+        <name>scope</name>
+        <summary>Search scope: base, onelevel (default), or subtree</summary>
+        <type>ad_search_scope</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>max_results</name>
+        <summary>Maximum number of directory objects to fetch after LDAP filtering. Valid values are 1 through the configured [active_directory] max_results_limit. If omitted, that limit is used (1000 by default).</summary>
+        <type>integer</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>include_disabled_computers</name>
+        <summary>Whether to include disabled computers in the LDAP search; default 1</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>targets</name>
+        <summary>Whether to include matching target UUIDs and names for computers; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>tasks</name>
+        <summary>Include task and readable configuration UUIDs and names; requires targets="1"; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <attrib>
+        <name>details</name>
+        <summary>Include computer OS version and service principal names; default 0</summary>
+        <type>boolean</type>
+        <required>0</required>
+      </attrib>
+      <o><e>base_dn</e></o>
+      <o><e>group_dn</e></o>
+      <o><e>object_types</e></o>
+    </pattern>
+    <ele>
+      <name>base_dn</name>
+      <summary>Nonempty search base DN within the credential's base DN; defaults to that base DN</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>group_dn</name>
+      <summary>Optional nonempty LDAPv3 DN within the credential's base DN, selecting explicit direct group members within the search base and scope</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>object_types</name>
+      <summary>Nonempty selection of distinct object types; defaults to ou, computer, and group</summary>
+      <pattern><any><e>object_type</e></any></pattern>
+      <ele>
+        <name>object_type</name>
+        <summary>Object type to include: ou, container, computer, or group</summary>
+        <pattern><t>ad_object_type</t></pattern>
+      </ele>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <o><e>objects</e></o>
+      </pattern>
+      <ele>
+        <name>objects</name>
+        <summary>Directory objects</summary>
+        <pattern>
+          <attrib>
+            <name>truncated</name>
+            <summary>Whether more directory objects were available</summary>
+            <type>boolean</type>
+            <required>1</required>
+          </attrib>
+          <e>count</e>
+          <any><e>object</e></any>
+        </pattern>
+        <ele>
+          <name>count</name>
+          <summary>Per-type counts within the fetched subset</summary>
+          <pattern>
+            <e>ou</e>
+            <e>container</e>
+            <e>group</e>
+            <e>computer</e>
+          </pattern>
+          <ele>
+            <name>ou</name>
+            <summary>Number of returned organizational units</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>container</name>
+            <summary>Number of returned containers</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>group</name>
+            <summary>Number of returned groups</summary>
+            <pattern><t>integer</t></pattern>
+          </ele>
+          <ele>
+            <name>computer</name>
+            <summary>Returned computer counts</summary>
+            <pattern>
+              <e>total</e>
+              <o><e>disabled</e></o>
+            </pattern>
+            <ele>
+              <name>total</name>
+              <summary>Number of returned computers after LDAP filtering</summary>
+              <pattern><t>integer</t></pattern>
+            </ele>
+            <ele>
+              <name>disabled</name>
+              <summary>Number of returned disabled computers; present only when include_disabled_computers="1"</summary>
+              <pattern><t>integer</t></pattern>
+            </ele>
+          </ele>
+        </ele>
+        <ele>
+          <name>object</name>
+          <summary>An organizational unit, container, computer, or group</summary>
+          <pattern>
+            <attrib>
+              <name>type</name>
+              <summary>Object type: ou, container, computer, or group</summary>
+              <type>ad_object_type</type>
+              <required>1</required>
+            </attrib>
+            <e>name</e>
+            <e>distinguished_name</e>
+            <e>parent_dn</e>
+            <e>description</e>
+            <o><e>dns_hostname</e></o>
+            <o><e>operating_system</e></o>
+            <o><e>operating_system_version</e></o>
+            <o><e>service_principal_names</e></o>
+            <o><e>disabled</e></o>
+            <o><e>targets</e></o>
+          </pattern>
+          <ele>
+            <name>name</name>
+            <summary>Directory object name</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>distinguished_name</name>
+            <summary>Directory object distinguished name</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>parent_dn</name>
+            <summary>Parent distinguished name, or empty if unavailable</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>description</name>
+            <summary>Description of the directory object, or empty if unavailable</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>dns_hostname</name>
+            <summary>Computer DNS hostname, when available</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>operating_system</name>
+            <summary>Computer operating system, when available</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>operating_system_version</name>
+            <summary>Computer operating system version, when available and details="1"</summary>
+            <pattern>text</pattern>
+          </ele>
+          <ele>
+            <name>service_principal_names</name>
+            <summary>
+              All computer service principal names. Present for computers when
+              details="1", including an empty element when no values are
+              available; omitted otherwise.
+            </summary>
+            <pattern><any><e>service_principal_name</e></any></pattern>
+            <ele>
+              <name>service_principal_name</name>
+              <summary>A service principal name registered on the computer account</summary>
+              <pattern>text</pattern>
+            </ele>
+          </ele>
+          <ele>
+            <name>disabled</name>
+            <summary>
+              Whether the computer account is disabled. Omitted for
+              non-computer objects.
+            </summary>
+            <pattern><t>boolean</t></pattern>
+          </ele>
+          <ele>
+            <name>targets</name>
+            <summary>
+              Matching targets for a computer. Omitted unless targets="1";
+              empty when matching was requested but no readable
+              targets matched. A target with no readable tasks still matches.
+            </summary>
+            <pattern>
+              <any><e>target</e></any>
+            </pattern>
+            <ele>
+              <name>target</name>
+              <summary>A matching readable target</summary>
+              <pattern>
+                <attrib>
+                  <name>id</name>
+                  <type>uuid</type>
+                  <required>1</required>
+                </attrib>
+                <e>name</e>
+                <o><e>tasks</e></o>
+              </pattern>
+              <ele>
+                <name>name</name>
+                <summary>Target name</summary>
+                <pattern>text</pattern>
+              </ele>
+              <ele>
+                <name>tasks</name>
+                <summary>Readable non-trash tasks; present only with tasks="1", even when empty</summary>
+                <pattern><any><e>task</e></any></pattern>
+                <ele>
+                  <name>task</name>
+                  <summary>A readable task using this target</summary>
+                  <pattern>
+                    <attrib>
+                      <name>id</name>
+                      <type>uuid</type>
+                      <required>1</required>
+                    </attrib>
+                    <e>name</e>
+                    <o><e>config</e></o>
+                  </pattern>
+                  <ele>
+                    <name>name</name>
+                    <summary>Task name</summary>
+                    <pattern>text</pattern>
+                  </ele>
+                  <ele>
+                    <name>config</name>
+                    <summary>Task configuration, omitted unless readable and non-trash</summary>
+                    <pattern>
+                      <attrib>
+                        <name>id</name>
+                        <type>uuid</type>
+                        <required>1</required>
+                      </attrib>
+                      <e>name</e>
+                    </pattern>
+                    <ele>
+                      <name>name</name>
+                      <summary>Configuration name</summary>
+                      <pattern>text</pattern>
+                    </ele>
+                  </ele>
+                </ele>
+              </ele>
+            </ele>
+          </ele>
+        </ele>
+      </ele>
+    </response>
+    <example>
+      <summary>Search computers with details, matching targets, tasks and configurations</summary>
+      <request>
+        <get_active_directory_objects
+            credential_id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6"
+            scope="subtree" max_results="200"
+            include_disabled_computers="0" targets="1" tasks="1" details="1">
+          <base_dn>OU=Computers,DC=example,DC=com</base_dn>
+          <object_types><object_type>computer</object_type></object_types>
+        </get_active_directory_objects>
+      </request>
+      <response>
+        <get_active_directory_objects_response status="200" status_text="OK">
+          <objects truncated="0">
+            <count>
+              <ou>0</ou>
+              <container>0</container>
+              <group>0</group>
+              <computer><total>1</total></computer>
+            </count>
+            <object type="computer">
+              <name>workstation</name>
+              <distinguished_name>CN=workstation,OU=Computers,DC=example,DC=com</distinguished_name>
+              <parent_dn>OU=Computers,DC=example,DC=com</parent_dn>
+              <description>Office workstation</description>
+              <dns_hostname>workstation.example.com</dns_hostname>
+              <operating_system>Windows 11 Enterprise</operating_system>
+              <operating_system_version>10.0 (22631)</operating_system_version>
+              <service_principal_names>
+                <service_principal_name>HOST/workstation.example.com</service_principal_name>
+                <service_principal_name>HOST/workstation</service_principal_name>
+              </service_principal_names>
+              <disabled>0</disabled>
+              <targets>
+                <target id="1f28d970-17ef-4c69-ba8a-13827059f2b9">
+                  <name>Workstations</name>
+                  <tasks>
+                    <task id="8e12f1c0-d786-4f4c-82db-6ac77e596882">
+                      <name>Weekly workstation scan</name>
+                      <config id="daba56c8-73ec-11df-a475-002264764cea">
+                        <name>Full and fast</name>
+                      </config>
+                    </task>
+                  </tasks>
+                </target>
+              </targets>
+            </object>
+          </objects>
+        </get_active_directory_objects_response>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_AD_INTEGRATION@
   <command>
     <name>get_aggregates</name>
     <summary>Get aggregates of various resources</summary>
@@ -16498,6 +17034,16 @@ END:VCALENDAR
         If the command sent by the client was valid, the manager will
         reply with a list of features to the client.
       </p>
+      <p>
+        ENABLE_OPENVASD always reports compiled_in="1". It is disabled at
+        runtime by default. Enable it with GVMD_ENABLE_OPENVASD or
+        [features] enable_openvasd in gvmd.conf. The environment variable
+        takes precedence. The enabled attribute reports the runtime state.
+      </p>
+      <p>
+        Enabling OpenVASD does not change the default scanner. Fresh databases
+        use OSP. Feed operations use the configured default scanner type.
+      </p>
     </description>
     <pattern></pattern>
     <response>
@@ -16546,7 +17092,7 @@ END:VCALENDAR
       <response>
         <get_features_response status="200" status_text="OK">
           <feature compiled_in="1" enabled="0">
-            <name>OPENVASD</name>
+            <name>ENABLE_OPENVASD</name>
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_CONTAINER_SCANNING</name>
@@ -16562,6 +17108,18 @@ END:VCALENDAR
           </feature>
           <feature compiled_in="1" enabled="0">
             <name>ENABLE_SECURITY_INTELLIGENCE_EXPORT</name>
+          </feature>
+          <feature compiled_in="1" enabled="0">
+            <name>ENABLE_JWT_AUTH</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_WEB_APPLICATION_SCANNING</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_AD_INTEGRATION</name>
+          </feature>
+          <feature compiled_in="1" enabled="1">
+            <name>ENABLE_SCAN_CLUSTER</name>
           </feature>
         </get_features_response>
       </response>
@@ -26964,7 +27522,14 @@ END:VCALENDAR
         </ele>
         <ele>
           <name>hostname</name>
-          <summary>Hostname of the host</summary>
+          <summary>Hostname of the host, with FQDN as fallback</summary>
+          <description>
+            <p>
+              If the hostname detail is missing or empty, the FQDN detail is used.
+              If neither provides a value, this element is empty when lean is
+              disabled and omitted when lean is enabled.
+            </p>
+          </description>
           <pattern>text</pattern>
         </ele>
         <ele>
@@ -29379,6 +29944,7 @@ END:VCALENDAR
               </results>
               <host>
                 <ip>127.0.1.1</ip>
+                <hostname>localhost</hostname>
                 <asset asset_id="167a7f18-df86-4695-a6ff-2516ffe2ad43"/>
                 <start>2010-02-21T15:35:31Z</start>
                 <end>2010-02-21T16:31:13Z</end>
@@ -31234,6 +31800,7 @@ END:VCALENDAR
               <e>agent_control</e>
               <e>agent_script_executor</e>
               <e>heartbeat</e>
+              <e>file_search</e>
             </pattern>
             <ele>
               <name>agent_control</name>
@@ -31309,6 +31876,34 @@ END:VCALENDAR
                 <name>miss_until_inactive</name>
                 <summary>Consecutive missed heartbeats before marking agent inactive</summary>
                 <pattern><type>integer</type></pattern>
+              </ele>
+            </ele>
+            <ele>
+              <name>file_search</name>
+              <summary>File search configuration</summary>
+              <pattern><e>excluded_paths</e></pattern>
+              <ele>
+                <name>excluded_paths</name>
+                <summary>Paths excluded from file searches</summary>
+                <description>
+                  <p>
+                    Paths are returned as text. An empty list has no item
+                    elements and an is_list value of 0.
+                  </p>
+                </description>
+                <pattern>
+                  <attrib>
+                    <name>is_list</name>
+                    <type>boolean</type>
+                    <required>0</required>
+                  </attrib>
+                  <any><e>item</e></any>
+                </pattern>
+                <ele>
+                  <name>item</name>
+                  <summary>Excluded file path</summary>
+                  <pattern><type>text</type></pattern>
+                </ele>
               </ele>
             </ele>
           </ele>
@@ -31524,6 +32119,13 @@ END:VCALENDAR
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\ProgramData\Example\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </agent_defaults>
             <agent_control_defaults>
               <update_to_latest>1</update_to_latest>
@@ -32942,6 +33544,7 @@ END:VCALENDAR
           <e>in_use</e>
           <e>permissions</e>
           <o><e>user_tags</e></o>
+          <e>source</e>
           <e>hosts</e>
           <e>exclude_hosts</e>
           <e>max_hosts</e>
@@ -32991,6 +33594,11 @@ END:VCALENDAR
           <name>modification_time</name>
           <summary>Date and time the target was last modified</summary>
           <pattern><t>iso_time</t></pattern>
+        </ele>
+        <ele>
+          <name>source</name>
+          <summary>How the target was created: manual or active_directory</summary>
+          <pattern>text</pattern>
         </ele>
         <ele>
           <name>hosts</name>
@@ -33517,6 +34125,7 @@ END:VCALENDAR
             <modification_time>2018-08-29T20:21:33Z</modification_time>
             <writable>0</writable>
             <in_use>7</in_use>
+            <source>manual</source>
             <hosts>localhost</hosts>
             <max_hosts>1</max_hosts>
             <ssh_credential id="">
@@ -33548,6 +34157,7 @@ END:VCALENDAR
             <modification_time>2018-08-29T20:21:33Z</modification_time>
             <writable>0</writable>
             <in_use>4</in_use>
+            <source>manual</source>
             <hosts>dik.example.org</hosts>
             <max_hosts>1</max_hosts>
             <ssh_credential id="58ff2793-2dc7-43fe-85f9-20bfac5a87e4">
@@ -38127,6 +38737,7 @@ END:VCALENDAR
           <o><e>agent_control</e></o>
           <o><e>agent_script_executor</e></o>
           <o><e>heartbeat</e></o>
+          <o><e>file_search</e></o>
         </pattern>
         <ele>
           <name>agent_control</name>
@@ -38195,6 +38806,36 @@ END:VCALENDAR
             <pattern><type>integer</type></pattern>
           </ele>
         </ele>
+        <ele>
+          <name>file_search</name>
+          <summary>File search configuration</summary>
+          <pattern><o><e>excluded_paths</e></o></pattern>
+          <ele>
+            <name>excluded_paths</name>
+            <summary>Paths excluded from file searches</summary>
+            <description>
+              <p>
+                An empty excluded_paths element clears the excluded paths.
+                Backslash pairs are converted to single backslashes before
+                paths are sent to the Agent Controller. Single backslashes
+                are preserved.
+              </p>
+            </description>
+            <pattern>
+              <attrib>
+                <name>is_list</name>
+                <type>boolean</type>
+                <required>0</required>
+              </attrib>
+              <any><e>item</e></any>
+            </pattern>
+            <ele>
+              <name>item</name>
+              <summary>Excluded file path</summary>
+              <pattern><type>text</type></pattern>
+            </ele>
+          </ele>
+        </ele>
       </ele>
       <ele>
         <name>agent_control_defaults</name>
@@ -38255,6 +38896,13 @@ END:VCALENDAR
                 <interval_in_seconds>600</interval_in_seconds>
                 <miss_until_inactive>1</miss_until_inactive>
               </heartbeat>
+              <file_search>
+                <excluded_paths is_list="1">
+                  <item>C:\\ProgramData\\Example\\Cache</item>
+                  <item>/opt/private</item>
+                  <item>/var/lib/example/cache</item>
+                </excluded_paths>
+              </file_search>
             </agent_defaults>
             <agent_control_defaults>
               <update_to_latest>1</update_to_latest>
@@ -38274,6 +38922,11 @@ END:VCALENDAR
       <p>
         The agent_group_id attribute is required to identify which group
         should be modified.
+      </p>
+      <p>
+        Omitting agents preserves the current membership. If agents is provided,
+        it must contain at least one agent and replaces the current membership.
+        An empty agents element is rejected with "No agents provided".
       </p>
     </description>
     <pattern>
@@ -38418,6 +39071,7 @@ END:VCALENDAR
         <o><e>agent_control</e></o>
         <o><e>agent_script_executor</e></o>
         <o><e>heartbeat</e></o>
+        <o><e>file_search</e></o>
       </pattern>
       <ele>
         <name>agent_control</name>
@@ -38473,6 +39127,37 @@ END:VCALENDAR
           <pattern><type>integer</type></pattern>
         </ele>
       </ele>
+      <ele>
+        <name>file_search</name>
+        <summary>File search configuration</summary>
+        <pattern><o><e>excluded_paths</e></o></pattern>
+        <ele>
+          <name>excluded_paths</name>
+          <summary>Paths excluded from file searches</summary>
+          <description>
+            <p>
+              An empty excluded_paths element clears the excluded paths.
+              Backslash pairs are converted to single backslashes before
+              paths are sent to the Agent Controller. Single backslashes
+              are preserved.
+              Omit file_search to preserve the existing excluded paths.
+            </p>
+          </description>
+          <pattern>
+            <attrib>
+              <name>is_list</name>
+              <type>boolean</type>
+              <required>0</required>
+            </attrib>
+            <any><e>item</e></any>
+          </pattern>
+          <ele>
+            <name>item</name>
+            <summary>Excluded file path</summary>
+            <pattern><type>text</type></pattern>
+          </ele>
+        </ele>
+      </ele>
     </ele>
     <ele>
       <name>comment</name>
@@ -38523,6 +39208,13 @@ END:VCALENDAR
               <interval_in_seconds>300</interval_in_seconds>
               <miss_until_inactive>1</miss_until_inactive>
             </heartbeat>
+            <file_search>
+              <excluded_paths is_list="1">
+                <item>C:\\ProgramData\\Example\\Cache</item>
+                <item>/opt/private</item>
+                <item>/var/lib/example/cache</item>
+              </excluded_paths>
+            </file_search>
           </config>
           <comment>example update</comment>
         </modify_agent>
@@ -39088,6 +39780,21 @@ END:VCALENDAR
         The login and password can only be changed for password credentials.
         Modification of login or password on package credentials is forbidden.
       </p>
+      @IF_ENABLE_AD_INTEGRATION@
+      <p>
+        For AD credentials, the resulting supplied/retained host and port are
+        checked against gvmd's destination allow lists, even for unrelated
+        updates; rejection rolls back the modification. An empty port clears it
+        to the default (StartTLS 389, LDAPS 636). Malformed supplied hosts return
+        status 400, "Invalid AD host"; policy denial returns status 400,
+        "Active Directory destination is not allowed." Ordinary credential use
+        and referrals are unaffected.
+      </p>
+      <p>
+        Modifying an Active Directory credential also requires the
+        verify_active_directory_credential permission.
+      </p>
+      @ENDIF_ENABLE_AD_INTEGRATION@
     </description>
     <pattern>
       <attrib>
@@ -40857,6 +41564,7 @@ END:VCALENDAR
         <type>uuid</type>
         <required>1</required>
       </attrib>
+      <o><e>source</e></o>
       <o><e>comment</e></o>
       <o><e>name</e></o>
       <o><e>hosts</e></o>
@@ -40889,6 +41597,11 @@ END:VCALENDAR
       <name>name</name>
       <summary>Name of target</summary>
       <pattern><t>name</t></pattern>
+    </ele>
+    <ele>
+      <name>source</name>
+      <summary>Target source: manual or active_directory; omitted to keep the current source</summary>
+      <pattern>text</pattern>
     </ele>
     <ele>
       <name>hosts</name>
@@ -41823,6 +42536,10 @@ END:VCALENDAR
         The client uses the resume_task command to manually resume a
         stopped task.
       </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -41968,6 +42685,10 @@ END:VCALENDAR
       <p>
         The client uses the start_task command to manually start an
         existing task.
+      </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
       </p>
     </description>
     <pattern>
@@ -42177,6 +42898,135 @@ END:VCALENDAR
       </response>
     </example>
   </command>
+  @IF_ENABLE_AD_INTEGRATION@
+  <command>
+    <name>verify_active_directory_credential</name>
+    <summary>Verify an Active Directory credential</summary>
+    <description>
+      <p>
+        The client uses the verify_active_directory_credential command to test
+        an Active Directory connection and bind credentials. Admin and Super
+        Admin have access by default. Other users require an explicit
+        verify_active_directory_credential permission.
+      </p>
+      <p>
+        The request must contain either only the credential_id attribute to
+        verify a saved Active Directory credential, or the inline connection
+        fields.  The two forms cannot be combined.  In the inline form, host,
+        bind_dn, bind_password, base_dn, and tls_mode are required; port and
+        ca_certificate are optional.
+      </p>
+      <p>
+        Both forms check the initial host and port against gvmd's destination
+        allow lists before connecting; referrals are unaffected. Omitted ports
+        use 389 for StartTLS or 636 for LDAPS. Malformed inline hosts return
+        status 400, "Invalid AD host"; policy denial returns status 400,
+        "Active Directory destination is not allowed." Invalid saved settings
+        return status 400, "Stored Active Directory credential configuration is invalid".
+      </p>
+      <p>
+        This command is only available when gvmd is built with
+        ENABLE_AD_INTEGRATION.
+      </p>
+    </description>
+    <pattern>
+      <attrib>
+        <name>credential_id</name>
+        <summary>ID of a saved Active Directory credential to verify</summary>
+        <type>uuid</type>
+        <required>0</required>
+      </attrib>
+      <o>
+        <g>
+          <e>host</e>
+          <o><e>port</e></o>
+          <e>bind_dn</e>
+          <e>bind_password</e>
+          <e>base_dn</e>
+          <e>tls_mode</e>
+          <o><e>ca_certificate</e></o>
+        </g>
+      </o>
+    </pattern>
+    <ele>
+      <name>host</name>
+      <summary>Active Directory server hostname or address</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>port</name>
+      <summary>Connection port, from 1 through 65535</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_dn</name>
+      <summary>Distinguished name used for authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>bind_password</name>
+      <summary>Password used for bind authentication</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>base_dn</name>
+      <summary>Base distinguished name for directory searches</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>tls_mode</name>
+      <summary>TLS connection mode</summary>
+      <pattern><alts><alt>ldaps</alt><alt>starttls</alt></alts></pattern>
+    </ele>
+    <ele>
+      <name>ca_certificate</name>
+      <summary>CA certificates in PEM format used to verify the Active Directory server's TLS certificate</summary>
+      <pattern>text</pattern>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+      </pattern>
+    </response>
+    <example>
+      <summary>Verify a saved Active Directory credential</summary>
+      <request>
+        <verify_active_directory_credential
+            credential_id="254cd3ef-bbe1-4d58-859d-21b8d0c046c6"/>
+      </request>
+      <response>
+        <verify_active_directory_credential_response
+            status="200" status_text="OK"/>
+      </response>
+    </example>
+    <example>
+      <summary>Verify inline Active Directory connection settings</summary>
+      <request>
+        <verify_active_directory_credential>
+          <host>dc.example.com</host>
+          <port>636</port>
+          <bind_dn>CN=svc-gvm,OU=Service Accounts,DC=example,DC=com</bind_dn>
+          <bind_password>example-password</bind_password>
+          <base_dn>DC=example,DC=com</base_dn>
+          <tls_mode>ldaps</tls_mode>
+        </verify_active_directory_credential>
+      </request>
+      <response>
+        <verify_active_directory_credential_response
+            status="200" status_text="OK"/>
+      </response>
+    </example>
+  </command>
+  @ENDIF_ENABLE_AD_INTEGRATION@
   @IF_ENABLE_CREDENTIAL_STORES@
   <command>
     <name>verify_credential_store</name>

@@ -71,11 +71,15 @@
  */
 
 #include "gmp.h"
+#if ENABLE_AD_INTEGRATION
+#include "gmp_active_directory.h"
+#endif
 #if ENABLE_AGENTS
 #include "gmp_agent_control_scan_agent_config.h"
 #include "gmp_agent_groups.h"
 #include "gmp_agents.h"
 #include "gmp_agent_installer_instructions.h"
+#include "gmp_agent_inventory_authentication.h"
 #include "gmp_agent_support_bundle.h"
 #endif
 #include "gmp_base.h"
@@ -968,6 +972,7 @@ typedef struct
   char *snmp_credential_id;         ///< SNMP credential for new target.
   char *krb5_credential_id;         ///< Kerberos 5 credential for new target.
   char *name;                       ///< Name of new target.
+  char *source;                     ///< Source of new target.
 } create_target_data_t;
 
 /**
@@ -1004,6 +1009,7 @@ create_target_data_reset (create_target_data_t *data)
   free (data->snmp_credential_id);
   free (data->krb5_credential_id);
   free (data->name);
+  free (data->source);
 
   memset (data, 0, sizeof (create_target_data_t));
 }
@@ -2862,6 +2868,7 @@ typedef struct
   char *snmp_credential_id;          ///< SNMP credential for target.
   char *krb5_credential_id;          ///< Kerberos 5 credential for target.
   char *target_id;                   ///< Target UUID.
+  char *source;                      ///< Source of target.
 } modify_target_data_t;
 
 /**
@@ -2896,6 +2903,7 @@ modify_target_data_reset (modify_target_data_t *data)
   free (data->snmp_credential_id);
   free (data->krb5_credential_id);
   free (data->target_id);
+  free (data->source);
 
   memset (data, 0, sizeof (modify_target_data_t));
 }
@@ -4254,6 +4262,7 @@ typedef enum
   CLIENT_CREATE_TARGET_ESXI_LSC_CREDENTIAL,
   CLIENT_CREATE_TARGET_HOSTS,
   CLIENT_CREATE_TARGET_NAME,
+  CLIENT_CREATE_TARGET_SOURCE,
   CLIENT_CREATE_TARGET_PORT_LIST,
   CLIENT_CREATE_TARGET_PORT_RANGE,
   CLIENT_CREATE_TARGET_KRB5_CREDENTIAL,
@@ -4350,6 +4359,7 @@ typedef enum
 #if ENABLE_AGENTS
   CLIENT_GET_AGENT_GROUPS,
   CLIENT_GET_AGENT_INSTALLER_INSTRUCTION,
+  CLIENT_GET_AGENT_INVENTORY_TOKEN,
   CLIENT_GET_AGENT_SUPPORT_BUNDLE,
   CLIENT_GET_AGENTS,
 #endif /* ENABLE_AGENTS */
@@ -4363,6 +4373,9 @@ typedef enum
   CLIENT_GET_AUDIT_REPORT_HOSTS,
   CLIENT_GET_CONFIGS,
   CLIENT_GET_CREDENTIALS,
+#if ENABLE_AD_INTEGRATION
+  CLIENT_GET_ACTIVE_DIRECTORY_OBJECTS,
+#endif
 #if ENABLE_CREDENTIAL_STORES
   CLIENT_GET_CREDENTIAL_STORES,
 #endif
@@ -4564,6 +4577,7 @@ typedef enum
   CLIENT_MODIFY_TARGET_REVERSE_LOOKUP_ONLY,
   CLIENT_MODIFY_TARGET_REVERSE_LOOKUP_UNIFY,
   CLIENT_MODIFY_TARGET_NAME,
+  CLIENT_MODIFY_TARGET_SOURCE,
   CLIENT_MODIFY_TARGET_PORT_LIST,
   CLIENT_MODIFY_TARGET_KRB5_CREDENTIAL,
   CLIENT_MODIFY_TARGET_SMB_CREDENTIAL,
@@ -4633,6 +4647,9 @@ typedef enum
   CLIENT_SYNC_AGENTS,
 #endif
   CLIENT_TEST_ALERT,
+#if ENABLE_AD_INTEGRATION
+  CLIENT_VERIFY_ACTIVE_DIRECTORY_CREDENTIAL,
+#endif
 #if ENABLE_CREDENTIAL_STORES
   CLIENT_VERIFY_CREDENTIAL_STORE,
 #endif
@@ -5284,6 +5301,8 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
 
         ELSE_GET_START (agent_installer_instruction, AGENT_INSTALLER_INSTRUCTION)
 
+        ELSE_GET_START (agent_inventory_token, AGENT_INVENTORY_TOKEN)
+
         ELSE_GET_START (agent_support_bundle, AGENT_SUPPORT_BUNDLE)
 
         ELSE_GET_START (agents, AGENTS)
@@ -5486,6 +5505,16 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
                               &get_credentials_data->format);
             set_client_state (CLIENT_GET_CREDENTIALS);
           }
+#if ENABLE_AD_INTEGRATION
+        else if (strcasecmp ("GET_ACTIVE_DIRECTORY_OBJECTS", element_name)
+                 == 0)
+          {
+            get_active_directory_objects_start (gmp_parser,
+                                                attribute_names,
+                                                attribute_values);
+            set_client_state (CLIENT_GET_ACTIVE_DIRECTORY_OBJECTS);
+          }
+#endif /* ENABLE_AD_INTEGRATION */
 #if ENABLE_CREDENTIAL_STORES
         ELSE_GET_START (credential_stores, CREDENTIAL_STORES)
 #endif /* ENABLE_CREDENTIAL_STORES */
@@ -6326,6 +6355,16 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
                               &test_alert_data->alert_id);
             set_client_state (CLIENT_TEST_ALERT);
           }
+#if ENABLE_AD_INTEGRATION
+        else if (strcasecmp ("VERIFY_ACTIVE_DIRECTORY_CREDENTIAL",
+                             element_name) == 0)
+          {
+            verify_active_directory_credential_start (gmp_parser,
+                                                      attribute_names,
+                                                      attribute_values);
+            set_client_state (CLIENT_VERIFY_ACTIVE_DIRECTORY_CREDENTIAL);
+          }
+#endif
 #if ENABLE_CREDENTIAL_STORES
         else if (strcasecmp ("VERIFY_CREDENTIAL_STORE", element_name) == 0)
           {
@@ -6949,6 +6988,11 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
           {
             gvm_append_string (&modify_target_data->name, "");
             set_client_state (CLIENT_MODIFY_TARGET_NAME);
+          }
+        else if (strcasecmp ("SOURCE", element_name) == 0)
+          {
+            gvm_append_string (&modify_target_data->source, "");
+            set_client_state (CLIENT_MODIFY_TARGET_SOURCE);
           }
         ELSE_READ_OVER;
 
@@ -7961,6 +8005,11 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
             gvm_append_string (&create_target_data->name, "");
             set_client_state (CLIENT_CREATE_TARGET_NAME);
           }
+        else if (strcasecmp ("SOURCE", element_name) == 0)
+          {
+            gvm_append_string (&create_target_data->source, "");
+            set_client_state (CLIENT_CREATE_TARGET_SOURCE);
+          }
         ELSE_READ_OVER;
 
       case CLIENT_CREATE_TARGET_ALIVE_TESTS:
@@ -8152,6 +8201,22 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
         else
           set_read_over (gmp_parser);
         break;
+
+#if ENABLE_AD_INTEGRATION
+      case CLIENT_GET_ACTIVE_DIRECTORY_OBJECTS:
+        get_active_directory_objects_element_start (gmp_parser,
+                                                    element_name,
+                                                    attribute_names,
+                                                    attribute_values);
+        break;
+
+      case CLIENT_VERIFY_ACTIVE_DIRECTORY_CREDENTIAL:
+        verify_active_directory_credential_element_start (gmp_parser,
+                                                          element_name,
+                                                          attribute_names,
+                                                          attribute_values);
+        break;
+#endif /* ENABLE_AD_INTEGRATION */
 
 #if ENABLE_WEB_APPLICATION_SCANNING
       case CLIENT_CREATE_WEB_APPLICATION_TARGET:
@@ -13700,6 +13765,16 @@ handle_get_features (gmp_parser_t *gmp_parser, GError **error)
     "<feature compiled_in=\"%d\" enabled=\"%d\"><name>%s</name></feature>",
     compiled_in, enabled, "ENABLE_AD_INTEGRATION");
 
+  /* SCAN_CLUSTER */
+  compiled_in = feature_compiled_in (FEATURE_ID_SCAN_CLUSTER) ? 1 : 0;
+  if (compiled_in)
+    enabled = feature_enabled (FEATURE_ID_SCAN_CLUSTER) ? 1 : 0;
+  else
+    enabled = 0;
+  SENDF_TO_CLIENT_OR_FAIL (
+    "<feature compiled_in=\"%d\" enabled=\"%d\"><name>%s</name></feature>",
+    compiled_in, enabled, "ENABLE_SCAN_CLUSTER");
+
   SEND_TO_CLIENT_OR_FAIL ("</get_features_response>");
   set_client_state (CLIENT_AUTHENTIC);
 }
@@ -17697,7 +17772,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#if ENABLE_OPENVASD
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
         {
@@ -17754,7 +17828,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#endif
 #if ENABLE_AGENTS
       case SCANNER_TYPE_AGENT_CONTROLLER:
       case SCANNER_TYPE_AGENT_CONTROLLER_SENSOR:
@@ -18028,6 +18101,25 @@ handle_get_scanners (gmp_parser_t *gmp_parser, GError **error)
                     "<miss_until_inactive>%d</miss_until_inactive>",
                     dflt->heartbeat.miss_until_inactive);
                   SEND_TO_CLIENT_OR_FAIL ("</heartbeat>");
+
+                  /* file_search */
+                  SEND_TO_CLIENT_OR_FAIL ("<file_search>");
+                  GPtrArray *excluded_paths = dflt->file_search.excluded_paths;
+                  if (excluded_paths && excluded_paths->len > 0)
+                    {
+                      SEND_TO_CLIENT_OR_FAIL ("<excluded_paths is_list=\"1\">");
+                      for (guint i = 0; i < excluded_paths->len; ++i)
+                        {
+                          const gchar *path =
+                            g_ptr_array_index (excluded_paths, i);
+                          SENDF_TO_CLIENT_OR_FAIL ("<item>%s</item>",
+                                                   path ? path : "");
+                        }
+                      SEND_TO_CLIENT_OR_FAIL ("</excluded_paths>");
+                    }
+                  else
+                    SEND_TO_CLIENT_OR_FAIL ("<excluded_paths is_list=\"0\"/>");
+                  SEND_TO_CLIENT_OR_FAIL ("</file_search>");
 
                   SEND_TO_CLIENT_OR_FAIL ("</agent_defaults>");
 
@@ -18972,7 +19064,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#if ENABLE_OPENVASD
   else if (alive_tests & ALIVE_TEST_HOST_DISCOVERY_IPV6)
     {
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
@@ -18981,7 +19072,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#endif
   else {
     if (alive_tests & ALIVE_TEST_ARP)
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
@@ -19069,7 +19159,7 @@ handle_get_targets (gmp_parser_t *gmp_parser, GError **error)
           char *ssh_elevate_name, *ssh_elevate_uuid;
           char *krb5_name, *krb5_uuid;
           const char *port_list_uuid, *port_list_name, *ssh_port;
-          const char *hosts, *exclude_hosts, *reverse_lookup_only;
+          const char *hosts, *exclude_hosts, *reverse_lookup_only, *source;
           const char *reverse_lookup_unify, *allow_simultaneous_ips;
           int alive_tests;
           credential_t ssh_credential, smb_credential;
@@ -19310,6 +19400,7 @@ handle_get_targets (gmp_parser_t *gmp_parser, GError **error)
 
           SEND_GET_COMMON (target, &get_targets_data->get, &targets);
 
+          source = target_iterator_source (&targets);
           hosts = target_iterator_hosts (&targets);
           exclude_hosts = target_iterator_exclude_hosts (&targets);
           max_hosts = manage_count_hosts_max (hosts, exclude_hosts, 0);
@@ -19320,12 +19411,14 @@ handle_get_targets (gmp_parser_t *gmp_parser, GError **error)
           allow_simultaneous_ips
             = target_iterator_allow_simultaneous_ips (&targets);
 
-          SENDF_TO_CLIENT_OR_FAIL ("<hosts>%s</hosts>"
+          SENDF_TO_CLIENT_OR_FAIL ("<source>%s</source>"
+                                   "<hosts>%s</hosts>"
                                    "<exclude_hosts>%s</exclude_hosts>"
                                    "<max_hosts>%i</max_hosts>"
                                    "<port_list id=\"%s\">"
                                    "<name>%s</name>"
                                    "<trash>%i</trash>",
+                                   source,
                                    hosts,
                                    exclude_hosts ? exclude_hosts : "",
                                    max_hosts,
@@ -22199,6 +22292,8 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
       CASE_GET_END (AGENT_INSTALLER_INSTRUCTION, agent_installer_instruction);
 
+      CASE_GET_END (AGENT_INVENTORY_TOKEN, agent_inventory_token);
+
       CASE_GET_END (AGENT_SUPPORT_BUNDLE, agent_support_bundle);
 
       CASE_GET_END (AGENTS, agents);
@@ -24595,7 +24690,11 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
           credential_t krb5_credential = 0;
           target_t new_target;
 
-          if (create_target_data->copy)
+          if (create_target_data->copy && create_target_data->source)
+            SEND_TO_CLIENT_OR_FAIL
+              (XML_ERROR_SYNTAX ("create_target",
+                                 "Source cannot be set when copying a target"));
+          else if (create_target_data->copy)
             switch (copy_target (create_target_data->name,
                                  create_target_data->comment,
                                  create_target_data->copy,
@@ -24819,6 +24918,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                           ? g_strstrip (create_target_data->alive_tests_str)
                           : NULL,
                          create_target_data->allow_simultaneous_ips,
+                         create_target_data->source,
                          &new_target))
             {
               case 1:
@@ -24938,6 +25038,11 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                     " or sub-elements, but not both."));
                 log_event_fail ("target", "Target", NULL, "created");
                 break;
+              case 31:
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_SYNTAX ("create_target", "Invalid source"));
+                log_event_fail ("target", "Target", NULL, "created");
+                break;
               case 99:
                 SEND_TO_CLIENT_OR_FAIL
                  (XML_ERROR_SYNTAX ("create_target",
@@ -24983,6 +25088,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
       CLOSE (CLIENT_CREATE_TARGET, COPY);
       CLOSE (CLIENT_CREATE_TARGET, HOSTS);
       CLOSE (CLIENT_CREATE_TARGET, NAME);
+      CLOSE (CLIENT_CREATE_TARGET, SOURCE);
       CLOSE (CLIENT_CREATE_TARGET, PORT_LIST);
       CLOSE (CLIENT_CREATE_TARGET, PORT_RANGE);
       CLOSE (CLIENT_CREATE_TARGET, KRB5_CREDENTIAL);
@@ -26761,9 +26867,10 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
 #if ENABLE_CONTAINER_SCANNING
       case CLIENT_MODIFY_OCI_IMAGE_TARGET:
-        modify_oci_image_target_element_end (gmp_parser,
-                                             error,
-                                             element_name);
+        if (modify_oci_image_target_element_end (gmp_parser,
+                                                 error,
+                                                 element_name))
+          set_client_state (CLIENT_AUTHENTIC);
         break;
 #endif /* ENABLE_CONTAINER_SCANNING */
 
@@ -27555,7 +27662,8 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                          modify_target_data->alive_tests_str
                           ? g_strstrip (modify_target_data->alive_tests_str)
                           : NULL,
-                         modify_target_data->allow_simultaneous_ips))
+                         modify_target_data->allow_simultaneous_ips,
+                         modify_target_data->source))
             {
               case 1:
                 SEND_TO_CLIENT_OR_FAIL
@@ -27839,6 +27947,12 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                 modify_target_data->target_id,
                                 "modified");
                 break;
+              case 31:
+                SEND_TO_CLIENT_OR_FAIL
+                  (XML_ERROR_SYNTAX ("modify_target", "Invalid source"));
+                log_event_fail ("target", "Target",
+                                modify_target_data->target_id, "modified");
+                break;
               case 99:
                 SEND_TO_CLIENT_OR_FAIL
                  (XML_ERROR_SYNTAX ("modify_target",
@@ -27885,6 +27999,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
       CLOSE (CLIENT_MODIFY_TARGET, COMMENT);
       CLOSE (CLIENT_MODIFY_TARGET, HOSTS);
       CLOSE (CLIENT_MODIFY_TARGET, NAME);
+      CLOSE (CLIENT_MODIFY_TARGET, SOURCE);
       CLOSE (CLIENT_MODIFY_TARGET, PORT_LIST);
       CLOSE (CLIENT_MODIFY_TARGET, KRB5_CREDENTIAL);
       CLOSE (CLIENT_MODIFY_TARGET, SSH_CREDENTIAL);
@@ -28460,9 +28575,10 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
 #if ENABLE_WEB_APPLICATION_SCANNING
       case CLIENT_MODIFY_WEB_APPLICATION_TARGET:
-        modify_web_application_target_element_end (gmp_parser,
-                                                   error,
-                                                   element_name);
+        if (modify_web_application_target_element_end (gmp_parser,
+                                                       error,
+                                                       element_name))
+          set_client_state (CLIENT_AUTHENTIC);
         break;
 #endif /* ENABLE_WEB_APPLICATION_SCANNING */
 
@@ -28828,6 +28944,14 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
+                case -10:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task",
+                     "Host Discovery IPv6 is not supported by OSP scanners"));
+                  log_event_fail ("task", "Task",
+                                  resume_task_data->task_id,
+                                  "resumed");
+                  break;
                 default: /* Programming error. */
                   assert (0);
                   SEND_TO_CLIENT_OR_FAIL (XML_INTERNAL_ERROR ("resume_task"));
@@ -29098,6 +29222,14 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
+                case -10:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task",
+                     "Host Discovery IPv6 is not supported by OSP scanners"));
+                  log_event_fail ("task", "Task",
+                                  start_task_data->task_id,
+                                  "started");
+                  break;
                 default: /* Programming error. */
                   assert (0);
                   SEND_TO_CLIENT_OR_FAIL (XML_INTERNAL_ERROR ("start_task"));
@@ -29120,17 +29252,17 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
           {
             switch (stop_task (stop_task_data->task_id))
               {
-                case 0:   /* Stopped. */
+                case STOP_TASK_OK_STOPPED:   /* Stopped. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK ("stop_task"));
                   log_event ("task", "Task", stop_task_data->task_id,
                              "stopped");
                   break;
-                case 1:   /* Stop requested. */
+                case STOP_TASK_OK_STOP_REQUESTED:   /* Stop requested. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK_REQUESTED ("stop_task"));
                   log_event ("task", "Task", stop_task_data->task_id,
                              "requested to stop");
                   break;
-                case 3:   /* Find failed. */
+                case STOP_TASK_NOT_FOUND:   /* Find failed. */
                   if (send_find_error_to_client ("stop_task", "task",
                                                  stop_task_data->task_id,
                                                  gmp_parser))
@@ -29139,7 +29271,45 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                       return;
                     }
                   break;
-                case 99:
+                case STOP_TASK_SEND_INTERNAL_ERROR:   /* Internal error */
+                  g_warning ("Internal error while sending command");
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Internal error while sending command"));
+                  log_event_fail ("task", "Task",
+                                  stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_SEND_TIMEOUT:   /* Sending command timed out */
+                  g_warning ("Sending command timed out");
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Sending command timed out"));
+                  log_event_fail ("task", "Task",
+                                  stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_RECEIVE_TIMEOUT:
+                  /* Reading command response timed out */
+                  g_warning ("Reading command response timed out");
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Reading command response timed out"));
+                  log_event_fail ("task", "Task",
+                                  stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_DELETE_FAILED:
+                  /* Problem deleting scan from scanner */
+                  g_warning ("Problem deleting scan from scanner");
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Problem deleting scan from scanner"));
+                  log_event_fail ("task", "Task",
+                                  stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_PERMISSION_DENIED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("stop_task",
                                       "Permission denied"));
@@ -29149,7 +29319,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   break;
                 default:  /* Programming error. */
                   assert (0);
-                case -1:
+                case STOP_TASK_INTERNAL_ERROR:
                   /* Some other error occurred. */
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("stop_task",
@@ -29169,6 +29339,24 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         set_client_state (CLIENT_AUTHENTIC);
         break;
 #endif
+
+#if ENABLE_AD_INTEGRATION
+      case CLIENT_GET_ACTIVE_DIRECTORY_OBJECTS:
+        if (get_active_directory_objects_element_end (gmp_parser, error,
+                                                      element_name))
+          set_client_state (CLIENT_AUTHENTIC);
+        break;
+
+      case CLIENT_VERIFY_ACTIVE_DIRECTORY_CREDENTIAL:
+        {
+          if (verify_active_directory_credential_element_end (gmp_parser,
+                                                              error,
+                                                              element_name))
+            set_client_state (CLIENT_AUTHENTIC);
+          break;
+        }
+#endif
+
 #if ENABLE_CREDENTIAL_STORES
       case CLIENT_VERIFY_CREDENTIAL_STORE:
         {
@@ -29851,6 +30039,9 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
       APPEND (CLIENT_CREATE_TARGET_NAME,
               &create_target_data->name);
 
+      APPEND (CLIENT_CREATE_TARGET_SOURCE,
+              &create_target_data->source);
+
       APPEND (CLIENT_CREATE_TARGET_PORT_RANGE,
               &create_target_data->port_range);
 
@@ -30202,6 +30393,9 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
       APPEND (CLIENT_MODIFY_TARGET_NAME,
               &modify_target_data->name);
 
+      APPEND (CLIENT_MODIFY_TARGET_SOURCE,
+              &modify_target_data->source);
+
       APPEND (CLIENT_MODIFY_TARGET_SSH_CREDENTIAL_PORT,
               &modify_target_data->ssh_port);
 
@@ -30235,6 +30429,15 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
       APPEND (CLIENT_RUN_WIZARD_PARAMS_PARAM_VALUE,
               &run_wizard_data->param->value);
 
+#if ENABLE_AD_INTEGRATION
+      case CLIENT_GET_ACTIVE_DIRECTORY_OBJECTS:
+        get_active_directory_objects_element_text (text, text_len);
+        break;
+
+      case CLIENT_VERIFY_ACTIVE_DIRECTORY_CREDENTIAL:
+        verify_active_directory_credential_element_text (text, text_len);
+        break;
+#endif /* ENABLE_AD_INTEGRATION */
 
       default:
         /* Just pass over the text. */

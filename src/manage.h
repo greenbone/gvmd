@@ -49,18 +49,15 @@
 #include <gvm/util/authutils.h>
 #include <gvm/osp/osp.h>
 
-#if ENABLE_HTTP_SCANNER
 #include "manage_http_scanner.h"
-#endif
 
-#if ENABLE_OPENVASD
 #include <gvm/openvasd/openvasd.h>
-#endif
 
 #if ENABLE_AGENTS
 #include <gvm/agent_controller/agent_controller.h>
 #include "manage_agent_control_scan_config.h"
 #include "manage_agent_groups.h"
+#include "manage_agent_inventory_authentication.h"
 #include "manage_agents.h"
 #endif
 
@@ -158,6 +155,18 @@ typedef enum {
   MODIFY_TASK_ERROR = -1
 } modify_task_return_t;
 
+
+typedef enum {
+  STOP_TASK_OK_STOPPED = 0,
+  STOP_TASK_OK_STOP_REQUESTED = 1,
+  STOP_TASK_NOT_FOUND = 3,
+  STOP_TASK_SEND_INTERNAL_ERROR = 10,
+  STOP_TASK_SEND_TIMEOUT = 11,
+  STOP_TASK_RECEIVE_TIMEOUT = 12,
+  STOP_TASK_DELETE_FAILED = 13,
+  STOP_TASK_PERMISSION_DENIED = 99,
+  STOP_TASK_INTERNAL_ERROR = -1
+} stop_task_return_t;
 
 /**
  * @brief Name value pair.
@@ -389,9 +398,7 @@ typedef enum
   ALIVE_TEST_ARP = 4,
   ALIVE_TEST_CONSIDER_ALIVE = 8,
   ALIVE_TEST_TCP_SYN_SERVICE = 16,
-#if ENABLE_OPENVASD
  ALIVE_TEST_HOST_DISCOVERY_IPV6 = 32
-#endif
 } alive_test_t;
 
 /**
