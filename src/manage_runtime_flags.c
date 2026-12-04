@@ -36,13 +36,6 @@
 #define ENABLE_CONTAINER_SCANNING 0
 #endif
 
-#ifndef ENABLE_OPENVASD
-/**
- * @brief Whether to enable openvasd scanners.
- */
-#define ENABLE_OPENVASD 0
-#endif
-
 #ifndef ENABLE_CREDENTIAL_STORES
 /**
  * @brief Whether to enable credential stores.
@@ -87,7 +80,7 @@ static feature_state_t feature_container_scanning =
  * @brief State of a single feature.
  */
 static feature_state_t feature_openvasd =
-  {ENABLE_OPENVASD, 0};
+  {1, 0};
 
 /**
  * @brief State of a single feature.

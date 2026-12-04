@@ -18,7 +18,6 @@ concurrency:
 
 env:
   ALL_FEATURE_FLAGS: >-
-    -DENABLE_OPENVASD=1
     -DENABLE_AGENTS=1
     -DENABLE_CONTAINER_SCANNING=1
     -DENABLE_WEB_APPLICATION_SCANNING=1
@@ -87,13 +86,9 @@ jobs:
               name: testing
               container: testing
           - build:
-              name: "with openvasd"
-              container: stable
-              flags: "-DENABLE_OPENVASD=1"
-          - build:
               name: "with container scanning"
               container: stable
-              flags: "-DENABLE_OPENVASD=1 -DENABLE_CONTAINER_SCANNING=1"
+              flags: "-DENABLE_CONTAINER_SCANNING=1"
     container: ghcr.io/greenbone/gvm-libs:${{ matrix.build.container }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
