@@ -42536,6 +42536,10 @@ END:VCALENDAR
         The client uses the resume_task command to manually resume a
         stopped task.
       </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -42681,6 +42685,10 @@ END:VCALENDAR
       <p>
         The client uses the start_task command to manually start an
         existing task.
+      </p>
+      <p>
+        OSP scanners do not support the Host Discovery IPv6 alive test.
+        An OSP task whose target uses this alive test is rejected with status 400.
       </p>
     </description>
     <pattern>

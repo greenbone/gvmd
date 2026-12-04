@@ -1703,7 +1703,8 @@ queue_scan_task (task_t task, int start_from, char **report_id_return)
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return 0 success, 99 permission denied, -1 error,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 static int
 run_osp_task (task_t task, int from, char **report_id)
@@ -1725,6 +1726,13 @@ run_osp_task (task_t task, int from, char **report_id)
       g_free (uuid);
       if (found == 0)
         return 99;
+
+      if (target_alive_tests (target) & ALIVE_TEST_HOST_DISCOVERY_IPV6)
+        {
+          g_warning ("%s: Host Discovery IPv6 is not supported by OSP scanners",
+                     __func__);
+          return -10;
+        }
     }
 
   if (get_use_scan_queue ())
@@ -2220,7 +2228,8 @@ scans_blocked_by_maintenance_window (const char *user_uuid)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 static int
 run_task (const char *task_id, char **report_id, int from)
@@ -2321,7 +2330,8 @@ run_task (const char *task_id, char **report_id, int from)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 int
 start_task (const char *task_id, char **report_id)
@@ -2515,7 +2525,8 @@ stop_task (const char *task_id)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 int
 resume_task (const char *task_id, char **report_id)
