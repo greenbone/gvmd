@@ -60,6 +60,8 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
                 task,
                 "Host Discovery IPv6 is not supported by OSP scanners");
               set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
+              set_task_end_time_epoch (task, time (NULL));
+              set_scan_end_time_epoch (report, time (NULL));
               return -3;
             }
 
