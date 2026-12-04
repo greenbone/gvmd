@@ -230,6 +230,7 @@ set(
   manage_permissions.c
   manage_port_lists.c
   manage_preferences.c
+  manage_auth_tokens.c
   manage_resources.c
   manage_report_common.c
   manage_scan_report.c
@@ -326,6 +327,7 @@ set(
   manage_sql_permissions_cache.c
   manage_sql_port_lists.c
   manage_sql_configs.c
+  manage_sql_auth_tokens.c
   manage_sql_scan_report.c
   manage_sql_report_applications.c
   manage_sql_report_closed_cves.c

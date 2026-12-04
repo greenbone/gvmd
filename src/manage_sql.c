@@ -71,6 +71,7 @@
 #include "manage_acl.h"
 #include "manage_commands.h"
 #include "manage_authentication.h"
+#include "manage_auth_tokens.h"
 #include "manage_oci_image_targets.h"
 #include "manage_users.h"
 #include "lsc_user.h"
@@ -5412,52 +5413,6 @@ authenticate_any_method (const gchar *username, const gchar *password,
   g_free (hash);
   return ret;
 }
-
-#if ENABLE_JWT_AUTH
-/**
- * @brief Generate a new JSON web token for the given user UUID.
- *
- * @param[in]  user_uuid  UUID of the user to generate token for.
- * @param[out] token_ret  Return pointer for newly allocated token.
- *
- * @return 0 success, -1 error.
- */
-static int
-generate_jwt_for_user (const char *user_uuid, gchar **token_ret)
-{
-  gvm_jwt_generate_token_err_t generate_token_err
-    = GVM_JWT_GENERATE_TOKEN_ERR_INTERNAL_ERROR;
-
-  gvm_jwt_encode_secret_t secret;
-  char *token;
-
-  *token_ret = NULL;
-
-  secret = get_jwt_encode_secret ();
-  if (secret == NULL)
-    {
-      g_warning ("%s: No JWT encode secret set", __func__);
-      return -1;
-    }
-
-  token = gvm_jwt_generate_token (secret, user_uuid,
-                                  get_jwt_access_duration (),
-                                  &generate_token_err);
-
-  if (generate_token_err != GVM_JWT_GENERATE_TOKEN_ERR_OK)
-    {
-      g_warning ("%s: Error getting token: %s",
-                 __func__,
-                 gvm_jwt_generate_token_strerror (generate_token_err));
-      return -1;
-    }
-
-  // Duplicate string to ensure it can be freed with g_free.
-  *token_ret = token ? g_strdup (token) : NULL;
-  gvm_auth_str_free (token);
-  return 0;
-}
-#endif /* ENABLE_JWT_AUTH */
 
 /**
  * @brief Authenticate credentials.
