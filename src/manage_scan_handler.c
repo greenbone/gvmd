@@ -68,7 +68,6 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
 
 }
 
-#if ENABLE_OPENVASD
 /**
  * @brief Handle a OpenVASD scan in the gvmd scan queue.
  *
@@ -110,7 +109,6 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report,
     }
 
 }
-#endif /* ENABLE_OPENVASD */
 
 /**
  * @brief Handle a scan in the gvmd scan queue.
@@ -136,11 +134,9 @@ handle_queued_scan (const char *scan_id, report_t report, task_t task,
       case SCANNER_TYPE_OPENVAS:
       case SCANNER_TYPE_OSP_SENSOR:
         return handle_queued_osp_scan (scan_id, report, task, start_from);
-#if ENABLE_OPENVASD
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
         return handle_queued_openvasd_scan (scan_id, report, task, start_from);
-#endif /* ENABLE_OPENVASD */
       default:
         {
           g_warning ("%s: Scanner type not supported by queue: %d",

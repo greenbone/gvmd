@@ -17034,6 +17034,16 @@ END:VCALENDAR
         If the command sent by the client was valid, the manager will
         reply with a list of features to the client.
       </p>
+      <p>
+        ENABLE_OPENVASD always reports compiled_in="1". It is disabled at
+        runtime by default. Enable it with GVMD_ENABLE_OPENVASD or
+        [features] enable_openvasd in gvmd.conf. The environment variable
+        takes precedence. The enabled attribute reports the runtime state.
+      </p>
+      <p>
+        Enabling OpenVASD does not change the default scanner. Fresh databases
+        use OSP. Feed operations use the configured default scanner type.
+      </p>
     </description>
     <pattern></pattern>
     <response>

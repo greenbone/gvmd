@@ -17772,7 +17772,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#if ENABLE_OPENVASD
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
         {
@@ -17829,7 +17828,6 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
           g_slist_free (params);
         }
         break;
-#endif
 #if ENABLE_AGENTS
       case SCANNER_TYPE_AGENT_CONTROLLER:
       case SCANNER_TYPE_AGENT_CONTROLLER_SENSOR:
@@ -19066,7 +19064,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#if ENABLE_OPENVASD
   else if (alive_tests & ALIVE_TEST_HOST_DISCOVERY_IPV6)
     {
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
@@ -19075,7 +19072,6 @@ send_alive_tests_subelems (int alive_tests,
                                           "</alive_test>");
       return 0;
     }
-#endif
   else {
     if (alive_tests & ALIVE_TEST_ARP)
       SEND_TO_CLIENT_OR_FAIL_WITH_RETURN (-1,
