@@ -11,6 +11,10 @@
 #include "manage_auth_tokens.h"
 
 #include "manage_authentication.h"
+#include "manage_users.h"
+
+#include <gnutls/crypto.h>
+#include <gvm/util/uuidutils.h>
 
 #undef G_LOG_DOMAIN
 /**
@@ -73,6 +77,165 @@ refresh_token_data_free (refresh_token_data_t data)
 }
 
 #if ENABLE_JWT_AUTH
+
+/**
+ * @brief Issue an access and refresh token pair for a new login.
+ *
+ * @param[in]  owner     Authenticated user row ID.
+ * @param[out] pair_ret  Token pair, or NULL on failure.
+ *                      Free with auth_token_pair_free.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+generate_auth_token_pair (user_t owner, auth_token_pair_t *pair_ret)
+{
+  auth_token_pair_t pair;
+  gchar *owner_uuid, *session_id;
+  refresh_token_t token_id;
+
+  if (pair_ret)
+    *pair_ret = NULL;
+
+  g_return_val_if_fail (owner > 0, -1);
+  g_return_val_if_fail (pair_ret, -1);
+
+  owner_uuid = user_uuid (owner);
+  if (owner_uuid == NULL)
+    return -1;
+
+  pair = auth_token_pair_new ();
+  if (generate_jwt_for_user (owner_uuid, &pair->access_token)
+      || pair->access_token == NULL)
+    {
+      g_free (owner_uuid);
+      auth_token_pair_free (pair);
+      return -1;
+    }
+  g_free (owner_uuid);
+
+  if (generate_refresh_token (&pair->refresh_token))
+    {
+      auth_token_pair_free (pair);
+      return -1;
+    }
+
+  session_id = gvm_uuid_make ();
+  if (session_id == NULL)
+    {
+      auth_token_pair_free (pair);
+      return -1;
+    }
+
+  if (store_refresh_token (owner, session_id, pair->refresh_token, &token_id))
+    {
+      g_free (session_id);
+      auth_token_pair_free (pair);
+      return -1;
+    }
+  g_free (session_id);
+
+  *pair_ret = pair;
+  return 0;
+}
+
+/**
+ * @brief Generate an opaque refresh token from 32 random bytes.
+ *
+ * @param[out] token_ret  Unpadded base64url token, or NULL on failure.
+ *                       Free with g_free.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+generate_refresh_token (gchar **token_ret)
+{
+  unsigned char token_bytes[32];
+  gchar *token;
+  int ret;
+
+  g_return_val_if_fail (token_ret, -1);
+  *token_ret = NULL;
+
+  ret = gnutls_rnd (GNUTLS_RND_RANDOM, token_bytes, sizeof (token_bytes));
+  if (ret < 0)
+    {
+      g_warning ("%s: Could not generate refresh token: %s", __func__,
+                 gnutls_strerror (ret));
+      return -1;
+    }
+
+  token = g_base64_encode (token_bytes, sizeof (token_bytes));
+  for (gchar *p = token; *p; p++)
+    {
+      if (*p == '+')
+        *p = '-';
+      else if (*p == '/')
+        *p = '_';
+      else if (*p == '=')
+        {
+          *p = '\0';
+          break;
+        }
+    }
+
+  *token_ret = token;
+  return 0;
+}
+
+/**
+ * @brief Hash an opaque refresh token for storage or lookup.
+ *
+ * @param[in] token  Raw refresh token.
+ *
+ * @return Newly allocated SHA-256 hash in hexadecimal, or NULL on error.
+ *         Free with g_free.
+ */
+gchar *
+hash_refresh_token (const gchar *token)
+{
+  g_return_val_if_fail (token && *token, NULL);
+
+  return g_compute_checksum_for_string (G_CHECKSUM_SHA256, token, -1);
+}
+
+/**
+ * @brief Store a refresh token with the configured lifetime.
+ *
+ * @param[in]  owner       User row ID.
+ * @param[in]  session_id  Identifier shared by tokens from one login.
+ * @param[in]  token       Raw refresh token. Only its hash is stored.
+ * @param[out] token_id    New token row ID, or zero on failure.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+store_refresh_token (user_t owner, const gchar *session_id, const gchar *token,
+                     refresh_token_t *token_id)
+{
+  gchar *token_hash;
+  time_t now;
+  int ret;
+
+  if (token_id)
+    *token_id = 0;
+
+  g_return_val_if_fail (owner > 0, -1);
+  g_return_val_if_fail (session_id && *session_id, -1);
+  g_return_val_if_fail (token && *token, -1);
+  g_return_val_if_fail (token_id, -1);
+
+  now = time (NULL);
+
+  token_hash = hash_refresh_token (token);
+  if (token_hash == NULL)
+    return -1;
+
+  ret = create_refresh_token (owner, session_id, token_hash,
+                              now + get_refresh_token_duration (), token_id);
+  g_free (token_hash);
+  return ret;
+}
 
 /**
  * @brief Generate a new JSON web token for the given user UUID.

@@ -79,11 +79,13 @@ Response
    <role>User</role>
    <timezone>UTC</timezone>
    <token><!-- JSON Web Token --></token>
+   <refresh_token><!-- Opaque refresh token --></refresh_token>
  </authenticate_response>
 ```
 
-Only return `<token>` with a JWT if the client requested it explicitly via
-the `token` attribute. If it is equal "1" a JWT is returned.
+Return `<token>` and `<refresh_token>` only if the client explicitly requested
+JWT authentication via `token="1"`. The refresh token is stored as a hash in
+gvmd, with the configured refresh-token lifetime.
 
 ## GMP Requests with Token
 
