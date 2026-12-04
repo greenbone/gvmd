@@ -17921,43 +17921,32 @@ check_host_detail_exists (report_t report, const char *host, const char *s_type,
     }
   else
     {
-        g_hash_table_insert (hashed_host_details, g_strdup(*detail_hash_value),
-                        GINT_TO_POINTER(1));
-        sql_int64 (&report_host, "SELECT id FROM report_hosts"
-                                " WHERE report = %llu AND host = '%s';",
-                  report, host);
-
-        if (sql_int ("SELECT EXISTS"
-                    " (SELECT * FROM report_host_details"
-                    "  WHERE report_host = %llu and hash_value = '%s');",
-                    report_host, *detail_hash_value))
-          {
-            gchar *quoted_host = sql_quote (host);
-            gchar *quoted_s_type = sql_quote (s_type);
-            gchar *quoted_s_name = sql_quote (s_name);
-            gchar *quoted_s_desc = sql_quote (s_desc);
-            gchar *quoted_name = sql_quote (name);
-            gchar *quoted_value = sql_quote (value);
-
-            if (sql_int ("SELECT EXISTS"
-                        " (SELECT * FROM report_host_details"
-                        "   WHERE report_host = %llu and hash_value = '%s'"
-                        "   and source_type = '%s' and source_name = '%s'"
-                        "   and source_description = '%s'"
-                        "   and  name = '%s' and value = '%s'"
-                        " );",
-                        report_host, *detail_hash_value, quoted_s_type,
-                        quoted_s_name, quoted_s_desc, quoted_name, quoted_value))
-              {
-                return_value = 1;
-              }
-            g_free (quoted_host);
-            g_free (quoted_s_type);
-            g_free (quoted_s_name);
-            g_free (quoted_s_desc);
-            g_free (quoted_name);
-            g_free (quoted_value);
-          }
+      g_hash_table_insert (hashed_host_details, g_strdup (*detail_hash_value),
+                           GINT_TO_POINTER (1));
+      if (sql_int64_ps (&report_host,
+                        "SELECT id FROM report_hosts"
+                        " WHERE report = $1 AND host = $2;",
+                        SQL_RESOURCE_PARAM (report), SQL_STR_PARAM (host),
+                        NULL) == 0)
+        {
+          if (sql_int_ps ("SELECT EXISTS"
+                          " (SELECT * FROM report_host_details"
+                          "  WHERE report_host = $1 AND hash_value = $2);",
+                          SQL_RESOURCE_PARAM (report_host),
+                          SQL_STR_PARAM (*detail_hash_value), NULL))
+            {
+              return_value = sql_int_ps (
+                "SELECT EXISTS"
+                " (SELECT * FROM report_host_details"
+                "  WHERE report_host = $1 AND hash_value = $2"
+                "  AND source_type = $3 AND source_name = $4"
+                "  AND source_description = $5 AND name = $6 AND value = $7);",
+                SQL_RESOURCE_PARAM (report_host),
+                SQL_STR_PARAM (*detail_hash_value), SQL_STR_PARAM (s_type),
+                SQL_STR_PARAM (s_name), SQL_STR_PARAM (s_desc),
+                SQL_STR_PARAM (name), SQL_STR_PARAM (value), NULL);
+            }
+        }
     }
 
   if (return_value)
