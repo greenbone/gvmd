@@ -1248,7 +1248,7 @@ nvts_feed_version_status_from_scanner ()
       if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
         return nvts_feed_version_status_internal_openvasd (NULL, NULL);
       g_critical ("%s: Default scanner is an openvasd one,"
-                  " but gvmd is not built to support this.",
+                  " but openvasd runtime flag is disabled.",
                   __func__);
       return -1;
 
@@ -1287,10 +1287,19 @@ manage_sync_nvts (int (*fork_update_nvt_cache) (pid_t*))
 int
 update_or_rebuild_nvts (int update)
 {
-  if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-    return update_or_rebuild_nvts_openvasd (update);
-  else
-    return update_or_rebuild_nvts_osp (update);
+  scanner_type_t sc_type = get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT);
+
+  switch (sc_type)
+    {
+    case SCANNER_TYPE_OPENVAS:
+      return update_or_rebuild_nvts_osp (update);
+    case SCANNER_TYPE_OPENVASD:
+      return update_or_rebuild_nvts_openvasd (update);
+    default:
+      g_critical ("%s: scanner type %d is not supported as default",
+                  __func__, sc_type);
+      return -1;
+    }
 }
 
 /**
@@ -1794,7 +1803,6 @@ update_scanner_preferences ()
       }
     case SCANNER_TYPE_OPENVASD:
       {
-#if ENABLE_HTTP_SCANNER
         scanner_t scanner;
 
         if (find_resource_no_acl ("scanner", SCANNER_UUID_DEFAULT, &scanner))
@@ -1802,12 +1810,6 @@ update_scanner_preferences ()
 
         ret = update_scanner_preferences_openvasd (scanner);
         break;
-#else
-        g_critical ("%s: Default scanner is an openvasd one,"
-                    " but gvmd is not built to support this.",
-                    __func__);
-        return -1;
-#endif
       }
 
     default:

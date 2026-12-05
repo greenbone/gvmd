@@ -49,13 +49,9 @@
 #include <gvm/util/authutils.h>
 #include <gvm/osp/osp.h>
 
-#if ENABLE_HTTP_SCANNER
 #include "manage_http_scanner.h"
-#endif
 
-#if ENABLE_OPENVASD
 #include <gvm/openvasd/openvasd.h>
-#endif
 
 #if ENABLE_AGENTS
 #include <gvm/agent_controller/agent_controller.h>
@@ -402,9 +398,7 @@ typedef enum
   ALIVE_TEST_ARP = 4,
   ALIVE_TEST_CONSIDER_ALIVE = 8,
   ALIVE_TEST_TCP_SYN_SERVICE = 16,
-#if ENABLE_OPENVASD
  ALIVE_TEST_HOST_DISCOVERY_IPV6 = 32
-#endif
 } alive_test_t;
 
 /**

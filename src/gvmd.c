@@ -1219,13 +1219,8 @@ update_nvt_cache_retry ()
                   }
                 else
                   {
-                    if (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER))
-                      g_critical ("%s: Default scanner is an openvasd one,"
+                    g_critical ("%s: Default scanner is an openvasd one,"
                                 " but openvasd runtime flag is disabled.",
-                                __func__);
-                    else
-                      g_critical ("%s: Default scanner is an openvasd one,"
-                                " but gvmd is not built to support this.",
                                 __func__);
 
                     exit (EXIT_FAILURE);
@@ -3815,9 +3810,7 @@ gvmd (int argc, char** argv, char *env[])
           else
             printf ("Sentry support disabled\n");
         }
-#if ENABLE_OPENVASD == 1
       printf ("OpenVASD is enabled\n");
-#endif
 #if ENABLE_AGENTS == 1
       printf ("Agent scanning and management enabled\n");
 #endif
@@ -4236,16 +4229,7 @@ gvmd (int argc, char** argv, char *env[])
    * release gvm-checking, via option_lock. */
 
   if (osp_vt_update)
-    {
-      if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-        {
-          g_critical ("%s: openvasd scanner is enabled."
-                      " The --osp-vt-update command was not executed.",
-                      __func__);
-        }
-      else
-        set_osp_vt_update_socket (osp_vt_update);
-    }
+    set_osp_vt_update_socket (osp_vt_update);
 
   if (disable_password_policy)
     gvm_disable_password_policy ();
@@ -5006,7 +4990,7 @@ gvmd (int argc, char** argv, char *env[])
   /* Load discovery OID cache once in the parent, before forking children. */
   nvts_discovery_oid_cache_reload ();
 
-  if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+  if (get_scanner_type_by_uuid (scanner_uuid_default ()) == SCANNER_TYPE_OPENVAS)
     {
       if (check_osp_vt_update_socket ())
         {

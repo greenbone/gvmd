@@ -8,7 +8,6 @@
  * @brief Headers for Greenbone Vulnerability Manager OpenVASD scan handling.
  */
 
-#if ENABLE_OPENVASD
 
 #include "manage_openvasd.h"
 
@@ -841,6 +840,3 @@ verify_openvasd_scanner_connection (scanner_t scanner)
   http_scanner_response_cleanup (response);
   return ret;
 }
-
-
-#endif /* ENABLE_OPENVASD */

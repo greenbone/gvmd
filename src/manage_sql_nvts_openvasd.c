@@ -21,9 +21,7 @@
 #include <stdio.h>
 
 #include "manage_sql_nvts_common.h"
-#if ENABLE_HTTP_SCANNER
 #include "manage_http_scanner.h"
-#endif
 #include "manage_runtime_flags.h"
 #include "manage_sql.h"
 #include "manage_sql_configs.h"
@@ -43,8 +41,6 @@
  * @brief GLib log domain.
  */
 #define G_LOG_DOMAIN "md manage"
-
-#if ENABLE_OPENVASD
 
 /**
  * @brief Max number of retries when no vts are received from openvasd.
@@ -365,7 +361,6 @@ update_nvts_from_openvasd_vts (http_scanner_connector_t connector,
 
   return 0;
 }
-#endif /* ENABLE_OPENVASD */
 
 /**
  * @brief Update scanner preferences via openvasd.
@@ -377,7 +372,6 @@ update_nvts_from_openvasd_vts (http_scanner_connector_t connector,
 int
 update_scanner_preferences_openvasd (scanner_t scan)
 {
-#if ENABLE_HTTP_SCANNER
   int first;
   http_scanner_connector_t connector = NULL;
   GString *prefs_sql;
@@ -391,7 +385,6 @@ update_scanner_preferences_openvasd (scanner_t scan)
                  SCANNER_UUID_DEFAULT);
       return -1;
     }
-#if ENABLE_OPENVASD
   if (feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       http_scanner_resp_t resp;
@@ -413,7 +406,6 @@ update_scanner_preferences_openvasd (scanner_t scan)
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
     }
-#endif
 
 #if ENABLE_CONTAINER_SCANNING
 
@@ -478,10 +470,6 @@ update_scanner_preferences_openvasd (scanner_t scan)
   g_string_free (prefs_sql, TRUE);
 
   return 0;
-#else
-  g_debug ("%s: openvasd or container scanning feature is disabled.", __func__);
-  return -1;
-#endif
 }
 
 /**
@@ -497,7 +485,6 @@ int
 update_nvt_cache_openvasd (const gchar *db_feed_version,
                            const gchar *scanner_feed_version, int rebuild)
 {
-#if ENABLE_OPENVASD
   if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
@@ -549,10 +536,6 @@ update_nvt_cache_openvasd (const gchar *db_feed_version,
   update_nvt_end (old_nvts_last_modified);
 
   return 0;
-#else
-  g_debug ("%s: Openvasd feature is disabled", __func__);
-  return -1;
-#endif
 }
 
 /**
@@ -568,7 +551,6 @@ int
 nvts_feed_info_internal_from_openvasd (const gchar *scanner_uuid,
                                        gchar **vts_version)
 {
-#if ENABLE_OPENVASD
   scanner_t scan;
   http_scanner_connector_t connector = NULL;
   http_scanner_resp_t resp = NULL;
@@ -604,10 +586,6 @@ nvts_feed_info_internal_from_openvasd (const gchar *scanner_uuid,
   http_scanner_response_cleanup (resp);
   http_scanner_connector_free (connector);
   return ret;
-#else
-  g_debug ("%s: Openvasd feature is disabled", __func__);
-  return -1;
-#endif
 }
 
 /**
@@ -623,7 +601,6 @@ int
 nvts_feed_version_status_internal_openvasd (gchar **db_feed_version_out,
                                             gchar **scanner_feed_version_out)
 {
-#if ENABLE_OPENVASD
   if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
@@ -670,10 +647,6 @@ nvts_feed_version_status_internal_openvasd (gchar **db_feed_version_out,
   g_free (db_feed_version);
   g_free (scanner_feed_version);
   return 0;
-#else
-  g_debug ("%s: Openvasd feature is disabled", __func__);
-  return -1;
-#endif
 }
 
 /**
@@ -686,8 +659,6 @@ nvts_feed_version_status_internal_openvasd (gchar **db_feed_version_out,
 int
 manage_update_nvt_cache_openvasd ()
 {
-#if ENABLE_OPENVASD
-
   gchar *db_feed_version, *scanner_feed_version;
   int ret;
 
@@ -713,10 +684,6 @@ manage_update_nvt_cache_openvasd ()
   g_free (db_feed_version);
   g_free (scanner_feed_version);
   return ret;
-#else
-  g_debug ("%s: Openvasd feature is disabled", __func__);
-  return -1;
-#endif
 }
 
 /**
@@ -732,8 +699,6 @@ manage_update_nvt_cache_openvasd ()
 int
 update_or_rebuild_nvts_openvasd (int update)
 {
-#if ENABLE_OPENVASD
-
   gchar *db_feed_version = NULL;
   gchar *scanner_feed_version = NULL;
   int ret = 0;
@@ -758,8 +723,4 @@ update_or_rebuild_nvts_openvasd (int update)
   g_free (db_feed_version);
   g_free (scanner_feed_version);
   return ret;
-#else
-  g_debug ("%s: Openvasd feature is disabled", __func__);
-  return -1;
-#endif
 }

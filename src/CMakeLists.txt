@@ -19,23 +19,10 @@ pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 
-if(
-  ENABLE_HTTP_SCANNER
-  OR ENABLE_SECURITY_INTELLIGENCE_EXPORT
-  OR ENABLE_SCAN_CLUSTER
-)
-  pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
-endif()
-
-if(ENABLE_HTTP_SCANNER)
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.9)
-  pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=22.41)
-endif(ENABLE_HTTP_SCANNER)
-if(ENABLE_OPENVASD)
-  pkg_check_modules(LIBGVM_OPENVASD REQUIRED libgvm_openvasd>=23.9)
-else(ENABLE_OPENVASD)
-  message(STATUS "ENABLE_OPENVASD flag is not enabled")
-endif(ENABLE_OPENVASD)
+pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
+pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.9)
+pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=22.41)
+pkg_check_modules(LIBGVM_OPENVASD REQUIRED libgvm_openvasd>=23.9)
 if(ENABLE_AGENTS)
   pkg_check_modules(
     LIBGVM_AGENT_CONTROLLER

@@ -350,6 +350,8 @@ inserts_free (inserts_t *inserts)
   for (index = 0; index < inserts->statements->len; index++)
     g_string_free (g_ptr_array_index (inserts->statements, index), TRUE);
   g_ptr_array_free (inserts->statements, TRUE);
+  if (inserts->statement)
+    g_string_free (inserts->statement, TRUE);
   g_free (inserts->open_sql);
   g_free (inserts->close_sql);
   bzero (inserts, sizeof (*inserts));
