@@ -1596,7 +1596,7 @@ create_port_range (const char *port_list_id, const char *type,
   sql ("INSERT INTO port_ranges"
        " (uuid, port_list, type, start, \"end\", comment, exclude)"
        " VALUES"
-       " (make_uuid (), %llu, %i, %i, %i, '', 0);",
+       " (make_uuid (), %llu, %i, %i, %i, '%s', 0);",
        port_list, port_type, first, last, quoted_comment);
   g_free (quoted_comment);
 
