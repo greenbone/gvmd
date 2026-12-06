@@ -808,8 +808,8 @@ credential_store_set_preference (credential_store_t credential_store,
   gchar *quoted_pref_name = sql_quote (pref_name);
   if (value == NULL)
     sql ("UPDATE credential_store_preferences SET value = default_value"
-         " WHERE credential_store = %llu AND name = ''",
-         credential_store, pref_name);
+         " WHERE credential_store = %llu AND name = '%s'",
+         credential_store, quoted_pref_name);
   else if (sql_int ("SELECT secret FROM credential_store_preferences"
                     " WHERE credential_store = %llu AND name = '%s'",
                     credential_store, quoted_pref_name))
