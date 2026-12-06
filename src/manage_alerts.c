@@ -1363,7 +1363,13 @@ alert_script_exec (const char *alert_id, const char *command_args,
                   }
                 else if (ret != 0)
                   {
-                    GError *error;
+                    GError *error = NULL;
+
+                    if (message == NULL)
+                      {
+                        gvm_close_sentry ();
+                        exit (EXIT_FAILURE);
+                      }
 
                     if (g_file_get_contents (error_path, message,
                                              NULL, &error) == FALSE)
@@ -1377,9 +1383,7 @@ alert_script_exec (const char *alert_id, const char *command_args,
                         exit (EXIT_FAILURE);
                       }
 
-                    if (message == NULL)
-                      exit (EXIT_FAILURE);
-                    else if (*message == NULL || strcmp (*message, "") == 0)
+                    if (*message == NULL || strcmp (*message, "") == 0)
                       {
                         g_free (*message);
                         *message
