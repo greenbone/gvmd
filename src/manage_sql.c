@@ -23,6 +23,7 @@
 
 #include <stdio.h>
 #include "debug_utils.h"
+#include "gvmd_config.h"
 #include "ipc.h"
 #include "manage_osp.h"
 #include "manage_sql.h"
@@ -3462,13 +3463,25 @@ check_db_scanners ()
                SCANNER_UUID_DEFAULT) == 0)
     {
       /* Create default scanner */
-      sql ("INSERT INTO scanners"
-           " (uuid, owner, name, host, port, type, ca_pub, credential,"
-           "  creation_time, modification_time)"
-           " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-           " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
-           OPENVAS_DEFAULT_SOCKET,
-           SCANNER_TYPE_OPENVAS);
+      if (strcmp (get_default_scanner_type (), "openvasd") == 0)
+        {
+          sql ("INSERT INTO scanners"
+               " (uuid, owner, name, host, port, type, ca_pub, credential,"
+               "  creation_time, modification_time)"
+               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+               " 'localhost', 3000, %d, NULL, NULL, m_now (), m_now ());",
+               SCANNER_TYPE_OPENVASD);
+        }
+      else
+        {
+          sql ("INSERT INTO scanners"
+               " (uuid, owner, name, host, port, type, ca_pub, credential,"
+               "  creation_time, modification_time)"
+               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+               " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
+               OPENVAS_DEFAULT_SOCKET,
+               SCANNER_TYPE_OPENVAS);
+        }
     }
   else if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER)
            && get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT)
