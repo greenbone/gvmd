@@ -840,6 +840,50 @@ scanner_type_valid (scanner_type_t scanner_type)
 }
 
 /**
+ * @brief Check whether a scanner type can be created through GMP or the CLI.
+ *
+ * Predefined scanners are managed internally.  Feature availability and
+ * permissions are checked separately.
+ *
+ * @param[in]  scanner_type  Scanner type.
+ *
+ * @return 1 if creation is allowed for this type, else 0.
+ */
+int
+scanner_type_creatable (scanner_type_t scanner_type)
+{
+  return scanner_type_valid (scanner_type) && scanner_type != SCANNER_TYPE_CVE;
+}
+
+/**
+ * @brief Check whether a scanner type can be modified through GMP or the CLI.
+ *
+ * @param[in]  scanner_type  Current or requested scanner type.
+ *
+ * @return 1 if modification is allowed for this type, else 0.
+ */
+int
+scanner_type_modifyable (scanner_type_t scanner_type)
+{
+  return scanner_type_creatable (scanner_type);
+}
+
+/**
+ * @brief Check whether a scanner type can be cloned through GMP.
+ *
+ * @param[in]  scanner_type  Scanner type.
+ *
+ * @return 1 if cloning is allowed for this type, else 0.
+ */
+int
+scanner_type_cloneable (scanner_type_t scanner_type)
+{
+  return scanner_type_creatable (scanner_type)
+         && scanner_type != SCANNER_TYPE_AGENT_CONTROLLER
+         && scanner_type != SCANNER_TYPE_AGENT_CONTROLLER_SENSOR;
+}
+
+/**
  * @brief Check if required feature for a scanner type is enabled.
  *
  * @param scanner_type  Scanner type.

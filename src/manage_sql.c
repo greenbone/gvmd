@@ -21921,35 +21921,6 @@ agent_scanner_endpoint_exists (const char *host, int port,
 }
 
 /**
- * @brief Check whether a scanner is an Agent Controller or Sensor.
- *
- * @param[in] scanner_uuid UUID of the scanner.
- *
- * @return TRUE if the scanner is an Agent Controller or Sensor, FALSE otherwise.
- */
-static gboolean
-scanner_is_agent_controller_or_sensor (const char *scanner_uuid)
-{
-  scanner_t scanner = 0;
-
-  if (!scanner_uuid)
-    return FALSE;
-
-  sql_int64_ps (
-    &scanner,
-    "SELECT id FROM scanners "
-    "WHERE uuid = $1 "
-    "AND type IN ($2, $3) "
-    "LIMIT 1;",
-    SQL_STR_PARAM (scanner_uuid),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER_SENSOR),
-    NULL);
-
-  return scanner != 0;
-}
-
-/**
  * @brief Check whether a scanner port is invalid.
  *
  * @param[in]  port  Port to validate.
@@ -22050,7 +22021,7 @@ create_scanner (const char* name, const char *comment, const char *host,
   relay_unix_socket = relay_host && (*relay_host == '/');
   itype = atoi (type);
 
-  if (scanner_type_valid (itype) == 0)
+  if (!scanner_type_creatable (itype))
     {
       sql_rollback ();
       return CREATE_SCANNER_INVALID_TYPE;
@@ -22239,10 +22210,26 @@ int
 copy_scanner (const char* name, const char* comment, const char *scanner_id,
               scanner_t* new_scanner)
 {
-  if (strcmp (scanner_id, SCANNER_UUID_CVE) == 0)
-    return 98;
-  if (scanner_is_agent_controller_or_sensor (scanner_id))
-    return 97;
+  scanner_t scanner = 0;
+
+  if (scanner_id == NULL
+      || find_resource_no_acl ("scanner", scanner_id, &scanner))
+    return -1;
+
+  if (scanner)
+    {
+      scanner_type_t type = get_scanner_type (scanner);
+
+      if (!scanner_type_cloneable (type))
+        {
+          if (type == SCANNER_TYPE_CVE)
+            return 98;
+          if (type == SCANNER_TYPE_AGENT_CONTROLLER
+              || type == SCANNER_TYPE_AGENT_CONTROLLER_SENSOR)
+            return 97;
+          return -1;
+        }
+    }
 
   return copy_resource ("scanner", name, comment, scanner_id,
                         "host, port, type, ca_pub, credential", 1,
@@ -22305,17 +22292,14 @@ modify_scanner (const char *scanner_id, const char *name, const char *comment,
       return MODIFY_SCANNER_NOT_FOUND;
     }
 
-  if (type)
+  scanner_type_t current_type = get_scanner_type (scanner);
+  itype = type ? atoi (type) : current_type;
+  if (!scanner_type_modifyable (current_type)
+      || !scanner_type_modifyable (itype))
     {
-      itype = atoi (type);
-      if (scanner_type_valid (itype) == 0)
-        {
-          sql_rollback ();
-          return MODIFY_SCANNER_INVALID_TYPE;
-        }
+      sql_rollback ();
+      return MODIFY_SCANNER_INVALID_TYPE;
     }
-  else
-    itype = sql_int ("SELECT type FROM scanners WHERE id = %llu;", scanner);
 
   scanner_feature_status_t feature_res = check_scanner_feature (
     (scanner_type_t) itype);

@@ -15,6 +15,57 @@ AfterEach (manage)
 {
 }
 
+/* Scanner type policies are independent of enabled features and permissions. */
+
+Ensure (manage, configurable_scanner_type_policies)
+{
+  const struct
+  {
+    scanner_type_t type;
+    int can_clone;
+  } cases[] = {{SCANNER_TYPE_OPENVAS, 1},
+               {SCANNER_TYPE_OSP_SENSOR, 1},
+               {SCANNER_TYPE_OPENVASD, 1},
+               {SCANNER_TYPE_AGENT_CONTROLLER, 0},
+               {SCANNER_TYPE_OPENVASD_SENSOR, 1},
+               {SCANNER_TYPE_AGENT_CONTROLLER_SENSOR, 0},
+               {SCANNER_TYPE_CONTAINER_IMAGE, 1},
+               {SCANNER_TYPE_WEB_APPLICATION, 1}};
+
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      assert_that (scanner_type_creatable (cases[i].type), is_equal_to (1));
+      assert_that (scanner_type_modifyable (cases[i].type), is_equal_to (1));
+      assert_that (scanner_type_cloneable (cases[i].type),
+                   is_equal_to (cases[i].can_clone));
+    }
+}
+
+Ensure (manage, cve_scanner_type_is_valid_but_cannot_be_managed)
+{
+  assert_that (scanner_type_valid (SCANNER_TYPE_CVE), is_equal_to (1));
+  assert_that (scanner_type_creatable (SCANNER_TYPE_CVE), is_equal_to (0));
+  assert_that (scanner_type_modifyable (SCANNER_TYPE_CVE), is_equal_to (0));
+  assert_that (scanner_type_cloneable (SCANNER_TYPE_CVE), is_equal_to (0));
+}
+
+Ensure (manage, invalid_scanner_types_cannot_be_managed)
+{
+  const scanner_type_t types[] = {(scanner_type_t) -1,
+                                  SCANNER_TYPE_NONE,
+                                  1,
+                                  4,
+                                  SCANNER_TYPE_MAX,
+                                  (scanner_type_t) (SCANNER_TYPE_MAX + 1)};
+
+  for (size_t i = 0; i < G_N_ELEMENTS (types); i++)
+    {
+      assert_that (scanner_type_creatable (types[i]), is_equal_to (0));
+      assert_that (scanner_type_modifyable (types[i]), is_equal_to (0));
+      assert_that (scanner_type_cloneable (types[i]), is_equal_to (0));
+    }
+}
+
 /* truncate_certificate */
 
 Ensure (manage, truncate_certificate_given_truncated)
@@ -249,6 +300,12 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage, configurable_scanner_type_policies);
+  add_test_with_context (suite, manage,
+                         cve_scanner_type_is_valid_but_cannot_be_managed);
+  add_test_with_context (suite, manage,
+                         invalid_scanner_types_cannot_be_managed);
 
   add_test_with_context (suite, manage, truncate_certificate_given_truncated);
   add_test_with_context (suite, manage, truncate_certificate_empty_string);

@@ -443,6 +443,15 @@ int
 scanner_type_valid (scanner_type_t);
 
 int
+scanner_type_creatable (scanner_type_t);
+
+int
+scanner_type_modifyable (scanner_type_t);
+
+int
+scanner_type_cloneable (scanner_type_t);
+
+int
 scanner_type_supports_unix_sockets (scanner_type_t);
 
 scanner_type_t

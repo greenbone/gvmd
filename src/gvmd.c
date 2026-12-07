@@ -4525,14 +4525,12 @@ gvmd (int argc, char** argv, char *env[])
         type = SCANNER_TYPE_AGENT_CONTROLLER_SENSOR;
 #endif
       else
+        type = atoi (scanner_type);
+
+      if (!scanner_type_creatable (type))
         {
-          type = atoi (scanner_type);
-          if (scanner_type_valid (type) == 0
-              || type == SCANNER_TYPE_CVE)
-            {
-              fprintf (stderr, "Invalid scanner type value.\n");
-              return EXIT_FAILURE;
-            }
+          fprintf (stderr, "Invalid scanner type value.\n");
+          return EXIT_FAILURE;
         }
       stype = g_strdup_printf ("%u", type);
       ret = manage_create_scanner (log_config, &database, create_scanner,
@@ -4587,14 +4585,12 @@ gvmd (int argc, char** argv, char *env[])
             type = SCANNER_TYPE_WEB_APPLICATION;
 #endif
           else
+            type = atoi (scanner_type);
+
+          if (!scanner_type_modifyable (type))
             {
-              type = atoi (scanner_type);
-              if (scanner_type_valid (type) == 0
-                  || type == SCANNER_TYPE_CVE)
-                {
-                  fprintf (stderr, "Invalid scanner type value.\n");
-                  return EXIT_FAILURE;
-                }
+              fprintf (stderr, "Invalid scanner type value.\n");
+              return EXIT_FAILURE;
             }
 
           stype = g_strdup_printf ("%u", type);
