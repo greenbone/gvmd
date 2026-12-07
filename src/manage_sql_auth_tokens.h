@@ -13,6 +13,9 @@
 
 #include "manage_auth_tokens.h"
 
+enum token_rotation_result_t
+rotate_refresh_token (const gchar *, const gchar *, const gchar *, time_t);
+
 /**
  * @brief Columns in refresh token iterator order.
  */

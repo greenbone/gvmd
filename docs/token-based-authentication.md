@@ -150,6 +150,13 @@ The refresh token lifetime is configured in seconds with
 The default is 900 seconds (15 minutes). The `GVMD_REFRESH_TOKEN_DURATION`
 environment variable overrides the configuration file value.
 
+Each successful refresh consumes the supplied refresh token and issues a new
+token pair. The replacement refresh token receives the full configured lifetime
+from the time of rotation, so continued activity extends the session.
+Consumed tokens remain available for reuse detection until their expiration
+plus the cleanup retention period. Cleanup keeps the oldest token row as the
+session lock until the entire remaining history is eligible for deletion.
+
 Additionally, gvmd will also take on the session handling, which is currently
 part of gsad. For this, the refresh tokens will also serve as session
 identifiers.
