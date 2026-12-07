@@ -348,7 +348,7 @@ revoke_user_refresh_tokens (user_t owner)
  *
  * @return Token rotation result.
  */
-enum token_rotation_result_t
+token_rotation_result_t
 rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
                       const gchar *new_hash, time_t duration,
                       time_t *expiration_time)
@@ -356,7 +356,7 @@ rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
   user_t owner = 0;
   refresh_token_t new_token_id;
   refresh_token_data_t token = NULL;
-  enum token_rotation_result_t ret = TOKEN_ROTATION_ERROR;
+  token_rotation_result_t ret = TOKEN_ROTATION_ERROR;
   time_t now, expiration = 0;
   int query_ret;
 
@@ -497,7 +497,7 @@ cleanup_refresh_token_session_rows (user_t owner, const gchar *session_id,
  * @return 0 success (including no matching tokens), -1 error.
  */
 int
-cleanup_refresh_tokens (time_t retention_seconds)
+manage_cleanup_refresh_tokens (time_t retention_seconds)
 {
   iterator_t sessions;
   int ret;

@@ -89,7 +89,7 @@ refresh_token_data_free (refresh_token_data_t data)
  *
  * @return Token rotation result. Reuse commits revocation of the session.
  */
-enum token_rotation_result_t
+token_rotation_result_t
 rotate_tokens (const gchar *access_token, const gchar *refresh_token,
                auth_token_pair_t *pair_ret)
 {
@@ -99,7 +99,7 @@ rotate_tokens (const gchar *access_token, const gchar *refresh_token,
   auth_token_pair_t pair;
   const gchar *subject;
   gchar *old_hash, *new_hash;
-  enum token_rotation_result_t ret;
+  token_rotation_result_t ret;
 
   g_return_val_if_fail (pair_ret, TOKEN_ROTATION_ERROR);
   *pair_ret = NULL;

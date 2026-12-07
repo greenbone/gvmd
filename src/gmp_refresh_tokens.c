@@ -98,7 +98,7 @@ refresh_token_run (gmp_parser_t *gmp_parser, GError **error)
 #if ENABLE_JWT_AUTH
   entity_t entity, token, refresh_token;
   auth_token_pair_t pair = NULL;
-  enum token_rotation_result_t ret;
+  token_rotation_result_t ret;
   gchar *response;
   int send_ret;
 

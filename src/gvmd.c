@@ -94,6 +94,7 @@
 #include "manage_active_directory.h"
 #include "manage_secinfo.h"
 #include "manage_authentication.h"
+#include "manage_auth_tokens.h"
 #include "manage_nvts.h"
 #include "manage_integration_report_export_scheduler.h"
 #include "manage_oci_image_targets.h"
@@ -1941,6 +1942,82 @@ fork_asset_snapshot_delete_stale ()
     }
 }
 
+#if ENABLE_JWT_AUTH
+/**
+ * @brief Fork a process to clean up expired refresh tokens.
+ *
+ * @return 0 on success, -1 on error.
+ */
+static int
+fork_cleanup_expired_refresh_tokens ()
+{
+  int pid, ret;
+  sigset_t sigmask_all, sigmask_current;
+
+  if (sigemptyset (&sigmask_all))
+    {
+      g_critical ("%s: Error emptying signal set", __func__);
+      return -1;
+    }
+
+  if (pthread_sigmask (SIG_BLOCK, &sigmask_all, &sigmask_current))
+    {
+      g_critical ("%s: Error setting signal mask", __func__);
+      return -1;
+    }
+
+  pid = fork_with_handlers ();
+  switch (pid)
+    {
+    case 0:
+      /* Child */
+      init_sentry ();
+      setproctitle ("Cleaning up expired refresh tokens");
+
+      if (sigmask_normal)
+        pthread_sigmask (SIG_SETMASK, sigmask_normal, NULL);
+      else
+        pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL);
+
+      cleanup_manage_process (FALSE);
+
+      init_manage_process (&database);
+
+      if (manager_socket > -1)
+        {
+          close (manager_socket);
+          manager_socket = -1;
+        }
+
+      if (manager_socket_2 > -1)
+        {
+          close (manager_socket_2);
+          manager_socket_2 = -1;
+        }
+
+      ret = manage_cleanup_refresh_tokens (REFRESH_TOKEN_RETENTION_SECONDS);
+      if (ret)
+        g_warning ("%s: Failed to clean up expired refresh tokens", __func__);
+
+      cleanup_manage_process (FALSE);
+      gvm_close_sentry ();
+      exit (ret ? EXIT_FAILURE : EXIT_SUCCESS);
+
+    case -1:
+      g_warning ("%s: fork: %s", __func__, strerror (errno));
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return -1;
+
+    default:
+      g_debug ("%s: %i forked %i", __func__, getpid (), pid);
+      if (pthread_sigmask (SIG_SETMASK, &sigmask_current, NULL))
+        g_warning ("%s: Error resetting signal mask", __func__);
+      return 0;
+    }
+}
+#endif /* ENABLE_JWT_AUTH */
+
 /**
  * @brief Forks a process for handling the scheduling of report exports.
  *
@@ -2217,6 +2294,8 @@ typedef struct
   time_t last_process_cancel_requested_report_export; ///< Last time cancel
                                                       /// requested report
                                                       /// exports was executed.
+  time_t last_cleanup_expired_refresh_tokens; ///< Last time expired refresh
+                                              ///  tokens cleanup was executed.
 } periodic_times_t;
 
 /**
@@ -2401,6 +2480,31 @@ run_asset_snapshot_delete_stale (periodic_times_t *t)
 }
 
 /**
+ * @brief Run to clean expired refresh tokens.
+ *
+ * @param[in,out] t  Updates t->last_cleanup_expired_refresh_tokens on run.
+ */
+static void
+run_cleanup_expired_refresh_tokens (periodic_times_t *t)
+{
+#if ENABLE_JWT_AUTH
+  int ret;
+  time_t now = time (NULL);
+
+  if (!time_to_run (t->last_cleanup_expired_refresh_tokens,
+                    REFRESH_TOKEN_DELETE_PERIOD, now))
+    return;
+
+  ret = fork_cleanup_expired_refresh_tokens ();
+
+  if (ret == 0)
+    set_last_run_time (&t->last_cleanup_expired_refresh_tokens, time (NULL));
+#else
+  (void) t;
+#endif
+}
+
+/**
  * @brief Run to export reports.
  *
  * @param[in,out] t   Periodic timestamps; updates t->last_ on run.
@@ -2479,6 +2583,7 @@ run_periodic_block (periodic_times_t *t)
   run_report_exports (t);
   run_cleanup_old_report_exports (t);
   run_process_cancel_requested_report_exports (t);
+  run_cleanup_expired_refresh_tokens (t);
 }
 
 /**

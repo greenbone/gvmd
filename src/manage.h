@@ -2474,6 +2474,11 @@ slave_relay_connection (gvm_connection_t *, gvm_connection_t *);
 #define ASSET_SNAPSHOT_STALE_DELETE_PERIOD 3600 /* every hour */
 
 /**
+ * @brief Seconds between calls to run_cleanup_expired_refresh_tokens.
+ */
+#define REFRESH_TOKEN_DELETE_PERIOD 900  /* every 15 minutes */
+
+/**
  * @brief Seconds between calls to run_pending_report_exports.
  */
 #define REPORT_EXPORT_PERIOD 2 /* every 2 seconds */
