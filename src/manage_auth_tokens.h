@@ -15,6 +15,8 @@
 
 #include <time.h>
 
+#define REFRESH_TOKEN_RETENTION_SECONDS (24 * 60 * 60) // 1 DAY
+
 /**
  * @brief Access and refresh tokens returned to the client.
  */
@@ -34,17 +36,17 @@ void auth_token_pair_free (auth_token_pair_t);
 /**
  * @brief Result of rotating authentication tokens.
  */
-enum token_rotation_result_t
+typedef enum
 {
   TOKEN_ROTATION_ERROR = -1,
   TOKEN_ROTATION_OK = 0,
   TOKEN_ROTATION_INVALID = 1,
   TOKEN_ROTATION_REUSED = 2,
-};
+} token_rotation_result_t;
 
 #if ENABLE_JWT_AUTH
 
-enum token_rotation_result_t
+token_rotation_result_t
 rotate_tokens (const gchar *, const gchar *, auth_token_pair_t *);
 
 int
@@ -85,7 +87,8 @@ typedef struct refresh_token_data *refresh_token_data_t;
 refresh_token_data_t
 refresh_token_data_new ();
 
-void refresh_token_data_free (refresh_token_data_t);
+void
+refresh_token_data_free (refresh_token_data_t);
 
 int
 create_refresh_token (user_t, const gchar *, const gchar *, time_t,
@@ -97,9 +100,10 @@ find_refresh_token (user_t, const gchar *, refresh_token_data_t *);
 int
 revoke_refresh_token_session (user_t, const gchar *);
 
-int revoke_user_refresh_tokens (user_t);
+int
+revoke_user_refresh_tokens (user_t);
 
 int
-cleanup_refresh_tokens (time_t);
+manage_cleanup_refresh_tokens (time_t);
 
 #endif /* _GVMD_MANAGE_AUTH_TOKENS_H */
