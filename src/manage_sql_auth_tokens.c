@@ -343,19 +343,25 @@ revoke_user_refresh_tokens (user_t owner)
  * @param[in] old_hash   Hash of the supplied refresh token.
  * @param[in] new_hash   Hash of the replacement refresh token.
  * @param[in] duration   Lifetime of the replacement token, in seconds.
+ * @param[out] expiration_time  Stored expiration as Unix seconds, or zero
+ *                             on failure.
  *
  * @return Token rotation result.
  */
 enum token_rotation_result_t
 rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
-                      const gchar *new_hash, time_t duration)
+                      const gchar *new_hash, time_t duration,
+                      time_t *expiration_time)
 {
   user_t owner = 0;
   refresh_token_t new_token_id;
   refresh_token_data_t token = NULL;
   enum token_rotation_result_t ret = TOKEN_ROTATION_ERROR;
-  time_t now;
+  time_t now, expiration = 0;
   int query_ret;
+
+  g_return_val_if_fail (expiration_time, TOKEN_ROTATION_ERROR);
+  *expiration_time = 0;
 
   g_return_val_if_fail (user_uuid && *user_uuid, TOKEN_ROTATION_ERROR);
   g_return_val_if_fail (old_hash && *old_hash, TOKEN_ROTATION_ERROR);
@@ -430,8 +436,9 @@ rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
       if (consume_refresh_token (token->id))
         goto rollback;
 
-      if (create_refresh_token (owner, token->session_id, new_hash,
-                                now + duration, &new_token_id))
+      expiration = now + duration;
+      if (create_refresh_token (owner, token->session_id, new_hash, expiration,
+                                &new_token_id))
         goto rollback;
 
       ret = TOKEN_ROTATION_OK;
@@ -443,6 +450,8 @@ rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
       sql_rollback ();
       return TOKEN_ROTATION_ERROR;
     }
+  if (ret == TOKEN_ROTATION_OK)
+    *expiration_time = expiration;
   return ret;
 
 rollback:

@@ -22,6 +22,7 @@ struct auth_token_pair
 {
   gchar *access_token;
   gchar *refresh_token;
+  time_t refresh_token_expiration_time;
 };
 typedef struct auth_token_pair *auth_token_pair_t;
 
@@ -56,7 +57,8 @@ gchar *
 hash_refresh_token (const gchar *);
 
 int
-store_refresh_token (user_t, const gchar *, const gchar *, refresh_token_t *);
+store_refresh_token (user_t, const gchar *, const gchar *, refresh_token_t *,
+                     time_t *);
 
 int
 generate_jwt_for_user (const char *, gchar **);
