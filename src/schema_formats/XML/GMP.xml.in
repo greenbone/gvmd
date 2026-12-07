@@ -162,9 +162,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       The mapping of the numbers is as follows:
       '2' for OpenVAS (classic), '3' for CVE, '5' for OSP Sensor,
       '6' for OpenVASD, '7' for Agent Controller,
-      '8' for OpenVASD Sensor, '9' for Agent Controller Sensor.
+      '8' for OpenVASD Sensor, '9' for Agent Controller Sensor,
+      '12' for Scan Cluster OpenVASD (predefined only).
     </description>
-    <pattern>xsd:token { pattern = "2|3|5|6|7|8|9" }</pattern>
+    <pattern>xsd:token { pattern = "2|3|5|6|7|8|9|12" }</pattern>
   </type>
   <type>
     <name>severity</name>

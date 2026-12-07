@@ -698,6 +698,12 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+set_target_properties(
+  manage-sql-test
+  PROPERTIES
+    LINK_FLAGS
+      "-Wl,-wrap,acl_user_may,-wrap,sql_begin_immediate,-wrap,sql_rollback,-wrap,sql_quote,-wrap,sql_int,-wrap,sql,-wrap,find_resource_no_acl,-wrap,find_resource_with_permission"
+)
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 set_target_properties(
   manage-sql-port-lists-test

@@ -21044,6 +21044,12 @@ handle_create_scanner (gmp_parser_t *gmp_parser, GError **error)
             }
           log_event_fail ("scanner", "Scanner", NULL, "created");
         goto create_scanner_leave;
+        case 96:
+          SEND_TO_CLIENT_OR_FAIL
+          (XML_ERROR_SYNTAX ("create_scanner", "It is not possible to clone a "
+            "Scan Cluster OpenVASD scanner"));
+          log_event_fail ("scanner", "Scanner", NULL, "created");
+          goto create_scanner_leave;
         case 97:
           SEND_TO_CLIENT_OR_FAIL
           (XML_ERROR_SYNTAX ("create_scanner", "It is not possible to clone an "

@@ -101,6 +101,11 @@
 #define SCANNER_UUID_CVE "6acd0832-df90-11e4-b9d5-28d24461215b"
 
 /**
+ * @brief UUID of the predefined 'Scan Cluster OpenVASD' scanner.
+ */
+#define SCANNER_UUID_SCAN_CLUSTER_OPENVASD "4bd75a94-4570-481c-9ee7-6d581b433614"
+
+/**
  * @brief Trust constant for error.
  */
 #define TRUST_ERROR 0

@@ -852,7 +852,9 @@ scanner_type_valid (scanner_type_t scanner_type)
 int
 scanner_type_creatable (scanner_type_t scanner_type)
 {
-  return scanner_type_valid (scanner_type) && scanner_type != SCANNER_TYPE_CVE;
+  return scanner_type_valid (scanner_type)
+         && scanner_type != SCANNER_TYPE_CVE
+         && scanner_type != SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
 }
 
 /**
@@ -900,6 +902,14 @@ check_scanner_feature (scanner_type_t scanner_type)
   if (scanner_type == SCANNER_TYPE_OPENVASD
       || scanner_type == SCANNER_TYPE_OPENVASD_SENSOR)
     {
+      if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+        return SCANNER_FEATURE_OPENVASD_DISABLED;
+      return SCANNER_FEATURE_OK;
+    }
+  else if (scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      if (!feature_enabled (FEATURE_ID_SCAN_CLUSTER))
+        return SCANNER_FEATURE_SCAN_CLUSTER_DISABLED;
       if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
         return SCANNER_FEATURE_OPENVASD_DISABLED;
       return SCANNER_FEATURE_OK;
