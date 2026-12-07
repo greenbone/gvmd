@@ -85,6 +85,27 @@ option-specific.
 
 List values use comma-separated entries with surrounding whitespace trimmed.
 
+#### Default scanner type
+
+This setting selects the default scanner type when gvmd initializes the system
+for the first time and creates the default scanner. Changing it later does not
+change an existing default scanner.
+
+| Config file key | Environment variable | Accepted values | Default |
+|-----------------|----------------------|-----------------|---------|
+| default_scanner_type | GVMD_DEFAULT_SCANNER_TYPE | `osp`, `openvasd` | `osp` |
+
+Set it in `gvmd.conf`:
+
+```ini
+[scanner]
+default_scanner_type = osp
+```
+
+`GVMD_DEFAULT_SCANNER_TYPE` overrides the config file. To use `openvasd`, also
+enable its runtime feature with `GVMD_ENABLE_OPENVASD=1` or
+`[features] enable_openvasd = true`.
+
 #### GMP socket timeout
 
 The `[gmp]` section configures the timeout for draining a full GMP client output

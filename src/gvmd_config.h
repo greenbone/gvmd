@@ -19,6 +19,9 @@ load_gvmd_config (const char *);
 GKeyFile *
 get_gvmd_config ();
 
+const char *
+get_default_scanner_type (void);
+
 void
 gvmd_config_get_boolean (GKeyFile *, const char *, const char *,
                          int *, int *);

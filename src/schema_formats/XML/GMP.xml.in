@@ -17041,8 +17041,11 @@ END:VCALENDAR
         takes precedence. The enabled attribute reports the runtime state.
       </p>
       <p>
-        Enabling OpenVASD does not change the default scanner. Fresh databases
-        use OSP. Feed operations use the configured default scanner type.
+        The [scanner] default_scanner_type setting selects osp (the default)
+        or openvasd when the system first initializes and creates the default
+        scanner. GVMD_DEFAULT_SCANNER_TYPE overrides this setting. Changing it
+        later does not change an existing default scanner. To use openvasd,
+        also enable its runtime feature.
       </p>
     </description>
     <pattern></pattern>

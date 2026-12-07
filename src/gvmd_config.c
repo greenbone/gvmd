@@ -24,6 +24,11 @@
 static GKeyFile *parsed_config_file = NULL;
 
 /**
+ * @brief Scanner type used when creating the default scanner.
+ */
+static const char *default_scanner_type = "osp";
+
+/**
  * @brief Get the default runtime configuration file path for gvmd.
  *
  * @return Path to the gvmd runtime configuration file.
@@ -37,6 +42,36 @@ get_sysconf_gvmd_config_file_path (void)
     path = g_build_filename (GVM_SYSCONF_DIR, "gvmd.conf", NULL);
 
   return path;
+}
+
+/**
+ * @brief Read and validate the default scanner type from env or config.
+ *
+ * @param[in] kf  Parsed configuration, or NULL if unavailable.
+ *
+ * @return 0 success, -1 invalid value or read error.
+ */
+static int
+load_default_scanner_type (GKeyFile *kf)
+{
+  gboolean read_error;
+  gchar *value = gvmd_get_env_or_config_string_full (
+    "GVMD_DEFAULT_SCANNER_TYPE", kf, "scanner", "default_scanner_type",
+    &read_error);
+
+  if (read_error
+      || (value && strcmp (value, "osp") && strcmp (value, "openvasd")))
+    {
+      g_warning ("Invalid GVMD_DEFAULT_SCANNER_TYPE or [scanner]"
+                 " default_scanner_type: expected osp or openvasd");
+      g_free (value);
+      return -1;
+    }
+
+  default_scanner_type = value && strcmp (value, "openvasd") == 0
+                          ? "openvasd" : "osp";
+  g_free (value);
+  return 0;
 }
 
 /**
@@ -58,6 +93,7 @@ load_gvmd_config (const char *path_override)
   if (parsed_config_file)
     g_key_file_free (parsed_config_file);
   parsed_config_file = NULL;
+  default_scanner_type = "osp";
 
   if (path_override && strcmp (path_override, ""))
     config_path = path_override;
@@ -78,7 +114,7 @@ load_gvmd_config (const char *path_override)
           if (allow_file_not_found)
             {
               g_clear_error (&error);
-              return 0;
+              return load_default_scanner_type (NULL);
             }
           else
             {
@@ -103,6 +139,12 @@ load_gvmd_config (const char *path_override)
       return -1;
     }
 
+  if (load_default_scanner_type (kf))
+    {
+      g_key_file_unref (kf);
+      return -1;
+    }
+
   g_debug ("Using gvmd config file '%s'", config_path);
   parsed_config_file = kf;
   return 0;
@@ -117,6 +159,17 @@ GKeyFile *
 get_gvmd_config ()
 {
   return parsed_config_file;
+}
+
+/**
+ * @brief Get the scanner type used when creating the default scanner.
+ *
+ * @return "osp" or "openvasd". Defaults to "osp".
+ */
+const char *
+get_default_scanner_type (void)
+{
+  return default_scanner_type;
 }
 
 /**
