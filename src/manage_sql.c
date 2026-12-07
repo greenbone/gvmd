@@ -5426,6 +5426,13 @@ authenticate_any_method (const gchar *username, const gchar *password,
 int
 authenticate (credentials_t* credentials)
 {
+  if ((credentials->jwt || credentials->jwt_requested)
+      && !feature_enabled (FEATURE_ID_JWT_AUTH))
+  {
+    g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+    return 2;
+  }
+
   if (credentials->jwt)
     {
 #if ENABLE_JWT_AUTH

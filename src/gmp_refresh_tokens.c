@@ -11,6 +11,7 @@
 #include "gmp_refresh_tokens.h"
 
 #include "manage_auth_tokens.h"
+#include "manage_runtime_flags.h"
 
 #include <string.h>
 
@@ -101,6 +102,13 @@ refresh_token_run (gmp_parser_t *gmp_parser, GError **error)
   token_rotation_result_t ret;
   gchar *response;
   int send_ret;
+
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    {
+      SEND_TO_CLIENT_OR_FAIL (
+        XML_ERROR_UNAVAILABLE ("refresh_token", "Command unavailable"));
+      return;
+    }
 
   entity = refresh_token_data.context->first->data;
   token = entity_child (entity, "token");
