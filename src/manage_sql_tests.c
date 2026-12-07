@@ -6,10 +6,218 @@
 #include "manage_sql.c"
 
 #include <cgreen/cgreen.h>
+#include <stdarg.h>
+
+static gboolean cluster_scanner_exists;
+static scanner_type_t stored_scanner_type;
+static GPtrArray *scanner_writes;
+static int scanner_permission, scanner_begins, scanner_rollbacks;
 
 Describe (manage_sql);
-BeforeEach (manage_sql) {}
-AfterEach (manage_sql) {}
+BeforeEach (manage_sql)
+{
+  cluster_scanner_exists = FALSE;
+  stored_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+  scanner_writes = g_ptr_array_new_with_free_func (g_free);
+  scanner_permission = 1;
+  scanner_begins = scanner_rollbacks = 0;
+  current_credentials.uuid = g_strdup ("test-user");
+}
+AfterEach (manage_sql)
+{
+  g_ptr_array_free (scanner_writes, TRUE);
+  g_clear_pointer (&current_credentials.uuid, g_free);
+}
+
+int
+__wrap_acl_user_may (const char *permission)
+{
+  (void) permission;
+  return scanner_permission;
+}
+
+void
+__wrap_sql_begin_immediate (void)
+{
+  scanner_begins++;
+}
+
+void
+__wrap_sql_rollback (void)
+{
+  scanner_rollbacks++;
+}
+
+gchar *
+__wrap_sql_quote (const char *value)
+{
+  return g_strdup (value);
+}
+
+int
+__wrap_sql_int (const char *format, ...)
+{
+  va_list args;
+  gchar *statement;
+  int result;
+
+  va_start (args, format);
+  statement = g_strdup_vprintf (format, args);
+  va_end (args);
+
+  if (g_str_has_prefix (statement,
+                        "SELECT count(*) FROM scanners WHERE uuid = "))
+    result = strstr (statement, SCANNER_UUID_SCAN_CLUSTER_OPENVASD)
+               ? cluster_scanner_exists
+               : 1;
+  else if (g_str_has_prefix (statement,
+                             "SELECT COUNT(*) FROM scanners WHERE name = "))
+    result = 0;
+  else
+    {
+      assert_that (statement,
+                   contains_string ("SELECT type FROM scanners WHERE id="));
+      result = stored_scanner_type;
+    }
+  g_free (statement);
+  return result;
+}
+
+void
+__wrap_sql (const char *format, ...)
+{
+  va_list args;
+  gchar *statement;
+
+  va_start (args, format);
+  statement = g_strdup_vprintf (format, args);
+  va_end (args);
+  g_ptr_array_add (scanner_writes, statement);
+  if (g_str_has_prefix (statement, "INSERT INTO scanners")
+      && strstr (statement, SCANNER_UUID_SCAN_CLUSTER_OPENVASD))
+    cluster_scanner_exists = TRUE;
+}
+
+gboolean
+__wrap_find_resource_no_acl (const char *type, const char *uuid,
+                             resource_t *resource)
+{
+  (void) type;
+  (void) uuid;
+  *resource = 1;
+  return FALSE;
+}
+
+gboolean
+__wrap_find_resource_with_permission (const char *type, const char *uuid,
+                                      resource_t *resource,
+                                      const char *permission, int trash)
+{
+  (void) permission;
+  (void) trash;
+  return __wrap_find_resource_no_acl (type, uuid, resource);
+}
+
+Ensure (manage_sql, scan_cluster_scanner_is_provisioned_once)
+{
+  assert_that (g_uuid_string_is_valid (SCANNER_UUID_SCAN_CLUSTER_OPENVASD),
+               is_equal_to (TRUE));
+  assert_that (check_db_scanners (), is_equal_to (0));
+  assert_that (check_db_scanners (), is_equal_to (0));
+#if ENABLE_SCAN_CLUSTER
+  assert_that (scanner_writes->len, is_equal_to (1));
+  assert_that (g_ptr_array_index (scanner_writes, 0),
+               contains_string ("VALUES ('" SCANNER_UUID_SCAN_CLUSTER_OPENVASD
+                                "', NULL, 'Scan Cluster OpenVASD', '', 0, 12,"
+                                " NULL, NULL, m_now (), m_now ())"));
+#else
+  assert_that (scanner_writes->len, is_equal_to (0));
+#endif
+}
+
+Ensure (manage_sql, existing_scan_cluster_scanner_is_preserved)
+{
+  cluster_scanner_exists = TRUE;
+  assert_that (check_db_scanners (), is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, scan_cluster_scanner_creation_is_rejected)
+{
+  scanner_t scanner = 0;
+
+  assert_that (create_scanner ("cluster", NULL, "localhost", "3000", "12",
+                               &scanner, NULL, NULL, NULL, NULL),
+               is_equal_to (CREATE_SCANNER_INVALID_TYPE));
+  assert_that (scanner, is_equal_to (0));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, scan_cluster_scanner_modification_is_rejected)
+{
+  const char *types[] = {NULL, "2", "12"};
+
+  for (size_t i = 0; i < G_N_ELEMENTS (types); i++)
+    assert_that (modify_scanner (SCANNER_UUID_SCAN_CLUSTER_OPENVASD, "changed",
+                                 NULL, NULL, NULL, types[i], NULL, NULL, NULL,
+                                 NULL),
+                 is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
+  assert_that (scanner_rollbacks, is_equal_to (3));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, conversion_to_scan_cluster_scanner_is_rejected)
+{
+  stored_scanner_type = SCANNER_TYPE_OPENVAS;
+  assert_that (modify_scanner (SCANNER_UUID_DEFAULT, NULL, NULL, NULL, NULL,
+                               "12", NULL, NULL, NULL, NULL),
+               is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, scan_cluster_scanner_copy_is_rejected)
+{
+  scanner_t scanner = 0;
+
+  assert_that (
+    copy_scanner ("copy", NULL, SCANNER_UUID_SCAN_CLUSTER_OPENVASD, &scanner),
+    is_equal_to (96));
+  assert_that (scanner, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, predefined_scanner_deletion_is_rejected_and_rolled_back)
+{
+  const char *uuids[] = {SCANNER_UUID_SCAN_CLUSTER_OPENVASD, SCANNER_UUID_CVE,
+                         SCANNER_UUID_DEFAULT};
+
+  for (size_t i = 0; i < G_N_ELEMENTS (uuids); i++)
+    for (int ultimate = 0; ultimate <= 1; ultimate++)
+      assert_that (delete_scanner (uuids[i], ultimate), is_equal_to (3));
+  assert_that (scanner_begins, is_equal_to (6));
+  assert_that (scanner_rollbacks, is_equal_to (6));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, scan_cluster_scanner_deletion_preserves_permission_check)
+{
+  scanner_permission = 0;
+  assert_that (delete_scanner (SCANNER_UUID_SCAN_CLUSTER_OPENVASD, 1),
+               is_equal_to (99));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, cli_scan_cluster_scanner_deletion_is_rejected_before_setup)
+{
+  assert_that (
+    manage_delete_scanner (NULL, NULL, SCANNER_UUID_SCAN_CLUSTER_OPENVASD),
+    is_equal_to (3));
+  assert_that (scanner_begins, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
 
 /* truncate_text */
 
@@ -150,6 +358,27 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage_sql,
+                         scan_cluster_scanner_is_provisioned_once);
+  add_test_with_context (suite, manage_sql,
+                         existing_scan_cluster_scanner_is_preserved);
+  add_test_with_context (suite, manage_sql,
+                         scan_cluster_scanner_creation_is_rejected);
+  add_test_with_context (suite, manage_sql,
+                         scan_cluster_scanner_modification_is_rejected);
+  add_test_with_context (suite, manage_sql,
+                         conversion_to_scan_cluster_scanner_is_rejected);
+  add_test_with_context (suite, manage_sql,
+                         scan_cluster_scanner_copy_is_rejected);
+  add_test_with_context (
+    suite, manage_sql, predefined_scanner_deletion_is_rejected_and_rolled_back);
+  add_test_with_context (
+    suite, manage_sql,
+    scan_cluster_scanner_deletion_preserves_permission_check);
+  add_test_with_context (
+    suite, manage_sql,
+    cli_scan_cluster_scanner_deletion_is_rejected_before_setup);
 
   add_test_with_context (suite, manage_sql, validate_results_port_validates);
   add_test_with_context (suite, manage_sql,

@@ -66,6 +66,69 @@ Ensure (manage, invalid_scanner_types_cannot_be_managed)
     }
 }
 
+Ensure (manage, scan_cluster_scanner_type_is_predefined_only)
+{
+  assert_that (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD, is_equal_to (12));
+  assert_that (SCANNER_TYPE_MAX, is_equal_to (13));
+  assert_that (scanner_type_valid (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+               is_equal_to (1));
+  assert_that (scanner_type_creatable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+               is_equal_to (0));
+  assert_that (scanner_type_modifyable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+               is_equal_to (0));
+  assert_that (scanner_type_cloneable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+               is_equal_to (0));
+  assert_that (
+    scanner_type_supports_unix_sockets (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+    is_equal_to (0));
+}
+
+Ensure (manage, scan_cluster_scanner_requires_both_features)
+{
+  const struct
+  {
+    const char *cluster;
+    const char *openvasd;
+    scanner_feature_status_t expected;
+  } cases[] = {{"0", "0", SCANNER_FEATURE_SCAN_CLUSTER_DISABLED},
+               {"0", "1", SCANNER_FEATURE_SCAN_CLUSTER_DISABLED},
+               {"1", "0", SCANNER_FEATURE_OPENVASD_DISABLED},
+               {"1", "1", SCANNER_FEATURE_OK}};
+  gchar *saved_cluster = g_strdup (g_getenv ("GVMD_ENABLE_SCAN_CLUSTER"));
+  gchar *saved_openvasd = g_strdup (g_getenv ("GVMD_ENABLE_OPENVASD"));
+
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      scanner_feature_status_t expected = cases[i].expected;
+
+#if !ENABLE_SCAN_CLUSTER
+      expected = SCANNER_FEATURE_SCAN_CLUSTER_DISABLED;
+#endif
+      g_setenv ("GVMD_ENABLE_SCAN_CLUSTER", cases[i].cluster, TRUE);
+      g_setenv ("GVMD_ENABLE_OPENVASD", cases[i].openvasd, TRUE);
+      runtime_flags_init ();
+
+      assert_that (check_scanner_feature (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+                   is_equal_to (expected));
+      assert_that (check_scanner_feature (SCANNER_TYPE_OPENVASD),
+                   is_equal_to (cases[i].openvasd[0] == '1'
+                                  ? SCANNER_FEATURE_OK
+                                  : SCANNER_FEATURE_OPENVASD_DISABLED));
+    }
+
+  if (saved_cluster)
+    g_setenv ("GVMD_ENABLE_SCAN_CLUSTER", saved_cluster, TRUE);
+  else
+    g_unsetenv ("GVMD_ENABLE_SCAN_CLUSTER");
+  if (saved_openvasd)
+    g_setenv ("GVMD_ENABLE_OPENVASD", saved_openvasd, TRUE);
+  else
+    g_unsetenv ("GVMD_ENABLE_OPENVASD");
+  runtime_flags_init ();
+  g_free (saved_cluster);
+  g_free (saved_openvasd);
+}
+
 /* truncate_certificate */
 
 Ensure (manage, truncate_certificate_given_truncated)
@@ -306,6 +369,10 @@ main (int argc, char **argv)
                          cve_scanner_type_is_valid_but_cannot_be_managed);
   add_test_with_context (suite, manage,
                          invalid_scanner_types_cannot_be_managed);
+  add_test_with_context (suite, manage,
+                         scan_cluster_scanner_type_is_predefined_only);
+  add_test_with_context (suite, manage,
+                         scan_cluster_scanner_requires_both_features);
 
   add_test_with_context (suite, manage, truncate_certificate_given_truncated);
   add_test_with_context (suite, manage, truncate_certificate_empty_string);
