@@ -3760,12 +3760,21 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         connection.  The only command permitted before authentication is
         get_version.
       </p>
+@IF_ENABLE_JWT_AUTH@
+      <p>
+        Set the token attribute to 1 to request an access token and a refresh
+        token.  On success, the response includes both token and refresh_token.
+        The access token is a JSON Web Token with the user's UUID as its subject.
+        The refresh token is an opaque string.  Neither token is returned when
+        the token attribute is omitted or set to 0.
+      </p>
+@ENDIF_ENABLE_JWT_AUTH@
     </description>
     <pattern>
 @IF_ENABLE_JWT_AUTH@
       <attrib>
         <name>token</name>
-        <summary>Whether to request a token from the manager</summary>
+        <summary>Whether to request access and refresh tokens from the manager</summary>
         <type>boolean</type>
         <required>0</required>
       </attrib>
@@ -3830,7 +3839,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <e>role</e>
         <e>timezone</e>
 @IF_ENABLE_JWT_AUTH@
-        <o><e>token</e></o>
+        <o>
+          <g>
+            <e>token</e>
+            <e>refresh_token</e>
+          </g>
+        </o>
 @ENDIF_ENABLE_JWT_AUTH@
       </pattern>
       <ele>
@@ -3855,7 +3869,12 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 @IF_ENABLE_JWT_AUTH@
       <ele>
         <name>token</name>
-        <summary>An authentication token if requested</summary>
+        <summary>An access JWT if tokens were requested</summary>
+        <pattern>text</pattern>
+      </ele>
+      <ele>
+        <name>refresh_token</name>
+        <summary>An opaque refresh token if tokens were requested</summary>
         <pattern>text</pattern>
       </ele>
 @ENDIF_ENABLE_JWT_AUTH@
@@ -3877,6 +3896,27 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         </authenticate_response>
       </response>
     </example>
+@IF_ENABLE_JWT_AUTH@
+    <example>
+      <summary>Authenticate with a good password and request tokens</summary>
+      <request>
+        <authenticate token="1">
+          <credentials>
+            <username>sally</username>
+            <password>secret</password>
+          </credentials>
+        </authenticate>
+      </request>
+      <response>
+        <authenticate_response status="200" status_text="OK">
+          <role>User</role>
+          <timezone>UTC</timezone>
+          <token>ACCESS_JWT</token>
+          <refresh_token>REFRESH_TOKEN</refresh_token>
+        </authenticate_response>
+      </response>
+    </example>
+@ENDIF_ENABLE_JWT_AUTH@
     <example>
       <summary>Authenticate with a bad password</summary>
       <request>
