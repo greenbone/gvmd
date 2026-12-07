@@ -11,7 +11,6 @@
  * with the HTTP-based scanner component.
  */
 
-#if ENABLE_HTTP_SCANNER
 #ifndef _GVMD_MANAGE_HTTP_SCANNER_H
 #define _GVMD_MANAGE_HTTP_SCANNER_H
 
@@ -39,5 +38,4 @@ delete_http_scanner_scan_with_retry (http_scanner_connector_t, const char *);
 gchar *
 get_preference_from_list (const char *, GSList *);
 
-#endif // MANAGE_HTTP_SCANNER_H
 #endif // not _GVMD_MANAGE_HTTP_SCANNER_H

@@ -29,6 +29,7 @@ BeforeEach (manage_runtime_flags)
   unsetenv ("GVMD_ENABLE_VT_METADATA");
   unsetenv ("GVMD_ENABLE_WEB_APPLICATION_SCANNING");
   unsetenv ("GVMD_ENABLE_AD_INTEGRATION");
+  unsetenv ("GVMD_ENABLE_SCAN_CLUSTER");
 }
 
 AfterEach (manage_runtime_flags)
@@ -72,15 +73,9 @@ Ensure (manage_runtime_flags, default_flags_no_config_no_env)
                is_equal_to (0));
 #endif
 
-#if ENABLE_OPENVASD
   assert_that (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER),
                is_equal_to (1));
   assert_that (feature_enabled (FEATURE_ID_OPENVASD_SCANNER), is_equal_to (0));
-#else
-  assert_that (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER),
-               is_equal_to (0));
-  assert_that (feature_enabled (FEATURE_ID_OPENVASD_SCANNER), is_equal_to (0));
-#endif
 
 #if ENABLE_CREDENTIAL_STORES
   assert_that (feature_compiled_in (FEATURE_ID_CREDENTIAL_STORES),
@@ -128,8 +123,62 @@ Ensure (manage_runtime_flags, default_flags_no_config_no_env)
                is_equal_to (0));
 #endif
 
+#if ENABLE_SCAN_CLUSTER
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (1));
+#else
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (0));
+#endif
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+
   assert_that (feature_compiled_in (FEATURE_ID_VT_METADATA), is_equal_to (1));
   assert_that (feature_enabled (FEATURE_ID_VT_METADATA), is_equal_to (0));
+}
+
+Ensure (manage_runtime_flags, config_enables_openvasd)
+{
+  char *path = write_test_config ("[features]\nenable_openvasd = true\n");
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+  assert_that (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER),
+               is_equal_to (1));
+  assert_that (feature_enabled (FEATURE_ID_OPENVASD_SCANNER), is_equal_to (1));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, env_disables_openvasd_enabled_in_config)
+{
+  char *path = write_test_config ("[features]\nenable_openvasd = true\n");
+
+  setenv ("GVMD_ENABLE_OPENVASD", "0", 1);
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+  assert_that (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER),
+               is_equal_to (1));
+  assert_that (feature_enabled (FEATURE_ID_OPENVASD_SCANNER), is_equal_to (0));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, env_enables_openvasd_disabled_in_config)
+{
+  char *path = write_test_config ("[features]\nenable_openvasd = false\n");
+
+  setenv ("GVMD_ENABLE_OPENVASD", "1", 1);
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+  assert_that (feature_enabled (FEATURE_ID_OPENVASD_SCANNER), is_equal_to (1));
+
+  remove (path);
+  g_free (path);
 }
 
 Ensure (manage_runtime_flags, config_enables_agents_when_compiled_in)
@@ -397,6 +446,115 @@ Ensure (manage_runtime_flags, config_disables_ad_integration_when_compiled_in)
 }
 
 
+Ensure (manage_runtime_flags, config_enables_scan_cluster_when_compiled_in)
+{
+  const char *conf =
+    "[features]\n"
+    "enable_scan_cluster = true\n";
+
+  char *path = write_test_config (conf);
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+#if ENABLE_SCAN_CLUSTER
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (1));
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (1));
+#else
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (0));
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+#endif
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, config_disables_scan_cluster_when_compiled_in)
+{
+  const char *conf =
+    "[features]\n"
+    "enable_scan_cluster = false\n";
+
+  char *path = write_test_config (conf);
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, env_overrides_config_for_scan_cluster)
+{
+  const char *conf =
+    "[features]\n"
+    "enable_scan_cluster = false\n";
+
+  char *path = write_test_config (conf);
+
+  setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", 1);
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+#if ENABLE_SCAN_CLUSTER
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (1));
+#else
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+#endif
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, env_disables_scan_cluster_enabled_in_config)
+{
+  const char *conf =
+    "[features]\n"
+    "enable_scan_cluster = true\n";
+
+  char *path = write_test_config (conf);
+
+  setenv ("GVMD_ENABLE_SCAN_CLUSTER", "0", 1);
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (manage_runtime_flags, compiled_out_scan_cluster_ignores_env_and_config)
+{
+  const char *conf =
+    "[features]\n"
+    "enable_scan_cluster = true\n";
+
+  char *path = write_test_config (conf);
+
+  setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", 1);
+
+  load_gvmd_config (path);
+  runtime_flags_init ();
+
+#if ENABLE_SCAN_CLUSTER
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (1));
+#else
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (0));
+  assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (0));
+#endif
+
+  remove (path);
+  g_free (path);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -407,6 +565,11 @@ main (int argc, char **argv)
 
   add_test_with_context (suite, manage_runtime_flags,
                          default_flags_no_config_no_env);
+  add_test_with_context (suite, manage_runtime_flags, config_enables_openvasd);
+  add_test_with_context (suite, manage_runtime_flags,
+                         env_disables_openvasd_enabled_in_config);
+  add_test_with_context (suite, manage_runtime_flags,
+                         env_enables_openvasd_disabled_in_config);
   add_test_with_context (suite, manage_runtime_flags,
                          config_enables_agents_when_compiled_in);
   add_test_with_context (suite, manage_runtime_flags,
@@ -430,6 +593,16 @@ main (int argc, char **argv)
                          config_enables_ad_integration_when_compiled_in);
   add_test_with_context (suite, manage_runtime_flags,
                          config_disables_ad_integration_when_compiled_in);
+  add_test_with_context (suite, manage_runtime_flags,
+                         config_enables_scan_cluster_when_compiled_in);
+  add_test_with_context (suite, manage_runtime_flags,
+                         config_disables_scan_cluster_when_compiled_in);
+  add_test_with_context (suite, manage_runtime_flags,
+                         env_overrides_config_for_scan_cluster);
+  add_test_with_context (suite, manage_runtime_flags,
+                         env_disables_scan_cluster_enabled_in_config);
+  add_test_with_context (suite, manage_runtime_flags,
+                         compiled_out_scan_cluster_ignores_env_and_config);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

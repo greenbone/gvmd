@@ -1703,7 +1703,8 @@ queue_scan_task (task_t task, int start_from, char **report_id_return)
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return 0 success, 99 permission denied, -1 error,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 static int
 run_osp_task (task_t task, int from, char **report_id)
@@ -1725,6 +1726,13 @@ run_osp_task (task_t task, int from, char **report_id)
       g_free (uuid);
       if (found == 0)
         return 99;
+
+      if (target_alive_tests (target) & ALIVE_TEST_HOST_DISCOVERY_IPV6)
+        {
+          g_warning ("%s: Host Discovery IPv6 is not supported by OSP scanners",
+                     __func__);
+          return -10;
+        }
     }
 
   if (get_use_scan_queue ())
@@ -2153,11 +2161,9 @@ slave_get_relay (const char *original_host,
   return ret;
 }
 
-#if ENABLE_OPENVASD
 /* Prototype */
 static int
 run_openvasd_task (task_t task, int from, char **report_id);
-#endif
 
 #if ENABLE_AGENTS
 /* Prototype */
@@ -2222,7 +2228,8 @@ scans_blocked_by_maintenance_window (const char *user_uuid)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 static int
 run_task (const char *task_id, char **report_id, int from)
@@ -2271,11 +2278,9 @@ run_task (const char *task_id, char **report_id, int from)
       || scanner_type (scanner) == SCANNER_TYPE_OSP_SENSOR)
     return run_osp_task (task, from, report_id);
 
-#if ENABLE_OPENVASD
   if (scanner_type (scanner) == SCANNER_TYPE_OPENVASD
     || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
     return run_openvasd_task (task, from, report_id);
-#endif
 
 #if ENABLE_AGENTS
   if (scanner_type (scanner) == SCANNER_TYPE_AGENT_CONTROLLER
@@ -2325,7 +2330,8 @@ run_task (const char *task_id, char **report_id, int from)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 int
 start_task (const char *task_id, char **report_id)
@@ -2453,10 +2459,8 @@ stop_task_internal (task_t task)
   return 0;
 }
 
-#if ENABLE_OPENVASD
 static int
 stop_openvasd_task (task_t task);
-#endif
 
 /**
  * @brief Initiate stopping a task.
@@ -2484,11 +2488,9 @@ stop_task (const char *task_id)
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_OSP_SENSOR)
     return map_stop_osp_task_rc_to_modify_task_rc (stop_osp_task (task));
 
-#if ENABLE_OPENVASD
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD_SENSOR)
     return stop_openvasd_task (task);
-#endif
 
 #if ENABLE_CONTAINER_SCANNING
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_CONTAINER_IMAGE)
@@ -2523,7 +2525,8 @@ stop_task (const char *task_id)
  *         -4 target missing hosts,
  *         -6 already a task running in this process,
  *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed.
+ *         -9 fork failed,
+ *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
 int
 resume_task (const char *task_id, char **report_id)
@@ -2738,32 +2741,36 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
                             const char *titles, gchar **performance_str,
                             gchar **error)
 {
-#if ENABLE_OPENVASD
-  http_scanner_connector_t connector;
-  int err;
-  openvasd_get_performance_opts_t opts;
-
-  connector = http_scanner_connect (scanner, NULL);
-  if (!connector)
+  if (scanner_type (scanner) == SCANNER_TYPE_OPENVASD
+      || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
     {
-      *error = g_strdup ("Could not connect to scanner");
-      return 6;
-    }
+      http_scanner_connector_t connector;
+      int err;
+      openvasd_get_performance_opts_t opts;
 
-  opts.start = start;
-  opts.end = end;
-  opts.titles = titles;
+      connector = http_scanner_connect (scanner, NULL);
+      if (!connector)
+        {
+          *error = g_strdup ("Could not connect to scanner");
+          return 6;
+        }
 
-  err = openvasd_parsed_performance (connector, opts, performance_str, error);
-  if (err)
-    {
-      g_warning ("Error getting openvasd performance report: %s", *error);
+      opts.start = start;
+      opts.end = end;
+      opts.titles = titles;
+
+      err = openvasd_parsed_performance (connector, opts, performance_str, error);
+      if (err)
+        {
+          g_warning ("Error getting openvasd performance report: %s", *error);
+          http_scanner_connector_free (connector);
+          return 6;
+        }
+
       http_scanner_connector_free (connector);
-      return 6;
+      return 0;
     }
 
-  http_scanner_connector_free (connector);
-#else
   osp_connect_data_t *conn_data;
   int return_value;
   osp_connection_t *connection = NULL;
@@ -2806,7 +2813,6 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
 
   osp_connection_close (connection);
   g_free (opts.titles);
-#endif
 
   return 0;
 }
@@ -4160,6 +4166,8 @@ manage_sync (sigset_t *sigmask_current,
               web_application_vts_pid
                 = manage_sync_web_application_vts (sigmask_current);
             }
+          else
+              web_application_vts_pid = 0;
 
           wait_for_pid (nvts_pid, "NVTs sync");
           wait_for_pid (scap_pid, "SCAP sync");
@@ -6034,13 +6042,8 @@ nvts_feed_info (gchar **vts_version, gchar **feed_name, gchar **feed_vendor,
         }
       else
         {
-          if (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER))
-            g_critical ("%s: Default scanner is an openvasd one,"
+          g_critical ("%s: Default scanner is an openvasd one,"
                       " but openvasd runtime flag is disabled.",
-                      __func__);
-          else
-            g_critical ("%s: Default scanner is an openvasd one,"
-                      " but gvmd is not built to support this.",
                       __func__);
           return -1;
         }
@@ -6138,13 +6141,8 @@ nvts_check_feed (int *lockfile_in_use,
         }
       else
         {
-          if (feature_compiled_in (FEATURE_ID_OPENVASD_SCANNER))
-            g_critical ("%s: Default scanner is an openvasd one,"
+          g_critical ("%s: Default scanner is an openvasd one,"
                       " but openvasd runtime flag is disabled.",
-                      __func__);
-          else
-            g_critical ("%s: Default scanner is an openvasd one,"
-                      " but gvmd is not built to support this.",
                       __func__);
           return -1;
         }
@@ -6969,7 +6967,6 @@ scan_semaphore_update_end (int add_result_on_error,
   return 0;
 }
 
-#if ENABLE_OPENVASD
 /* openvasd */
 
 /**
@@ -7193,7 +7190,6 @@ run_openvasd_task (task_t task, int from, char **report_id)
 
   return 0;
 }
-#endif
 
 #if ENABLE_AGENTS
 

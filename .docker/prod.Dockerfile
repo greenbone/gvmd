@@ -2,15 +2,13 @@ ARG GVM_LIBS_VERSION=stable
 ARG DEBIAN_FRONTEND=noninteractive
 # when set it will added to the cmake command
 # As an example:
-# FEATURE_TOGGLES="-DENABLE_OPENVASD=1"
+# FEATURE_TOGGLES="-DENABLE_AGENTS=1"
 # enables openvasd feature toggle.
 ARG FEATURE_TOGGLE=""
 
-FROM ghcr.io/greenbone/gvm-auth-lib:latest AS gvm_auth
 FROM ghcr.io/greenbone/gvm-libs:${GVM_LIBS_VERSION} AS builder
 ARG FEATURE_TOGGLE
 
-COPY --from=gvm_auth /install/ /
 COPY . /source
 WORKDIR /source
 
@@ -36,7 +34,6 @@ COPY .docker/setup-mta.sh /usr/local/bin/setup-mta
 COPY .docker/setup-directories.sh /usr/local/bin/setup-directories
 
 COPY --from=builder /install/ /
-COPY --from=gvm_auth /install/ /
 
 # ensure copied libraries are found by the linker
 RUN ldconfig
