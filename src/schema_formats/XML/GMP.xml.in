@@ -3757,13 +3757,16 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       </p>
       <p>
         The client normally executes this command at the beginning of each
-        connection.  The only command permitted before authentication is
-        get_version.
+        connection.  The get_version command is permitted before authentication.
+@IF_ENABLE_JWT_AUTH@
+        The refresh_token command is also permitted before authentication.
+@ENDIF_ENABLE_JWT_AUTH@
       </p>
 @IF_ENABLE_JWT_AUTH@
       <p>
         Set the token attribute to 1 to request an access token and a refresh
-        token.  On success, the response includes both token and refresh_token.
+        token.  On success, the response includes token, refresh_token, and
+        refresh_token_expiration_time as Unix seconds.
         The access token is a JSON Web Token with the user's UUID as its subject.
         The refresh token is an opaque string.  Neither token is returned when
         the token attribute is omitted or set to 0.
@@ -3843,6 +3846,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           <g>
             <e>token</e>
             <e>refresh_token</e>
+            <e>refresh_token_expiration_time</e>
           </g>
         </o>
 @ENDIF_ENABLE_JWT_AUTH@
@@ -3876,6 +3880,11 @@ SPDX-License-Identifier: AGPL-3.0-or-later
         <name>refresh_token</name>
         <summary>An opaque refresh token if tokens were requested</summary>
         <pattern>text</pattern>
+      </ele>
+      <ele>
+        <name>refresh_token_expiration_time</name>
+        <summary>The refresh token expiration as Unix seconds</summary>
+        <pattern>integer</pattern>
       </ele>
 @ENDIF_ENABLE_JWT_AUTH@
     </response>
@@ -3913,6 +3922,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
           <timezone>UTC</timezone>
           <token>ACCESS_JWT</token>
           <refresh_token>REFRESH_TOKEN</refresh_token>
+          <refresh_token_expiration_time>1800000900</refresh_token_expiration_time>
         </authenticate_response>
       </response>
     </example>
@@ -42531,6 +42541,107 @@ END:VCALENDAR
       </response>
     </example>
   </command>
+@IF_ENABLE_JWT_AUTH@
+  <command>
+    <name>refresh_token</name>
+    <summary>Rotate access and refresh tokens</summary>
+    <description>
+      <p>
+        The client supplies an access JWT and its refresh token to obtain a new
+        token pair. The access JWT may be expired but must otherwise validate.
+        The refresh token must belong to the user identified by the JWT subject
+        and must be unexpired, unrevoked, and unused.
+      </p>
+      <p>
+        On success, the supplied refresh token is consumed and the replacement
+        receives the full configured refresh-token lifetime. Attempting to reuse
+        a consumed token fails and revokes its session's refresh tokens.
+      </p>
+      <p>
+        This command is permitted before authentication. It does not authenticate
+        the GMP connection or change the current authenticated user.
+      </p>
+    </description>
+    <pattern>
+      <e>token</e>
+      <e>refresh_token</e>
+    </pattern>
+    <ele>
+      <name>token</name>
+      <summary>The access JWT, which may be expired</summary>
+      <pattern>text</pattern>
+    </ele>
+    <ele>
+      <name>refresh_token</name>
+      <summary>The current opaque refresh token</summary>
+      <pattern>text</pattern>
+    </ele>
+    <response>
+      <pattern>
+        <attrib>
+          <name>status</name>
+          <type>status</type>
+          <required>1</required>
+        </attrib>
+        <attrib>
+          <name>status_text</name>
+          <type>text</type>
+          <required>1</required>
+        </attrib>
+        <o>
+          <g>
+            <e>token</e>
+            <e>refresh_token</e>
+            <e>refresh_token_expiration_time</e>
+          </g>
+        </o>
+      </pattern>
+      <ele>
+        <name>token</name>
+        <summary>The replacement access JWT</summary>
+        <pattern>text</pattern>
+      </ele>
+      <ele>
+        <name>refresh_token</name>
+        <summary>The replacement opaque refresh token</summary>
+        <pattern>text</pattern>
+      </ele>
+      <ele>
+        <name>refresh_token_expiration_time</name>
+        <summary>The replacement refresh token expiration as Unix seconds</summary>
+        <pattern>integer</pattern>
+      </ele>
+    </response>
+    <example>
+      <summary>Refresh an access JWT and rotate the refresh token</summary>
+      <request>
+        <refresh_token>
+          <token>ACCESS_JWT</token>
+          <refresh_token>REFRESH_TOKEN</refresh_token>
+        </refresh_token>
+      </request>
+      <response>
+        <refresh_token_response status="200" status_text="OK">
+          <token>NEW_ACCESS_JWT</token>
+          <refresh_token>NEW_REFRESH_TOKEN</refresh_token>
+          <refresh_token_expiration_time>1800000900</refresh_token_expiration_time>
+        </refresh_token_response>
+      </response>
+    </example>
+    <example>
+      <summary>Reject an invalid refresh token</summary>
+      <request>
+        <refresh_token>
+          <token>ACCESS_JWT</token>
+          <refresh_token>INVALID_REFRESH_TOKEN</refresh_token>
+        </refresh_token>
+      </request>
+      <response>
+        <refresh_token_response status="400" status_text="Authentication failed"/>
+      </response>
+    </example>
+  </command>
+@ENDIF_ENABLE_JWT_AUTH@
   <command>
     <name>restore</name>
     <summary>Restore a resource</summary>

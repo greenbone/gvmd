@@ -80,12 +80,17 @@ Response
    <timezone>UTC</timezone>
    <token><!-- JSON Web Token --></token>
    <refresh_token><!-- Opaque refresh token --></refresh_token>
+   <refresh_token_expiration_time>1800000900</refresh_token_expiration_time>
  </authenticate_response>
 ```
 
-Return `<token>` and `<refresh_token>` only if the client explicitly requested
+Return `<token>`, `<refresh_token>`, and `<refresh_token_expiration_time>` only
+if the client explicitly requested
 JWT authentication via `token="1"`. The refresh token is stored as a hash in
 gvmd, with the configured refresh-token lifetime.
+The expiration time is the stored refresh-token expiration as Unix seconds.
+Successful `refresh_token` responses return the same three elements, with the
+replacement token's expiration time.
 
 ## GMP Requests with Token
 
