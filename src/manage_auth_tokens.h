@@ -30,7 +30,21 @@ auth_token_pair_new ();
 
 void auth_token_pair_free (auth_token_pair_t);
 
+/**
+ * @brief Result of rotating authentication tokens.
+ */
+enum token_rotation_result_t
+{
+  TOKEN_ROTATION_ERROR = -1,
+  TOKEN_ROTATION_OK = 0,
+  TOKEN_ROTATION_INVALID = 1,
+  TOKEN_ROTATION_REUSED = 2,
+};
+
 #if ENABLE_JWT_AUTH
+
+enum token_rotation_result_t
+rotate_tokens (const gchar *, const gchar *, auth_token_pair_t *);
 
 int
 generate_auth_token_pair (user_t, auth_token_pair_t *);

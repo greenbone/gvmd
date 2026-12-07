@@ -11,6 +11,7 @@
 #include "manage_auth_tokens.h"
 
 #include "manage_authentication.h"
+#include "manage_sql_auth_tokens.h"
 #include "manage_users.h"
 
 #include <gnutls/crypto.h>
@@ -77,6 +78,90 @@ refresh_token_data_free (refresh_token_data_t data)
 }
 
 #if ENABLE_JWT_AUTH
+
+/**
+ * @brief Rotate tokens using a verified access JWT and an active refresh token.
+ *
+ * @param[in]  access_token   Access JWT identifying the user.
+ * @param[in]  refresh_token  Raw refresh token.
+ * @param[out] pair_ret       New pair, or NULL on failure.
+ *                           Free with auth_token_pair_free.
+ *
+ * @return Token rotation result. Reuse commits revocation of the session.
+ */
+enum token_rotation_result_t
+rotate_tokens (const gchar *access_token, const gchar *refresh_token,
+               auth_token_pair_t *pair_ret)
+{
+  gvm_jwt_decode_secret_t secret;
+  gvm_jwt_claims_t claims = NULL;
+  gvm_jwt_validate_token_err_t validation_ret;
+  auth_token_pair_t pair;
+  const gchar *subject;
+  gchar *old_hash, *new_hash;
+  enum token_rotation_result_t ret;
+
+  g_return_val_if_fail (pair_ret, TOKEN_ROTATION_ERROR);
+  *pair_ret = NULL;
+
+  if (access_token == NULL || *access_token == '\0' || refresh_token == NULL
+      || *refresh_token == '\0')
+    return TOKEN_ROTATION_INVALID;
+
+  secret = get_jwt_decode_secret ();
+  if (secret == NULL)
+    return TOKEN_ROTATION_ERROR;
+
+  validation_ret = gvm_jwt_validate_token_with_expiration (secret, access_token,
+                                                           &claims, false);
+  if (validation_ret != GVM_JWT_VALIDATE_TOKEN_ERR_OK)
+    {
+      gvm_jwt_claims_free (claims);
+      if (validation_ret == GVM_JWT_VALIDATE_TOKEN_ERR_VALIDATION_FAILED
+          || validation_ret == GVM_JWT_VALIDATE_TOKEN_MALFORMED_CLAIMS
+          || validation_ret == GVM_JWT_VALIDATE_TOKEN_ERR_NO_TOKEN)
+        return TOKEN_ROTATION_INVALID;
+      return TOKEN_ROTATION_ERROR;
+    }
+
+  subject = gvm_jwt_claims_get_sub (claims);
+  if (subject == NULL || *subject == '\0')
+    {
+      gvm_jwt_claims_free (claims);
+      return TOKEN_ROTATION_INVALID;
+    }
+
+  pair = auth_token_pair_new ();
+  if (generate_jwt_for_user (subject, &pair->access_token))
+    goto generation_error;
+
+  if (pair->access_token == NULL)
+    goto generation_error;
+
+  if (generate_refresh_token (&pair->refresh_token))
+    goto generation_error;
+
+  old_hash = hash_refresh_token (refresh_token);
+  new_hash = hash_refresh_token (pair->refresh_token);
+  ret = rotate_refresh_token (subject, old_hash, new_hash,
+                              get_refresh_token_duration ());
+  g_free (old_hash);
+  g_free (new_hash);
+  gvm_jwt_claims_free (claims);
+  if (ret != TOKEN_ROTATION_OK)
+    {
+      auth_token_pair_free (pair);
+      return ret;
+    }
+
+  *pair_ret = pair;
+  return TOKEN_ROTATION_OK;
+
+generation_error:
+  gvm_jwt_claims_free (claims);
+  auth_token_pair_free (pair);
+  return TOKEN_ROTATION_ERROR;
+}
 
 /**
  * @brief Issue an access and refresh token pair for a new login.
