@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   authentication:
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container: ghcr.io/greenbone/gvm-libs:stable
@@ -37,6 +38,7 @@ jobs:
           repository: greenbone/qm-gmp-robot
           ref: 8234458500f84b4f826e9045a0d75cf4d0e5ad28
           path: qm-gmp-robot
+          token: ${{ secrets.GREENBONE_BOT_TOKEN }}
           persist-credentials: false
       - name: Install build and database dependencies
         run: |
