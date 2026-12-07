@@ -1,0 +1,105 @@
+name: GMP Robot smoke test
+
+on:
+  pull_request:
+    branches: [main, stable, oldstable]
+  push:
+    branches: [main, stable, oldstable]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  authentication:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: ghcr.io/greenbone/gvm-libs:stable
+    steps:
+      - name: Check out gvmd
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out pg-gvm
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: greenbone/pg-gvm
+          ref: a2738c241faeb6cef4bd7affdbcec4e4a872daf2
+          path: pg-gvm
+          persist-credentials: false
+      - name: Check out GMP tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: greenbone/qm-gmp-robot
+          ref: 8234458500f84b4f826e9045a0d75cf4d0e5ad28
+          path: qm-gmp-robot
+          persist-credentials: false
+      - name: Install build and database dependencies
+        run: |
+          sh .github/install-dependencies.sh .github/build-dependencies.list
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            postgresql postgresql-contrib postgresql-server-dev-all socat gnupg
+      - name: Build pg-gvm and gvmd
+        run: |
+          cmake -S pg-gvm -B pg-gvm/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build pg-gvm/build -j "$(nproc)" -- install
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j "$(nproc)" -- install
+          ldconfig
+      - name: Set up uv
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+      - name: Run authentication smoke test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/test-output"
+          pg_version=$(pg_config --version | awk '{print $2}' | cut -d. -f1)
+          pg_ctlcluster "$pg_version" main start
+          trap 'pg_ctlcluster "$pg_version" main stop || true' EXIT
+          su postgres -s /bin/sh -c 'createuser -DRS root && createdb -O root gvmd'
+          su postgres -s /bin/sh -c "psql -v ON_ERROR_STOP=1 -d gvmd -c 'CREATE ROLE dba WITH SUPERUSER NOINHERIT' -c 'GRANT dba TO root'"
+
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          gvmd --create-user=robot --password="$password"
+          socket="$GITHUB_WORKSPACE/gvmd-test.sock"
+          gvmd --foreground --unix-socket="$socket" --disable-encrypted-credentials \
+            >"$GITHUB_WORKSPACE/test-output/gvmd-console.log" 2>&1 &
+          gvmd_pid=$!
+          trap 'kill "$gvmd_pid" 2>/dev/null || true; wait "$gvmd_pid" 2>/dev/null || true; pg_ctlcluster "$pg_version" main stop || true' EXIT
+          ready=false
+          for _ in {1..60}; do
+            if [ -S "$socket" ] && echo '<get_version/>' | socat -T 2 - "UNIX-CONNECT:$socket" | grep -q '<version>'; then
+              ready=true
+              break
+            fi
+            kill -0 "$gvmd_pid"
+            sleep 1
+          done
+          if [ "$ready" != true ]; then
+            echo 'gvmd did not become ready' >&2
+            exit 1
+          fi
+          cd qm-gmp-robot
+          OUTPUTDIR="$GITHUB_WORKSPACE/test-output/robot" \
+            uv run --locked ./run_tests.sh --socketpath "$socket" robot "$password" \
+              24.10 general/test_authentication.robot
+      - name: Collect diagnostics
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          mkdir -p test-output
+          cp /var/log/gvm/gvmd.log test-output/ 2>/dev/null || true
+          cp /var/log/postgresql/*.log test-output/ 2>/dev/null || true
+      - name: Upload diagnostics
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gmp-robot-smoke
+          path: test-output/
+          retention-days: 7
