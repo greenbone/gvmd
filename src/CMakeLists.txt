@@ -389,6 +389,7 @@ set(
   gmp_integration_configs.c
   gmp_license.c
   gmp_logout.c
+  gmp_refresh_tokens.c
   gmp_oci_image_targets.c
   gmp_port_lists.c
   gmp_scan_report.c

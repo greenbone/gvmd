@@ -203,9 +203,13 @@ command_t gmp_commands[]
     {"MODIFY_TLS_CERTIFICATE", "Modify an existing TLS certificate."},
     {"MODIFY_USER", "Modify a user."},
 #if ENABLE_WEB_APPLICATION_SCANNING
-{"MODIFY_WEB_APPLICATION_TARGET", "Modify an existing Web application target."},
+    {"MODIFY_WEB_APPLICATION_TARGET",
+     "Modify an existing Web application target."},
 #endif /* ENABLE_CONTAINER_SCANNING */
     {"MOVE_TASK", "Assign task to another slave scanner, even while running."},
+#if ENABLE_JWT_AUTH
+    {"REFRESH_TOKEN", "Rotate access and refresh tokens."},
+#endif /* ENABLE_JWT_AUTH */
     {"RESTORE", "Restore a resource."},
     {"RESUME_TASK", "Resume a stopped task."},
     {"RUN_WIZARD", "Run a wizard."},

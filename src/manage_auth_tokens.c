@@ -144,7 +144,8 @@ rotate_tokens (const gchar *access_token, const gchar *refresh_token,
   old_hash = hash_refresh_token (refresh_token);
   new_hash = hash_refresh_token (pair->refresh_token);
   ret = rotate_refresh_token (subject, old_hash, new_hash,
-                              get_refresh_token_duration ());
+                              get_refresh_token_duration (),
+                              &pair->refresh_token_expiration_time);
   g_free (old_hash);
   g_free (new_hash);
   gvm_jwt_claims_free (claims);
@@ -212,7 +213,8 @@ generate_auth_token_pair (user_t owner, auth_token_pair_t *pair_ret)
       return -1;
     }
 
-  if (store_refresh_token (owner, session_id, pair->refresh_token, &token_id))
+  if (store_refresh_token (owner, session_id, pair->refresh_token, &token_id,
+                           &pair->refresh_token_expiration_time))
     {
       g_free (session_id);
       auth_token_pair_free (pair);
@@ -291,34 +293,42 @@ hash_refresh_token (const gchar *token)
  * @param[in]  session_id  Identifier shared by tokens from one login.
  * @param[in]  token       Raw refresh token. Only its hash is stored.
  * @param[out] token_id    New token row ID, or zero on failure.
+ * @param[out] expiration_time  Stored expiration as Unix seconds, or zero
+ *                             on failure.
  *
  * @return 0 success, -1 error.
  */
 int
 store_refresh_token (user_t owner, const gchar *session_id, const gchar *token,
-                     refresh_token_t *token_id)
+                     refresh_token_t *token_id, time_t *expiration_time)
 {
   gchar *token_hash;
-  time_t now;
+  time_t now, expiration;
   int ret;
 
   if (token_id)
     *token_id = 0;
+  if (expiration_time)
+    *expiration_time = 0;
 
   g_return_val_if_fail (owner > 0, -1);
   g_return_val_if_fail (session_id && *session_id, -1);
   g_return_val_if_fail (token && *token, -1);
   g_return_val_if_fail (token_id, -1);
+  g_return_val_if_fail (expiration_time, -1);
 
   now = time (NULL);
+  expiration = now + get_refresh_token_duration ();
 
   token_hash = hash_refresh_token (token);
   if (token_hash == NULL)
     return -1;
 
-  ret = create_refresh_token (owner, session_id, token_hash,
-                              now + get_refresh_token_duration (), token_id);
+  ret =
+    create_refresh_token (owner, session_id, token_hash, expiration, token_id);
   g_free (token_hash);
+  if (ret == 0)
+    *expiration_time = expiration;
   return ret;
 }
 

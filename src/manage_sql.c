@@ -5573,6 +5573,8 @@ authenticate (credentials_t* credentials)
       g_free (credentials->refresh_token);
       credentials->jwt = pair->access_token;
       credentials->refresh_token = pair->refresh_token;
+      credentials->refresh_token_expiration_time =
+        pair->refresh_token_expiration_time;
       g_free (pair);
 #else /* ENABLE_JWT_AUTH */
       return 2;
