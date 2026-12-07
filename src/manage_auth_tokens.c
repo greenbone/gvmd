@@ -11,6 +11,7 @@
 #include "manage_auth_tokens.h"
 
 #include "manage_authentication.h"
+#include "manage_runtime_flags.h"
 #include "manage_sql_auth_tokens.h"
 #include "manage_users.h"
 
@@ -104,6 +105,12 @@ rotate_tokens (const gchar *access_token, const gchar *refresh_token,
   g_return_val_if_fail (pair_ret, TOKEN_ROTATION_ERROR);
   *pair_ret = NULL;
 
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    {
+      g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+      return TOKEN_ROTATION_ERROR;
+    }
+
   if (access_token == NULL || *access_token == '\0' || refresh_token == NULL
       || *refresh_token == '\0')
     return TOKEN_ROTATION_INVALID;
@@ -185,6 +192,12 @@ generate_auth_token_pair (user_t owner, auth_token_pair_t *pair_ret)
 
   g_return_val_if_fail (owner > 0, -1);
   g_return_val_if_fail (pair_ret, -1);
+
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    {
+      g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+      return -1;
+    }
 
   owner_uuid = user_uuid (owner);
   if (owner_uuid == NULL)
@@ -350,6 +363,12 @@ generate_jwt_for_user (const char *user_uuid, gchar **token_ret)
   char *token;
 
   *token_ret = NULL;
+
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    {
+      g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+      return -1;
+    }
 
   secret = get_jwt_encode_secret ();
   if (secret == NULL)
