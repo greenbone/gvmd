@@ -17921,6 +17921,15 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
         }
         break;
 #endif
+      case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+        /* Scanner defails are instance dependent and there is no
+         * node manager info endpoint. */
+        SENDF_TO_CLIENT_OR_FAIL
+         ("<info><scanner><name>Scan Cluster OpenVASD</name><version/></scanner>"
+          "<daemon><name/><version/></daemon>"
+          "<protocol><name/><version/></protocol><description/><params/>"
+          "</info>");
+        break;
       default:
         {
           SENDF_TO_CLIENT_OR_FAIL
@@ -18849,6 +18858,12 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
           (XML_ERROR_UNAVAILABLE ("get_system_reports",
                                   "Failed to get system report from slave"));
         break;
+      case SYSTEM_REPORT_UNSUPPORTED_SCANNER:
+        SEND_TO_CLIENT_OR_FAIL
+          (XML_ERROR_SYNTAX ("get_system_reports",
+                            "Performance reports are not supported for this"
+                            " scanner type"));
+        break;
       case 99:
         SEND_TO_CLIENT_OR_FAIL
           (XML_ERROR_SYNTAX ("get_system_reports",
@@ -18886,14 +18901,21 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
                                       get_system_reports_data->end_time,
                                       get_system_reports_data->slave_id,
                                       &report))
-                      && (report_ret != 3))
+                      && (report_ret != 3)
+                      && (report_ret != SYSTEM_REPORT_UNSUPPORTED_SCANNER))
               {
                 cleanup_report_type_iterator (&types);
                 internal_error_send_to_client (error);
                 return;
               }
-            else if (report)
+            else if (report || report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
               {
+                /* The scanner type may have changed since enumeration, after
+                 * the response header was sent. Return a text error in that
+                 * case rather than starting a second response. */
+                if (report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
+                  report = g_strdup ("Performance reports are not supported"
+                                     " for this scanner type");
                 SENDF_TO_CLIENT_OR_FAIL
                  ("<system_report>"
                   "<name>%s</name>"
@@ -18906,7 +18928,9 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
                   "</system_report>",
                   report_type_iterator_name (&types),
                   report_type_iterator_title (&types),
-                  (report_ret == 3 ? "txt" : "png"),
+                  (report_ret == 3
+                   || report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER
+                     ? "txt" : "png"),
                   get_system_reports_data->start_time
                     ? get_system_reports_data->start_time : "",
                   get_system_reports_data->end_time

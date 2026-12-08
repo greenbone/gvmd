@@ -2177,6 +2177,11 @@ credential_encrypted_value (credential_t, const char*);
 /* System reports. */
 
 /**
+ * @brief System report result for an unsupported scanner type.
+ */
+#define SYSTEM_REPORT_UNSUPPORTED_SCANNER 8
+
+/**
  * @brief A system report type iterator.
  */
 typedef struct

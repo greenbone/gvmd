@@ -2785,7 +2785,7 @@ credential_full_type (const char* abbreviation)
  * @param[in]  start            The start time of the performance report.
  * @param[in]  end              The end time of the performance report.
  * @param[in]  titles           The end titles for the performance report.
- * @param[in]  performance_str  The performance string.
+ * @param[out] performance_str  The performance string.
  * @param[out] error            Error return.
  *
  * @return 0 if successful, 6 could not connect to scanner or failed to get
@@ -2796,36 +2796,6 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
                             const char *titles, gchar **performance_str,
                             gchar **error)
 {
-  if (scanner_type (scanner) == SCANNER_TYPE_OPENVASD
-      || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
-    {
-      http_scanner_connector_t connector;
-      int err;
-      openvasd_get_performance_opts_t opts;
-
-      connector = http_scanner_connect (scanner, NULL);
-      if (!connector)
-        {
-          *error = g_strdup ("Could not connect to scanner");
-          return 6;
-        }
-
-      opts.start = start;
-      opts.end = end;
-      opts.titles = titles;
-
-      err = openvasd_parsed_performance (connector, opts, performance_str, error);
-      if (err)
-        {
-          g_warning ("Error getting openvasd performance report: %s", *error);
-          http_scanner_connector_free (connector);
-          return 6;
-        }
-
-      http_scanner_connector_free (connector);
-      return 0;
-    }
-
   osp_connect_data_t *conn_data;
   int return_value;
   osp_connection_t *connection = NULL;
@@ -2870,6 +2840,82 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
   g_free (opts.titles);
 
   return 0;
+}
+
+/**
+ * @brief Get a performance report from an openvasd scanner.
+ *
+ * @copydetails get_osp_performance_string
+ */
+static int
+get_openvasd_performance_string (scanner_t scanner, int start, int end,
+                                 const char *titles, gchar **performance_str,
+                                 gchar **error)
+{
+  http_scanner_connector_t connector;
+  int err;
+  openvasd_get_performance_opts_t opts;
+
+  connector = http_scanner_connect (scanner, NULL);
+  if (!connector)
+    {
+      *error = g_strdup ("Could not connect to scanner");
+      return 6;
+    }
+
+  opts.start = start;
+  opts.end = end;
+  opts.titles = titles;
+
+  err = openvasd_parsed_performance (connector, opts, performance_str, error);
+  if (err)
+    {
+      g_warning ("Error getting openvasd performance report: %s", *error);
+      http_scanner_connector_free (connector);
+      return 6;
+    }
+
+  http_scanner_connector_free (connector);
+  return 0;
+}
+
+/**
+ * @brief Get a performance report using the scanner's protocol.
+ *
+ * @param[in]  scanner          Scanner to query.
+ * @param[in]  start            Start time.
+ * @param[in]  end              End time.
+ * @param[in]  titles           Requested report titles.
+ * @param[out] performance_str  Performance report.
+ * @param[out] error            Error message on connection/request failure.
+ *
+ * @return 0 success, 6 connection/request failure,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER if the scanner type is unsupported.
+ */
+static int
+get_performance_string (scanner_t scanner, int start, int end,
+                        const char *titles, gchar **performance_str,
+                        gchar **error)
+{
+  switch (scanner_type (scanner))
+    {
+      case SCANNER_TYPE_OPENVAS:
+      case SCANNER_TYPE_OSP_SENSOR:
+        return get_osp_performance_string (scanner, start, end, titles,
+                                           performance_str, error);
+      case SCANNER_TYPE_OPENVASD:
+      case SCANNER_TYPE_OPENVASD_SENSOR:
+        return get_openvasd_performance_string (scanner, start, end, titles,
+                                                performance_str, error);
+      case SCANNER_TYPE_CVE:
+      case SCANNER_TYPE_AGENT_CONTROLLER:
+      case SCANNER_TYPE_AGENT_CONTROLLER_SENSOR:
+      case SCANNER_TYPE_CONTAINER_IMAGE:
+      case SCANNER_TYPE_WEB_APPLICATION:
+      case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+      default:
+        return SYSTEM_REPORT_UNSUPPORTED_SCANNER;
+    }
 }
 
 /**
@@ -2948,6 +2994,7 @@ get_fallback_report_string(GString *fallback_report)
  * @return 0 if successful, 1 failed to find report type, 2 failed to find
  *         slave, 3 serving the fallback, 4 could not connect to slave,
  *         5 authentication failed, 6 failed to get system report,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type,
  *         -1 otherwise.
  */
 static int
@@ -2972,9 +3019,8 @@ get_system_report_types (const char *required_type, gchar ***start,
       if (slave == 0)
         return 2;
 
-      // Assume OSP scanner
-      ret = get_osp_performance_string (slave, 0, 0, "titles",
-                                        &astdout, &slave_error);
+      ret = get_performance_string (slave, 0, 0, "titles",
+                                    &astdout, &slave_error);
 
       if (ret)
         {
@@ -3076,6 +3122,7 @@ get_system_report_types (const char *required_type, gchar ***start,
  * @return 0 on success, 1 failed to find report type, 2 failed to find slave,
  *         3 used the fallback report,  4 could not connect to slave,
  *         5 authentication failed, 6 failed to get system report,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type,
  *         99 permission denied, -1 on error.
  */
 int
@@ -3268,7 +3315,8 @@ parse_performance_params (const char *duration,
  *
  * @return 0 if successful (including failure to find report), -1 on error,
  *         2 could not find slave scanner,
- *         3 if used the fallback report or got an error message to print
+ *         3 if used the fallback report or got an error message to print,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type.
  */
 int
 manage_system_report (const char *name, const char *duration,
@@ -3312,22 +3360,14 @@ manage_system_report (const char *name, const char *duration,
           // only duration
           time_t now;
           now = time (NULL);
-          return_code = get_osp_performance_string (slave,
-                                                    now - cmd_param_1,
-                                                    now,
-                                                    name,
-                                                    report,
-                                                    &slave_error);
+          return_code = get_performance_string (slave, now - cmd_param_1, now,
+                                                name, report, &slave_error);
         }
       else
         {
           // start and end time
-          return_code = get_osp_performance_string (slave,
-                                                    cmd_param_1,
-                                                    cmd_param_2,
-                                                    name,
-                                                    report,
-                                                    &slave_error);
+          return_code = get_performance_string (slave, cmd_param_1, cmd_param_2,
+                                                name, report, &slave_error);
         }
     }
   else
@@ -3388,6 +3428,12 @@ manage_system_report (const char *name, const char *duration,
 
   g_free (astderr);
   g_free (slave_error);
+
+  if (return_code == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
+    {
+      g_free (astdout);
+      return return_code;
+    }
 
   if (return_code == 6 || return_code == 7)
     return_code = 3;
