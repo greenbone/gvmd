@@ -5421,6 +5421,7 @@ authenticate_any_method (const gchar *username, const gchar *password,
  *
  * @return 0 authentication success, 1 authentication failure,
  *         2 token auth unavailable (disabled or error),
+ *         3 verified access token expired,
  *         99 permission denied, -1 error.
  */
 int
@@ -5437,6 +5438,7 @@ authenticate (credentials_t* credentials)
     {
 #if ENABLE_JWT_AUTH
       const char *sub;
+      gboolean token_expired = FALSE;
       gvm_jwt_claims_t claims = NULL;
       gvm_jwt_validate_token_err_t validate_token_err
         = GVM_JWT_VALIDATE_TOKEN_ERR_INTERNAL_ERROR;
@@ -5454,8 +5456,15 @@ authenticate (credentials_t* credentials)
           case GVM_JWT_VALIDATE_TOKEN_ERR_OK:
             break;
           case GVM_JWT_VALIDATE_TOKEN_ERR_VALIDATION_FAILED:
-            g_debug ("%s: token validation failed", __func__);
-            return 1;
+            validate_token_err = gvm_jwt_validate_token_with_expiration (
+              decode_secret, credentials->jwt, &claims, FALSE);
+            if (validate_token_err != GVM_JWT_VALIDATE_TOKEN_ERR_OK)
+              {
+                g_debug ("%s: token validation failed", __func__);
+                return 1;
+              }
+            token_expired = TRUE;
+            break;
           default:
             g_warning ("%s: Error validating JWT: %s",
                       __func__,
@@ -5485,6 +5494,9 @@ authenticate (credentials_t* credentials)
                      __func__, credentials->uuid);
           return 1;
         }
+
+      if (token_expired)
+        return 3;
 
 #else /* ENABLE_JWT_AUTH */
       return 2;
