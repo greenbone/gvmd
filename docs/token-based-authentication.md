@@ -177,6 +177,33 @@ can be moved into a separate service.
 > call it from C in gvmd. This will allow for an easy migration to a Rust based
 > authentication service in future.
 
+### Logout
+
+To revoke the current login session, send its access JWT and refresh token:
+
+```xml
+<logout token="1">
+  <token>ACCESS_JWT</token>
+  <refresh_token>REFRESH_TOKEN</refresh_token>
+</logout>
+```
+
+The access JWT may be expired but must otherwise validate. The refresh token
+identifies the session and must belong to the user in the JWT subject. Its stored
+history may identify the session even if that token was consumed or expired.
+Logout revokes all refresh tokens in that session and leaves other login sessions
+unchanged. Repeating logout with a retained token from a revoked session succeeds.
+
+Token logout is accepted before authentication and on authenticated connections.
+Successful logout leaves the GMP connection unauthenticated. A failed logout
+preserves its prior authentication state. Existing access JWTs remain valid until
+they expire; logout prevents further refreshes.
+
+The `token="1"` attribute selects token logout and requires both token elements.
+Bare `<logout/>` keeps its existing behavior for authenticated connections and
+does not revoke refresh tokens. Token logout requires the JWT runtime feature to
+be enabled.
+
 ### Steps of the authentication process
 
 When a user authenticates with username and password, gvmd creates an access
