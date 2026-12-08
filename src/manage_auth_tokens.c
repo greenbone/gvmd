@@ -81,6 +81,62 @@ refresh_token_data_free (refresh_token_data_t data)
 #if ENABLE_JWT_AUTH
 
 /**
+ * @brief Revoke a login session using its access JWT and refresh token.
+ *
+ * @param[in] access_token   Access JWT identifying the user.
+ * @param[in] refresh_token  Raw refresh token identifying the session.
+ *
+ * @return 0 success, 1 invalid credentials, -1 error or JWT auth disabled.
+ */
+int
+logout_tokens (const gchar *access_token, const gchar *refresh_token)
+{
+  gvm_jwt_decode_secret_t secret;
+  gvm_jwt_claims_t claims = NULL;
+  gvm_jwt_validate_token_err_t validation_ret;
+  const gchar *subject;
+  gchar *token_hash;
+  int ret;
+
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    return -1;
+
+  if (access_token == NULL || *access_token == '\0')
+    return 1;
+  if (refresh_token == NULL || *refresh_token == '\0')
+    return 1;
+
+  secret = get_jwt_decode_secret ();
+  if (secret == NULL)
+    return -1;
+
+  validation_ret = gvm_jwt_validate_token_with_expiration (secret, access_token,
+                                                           &claims, false);
+  if (validation_ret != GVM_JWT_VALIDATE_TOKEN_ERR_OK)
+    {
+      gvm_jwt_claims_free (claims);
+      if (validation_ret == GVM_JWT_VALIDATE_TOKEN_ERR_VALIDATION_FAILED
+          || validation_ret == GVM_JWT_VALIDATE_TOKEN_MALFORMED_CLAIMS
+          || validation_ret == GVM_JWT_VALIDATE_TOKEN_ERR_NO_TOKEN)
+        return 1;
+      return -1;
+    }
+
+  subject = gvm_jwt_claims_get_sub (claims);
+  if (subject == NULL || *subject == '\0')
+    {
+      gvm_jwt_claims_free (claims);
+      return 1;
+    }
+
+  token_hash = hash_refresh_token (refresh_token);
+  ret = revoke_refresh_token (subject, token_hash);
+  g_free (token_hash);
+  gvm_jwt_claims_free (claims);
+  return ret;
+}
+
+/**
  * @brief Rotate tokens using a verified access JWT and an active refresh token.
  *
  * @param[in]  access_token   Access JWT identifying the user.

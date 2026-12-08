@@ -46,6 +46,9 @@ typedef enum
 
 #if ENABLE_JWT_AUTH
 
+int
+logout_tokens (const gchar *, const gchar *);
+
 token_rotation_result_t
 rotate_tokens (const gchar *, const gchar *, auth_token_pair_t *);
 
