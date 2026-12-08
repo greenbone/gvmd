@@ -595,8 +595,15 @@ set_target_properties(
   gmp-test
   PROPERTIES
     LINK_FLAGS
-      "-Wl,-wrap,modify_permission -Wl,-wrap,acl_user_may -Wl,-wrap,find_report_export_with_permission -Wl,-wrap,load_report_export_data -Wl,-wrap,report_uuid -Wl,-wrap,report_format_uuid -Wl,-wrap,manage_delete_report_export -Wl,-wrap,init_get -Wl,-wrap,init_report_export_iterator -Wl,-wrap,create_credential -Wl,-wrap,modify_credential -Wl,-wrap,log_event_fail"
+      "-Wl,-wrap,modify_permission -Wl,-wrap,acl_user_may -Wl,-wrap,find_report_export_with_permission -Wl,-wrap,load_report_export_data -Wl,-wrap,report_uuid -Wl,-wrap,report_format_uuid -Wl,-wrap,manage_delete_report_export -Wl,-wrap,init_get -Wl,-wrap,init_report_export_iterator -Wl,-wrap,create_credential -Wl,-wrap,modify_credential -Wl,-wrap,log_event_fail -Wl,-wrap,scanner_iterator_type -Wl,-wrap,openvasd_get_details_from_iterator -Wl,-wrap,osp_get_version_from_iterator -Wl,-wrap,osp_get_details_from_iterator -Wl,-wrap,get_iterator_resource -Wl,-wrap,init_system_report_type_iterator -Wl,-wrap,manage_system_report"
 )
+if(ENABLE_AGENTS)
+  set_property(
+    TARGET gmp-test
+    APPEND_STRING
+    PROPERTY LINK_FLAGS " -Wl,-wrap,verify_agent_controller_connection"
+  )
+endif()
 if(ENABLE_AD_INTEGRATION)
   set_property(
     TARGET gmp-test
@@ -702,7 +709,7 @@ set_target_properties(
   manage-sql-test
   PROPERTIES
     LINK_FLAGS
-      "-Wl,-wrap,acl_user_may,-wrap,sql_begin_immediate,-wrap,sql_rollback,-wrap,sql_quote,-wrap,sql_int,-wrap,sql,-wrap,find_resource_no_acl,-wrap,find_resource_with_permission"
+      "-Wl,-wrap,acl_user_may,-wrap,sql_begin_immediate,-wrap,sql_rollback,-wrap,sql_quote,-wrap,sql_int,-wrap,sql_string,-wrap,sql_int64,-wrap,sql,-wrap,find_resource_no_acl,-wrap,find_resource_with_permission"
 )
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 set_target_properties(

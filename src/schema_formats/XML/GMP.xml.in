@@ -32859,6 +32859,10 @@ END:VCALENDAR
       <p>
         The client uses the get_system_reports command to get system reports.
       </p>
+      <p>
+        Only OpenVAS, OSP Sensor, OpenVASD, and OpenVASD Sensor scanners support
+        system reports. Requests for other scanner types return status 400.
+      </p>
     </description>
     <pattern>
       <attrib>
