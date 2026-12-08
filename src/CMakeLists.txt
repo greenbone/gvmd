@@ -14,7 +14,7 @@ find_package(Threads)
 ## might occur.
 
 pkg_check_modules(CJSON REQUIRED libcjson>=1.7.14)
-pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.20)
+pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.21)
 pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)

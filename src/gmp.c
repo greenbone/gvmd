@@ -4794,6 +4794,22 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
             set_client_state (CLIENT_AUTHENTICATE);
           }
 #if ENABLE_JWT_AUTH
+        else if (strcasecmp ("LOGOUT", element_name) == 0)
+          {
+            if (command_disabled (gmp_parser, element_name))
+              {
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_UNAVAILABLE ("gmp",
+                                         "Service unavailable: Command disabled"));
+                g_set_error (error, G_MARKUP_ERROR,
+                             G_MARKUP_ERROR_UNKNOWN_ELEMENT,
+                             "Command Unavailable");
+                return;
+              }
+            logout_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_LOGOUT);
+          }
         else if (strcasecmp ("REFRESH_TOKEN", element_name) == 0)
           {
             if (command_disabled (gmp_parser, element_name))
@@ -6105,6 +6121,7 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
             logout_start (gmp_parser,
                           attribute_names,
                           attribute_values);
+            gmp_parser->parent_state = client_state;
             set_client_state (CLIENT_LOGOUT);
           }
 #if ENABLE_AGENTS
@@ -25948,10 +25965,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         break;
       case CLIENT_LOGOUT:
         {
-          if (logout_element_end (gmp_parser, error, element_name))
-            {
-              set_client_state (CLIENT_TOP);
-            }
+          int ret = logout_element_end (gmp_parser, error, element_name);
+          if (ret == 1)
+            set_client_state (CLIENT_TOP);
+          else if (ret == 2)
+            set_client_state (gmp_parser->parent_state);
+          if (ret)
+            gmp_parser->parent_state = 0;
           break;
         }
 #if ENABLE_AGENTS
@@ -29562,6 +29582,10 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
         delete_agent_element_text (text, text_len);
         break;
 #endif /* ENABLE_AGENTS */
+
+      case CLIENT_LOGOUT:
+        logout_element_text (text, text_len);
+        break;
 
       case CLIENT_MODIFY_CONFIG:
         modify_config_element_text (text, text_len);

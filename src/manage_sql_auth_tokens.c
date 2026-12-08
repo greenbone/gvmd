@@ -10,6 +10,7 @@
 
 #include "manage_sql_auth_tokens.h"
 
+#include "manage_sql_resources.h"
 #include "sql.h"
 
 #undef G_LOG_DOMAIN
@@ -288,6 +289,38 @@ revoke_refresh_token_session (user_t owner, const gchar *session_id)
       return -1;
     }
   return 0;
+}
+
+/**
+ * @brief Revoke the session identified by a user's refresh token hash.
+ *
+ * @param[in] user_uuid   UUID from verified access-token claims.
+ * @param[in] token_hash  Hash of the supplied refresh token.
+ *
+ * @return 0 success, 1 user or token not found, -1 error.
+ */
+int
+revoke_refresh_token (const gchar *user_uuid, const gchar *token_hash)
+{
+  user_t owner = 0;
+  refresh_token_data_t token = NULL;
+  int ret;
+
+  g_return_val_if_fail (user_uuid && *user_uuid, -1);
+  g_return_val_if_fail (token_hash && *token_hash, -1);
+
+  if (find_resource_no_acl ("user", user_uuid, &owner))
+    return -1;
+  if (owner == 0)
+    return 1;
+
+  ret = find_refresh_token (owner, token_hash, &token);
+  if (ret)
+    return ret;
+
+  ret = revoke_refresh_token_session (owner, token->session_id);
+  refresh_token_data_free (token);
+  return ret;
 }
 
 /**
