@@ -27,6 +27,7 @@ static task_status_t saved_task_status, saved_report_status;
 static GPtrArray *deletion_locks;
 static scanner_type_t deletion_scanner_type;
 static int remote_stops, remote_stop_code, saved_max_table_retries;
+static int remote_delete_result;
 static GArray *progress_updates;
 int __real_handle_openvasd_scan_end (task_t, int, gboolean);
 
@@ -50,6 +51,7 @@ BeforeEach (manage_scan_cluster_openvasd)
   deletion_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
   remote_stops = 0;
   remote_stop_code = 200;
+  remote_delete_result = 0;
   saved_max_table_retries = get_max_table_lock_retries ();
   set_max_table_lock_retries (1);
   deletion_locks = g_ptr_array_new_with_free_func (g_free);
@@ -185,7 +187,7 @@ __wrap_delete_http_scanner_scan_with_retry (http_scanner_connector_t connector,
   assert_that (transaction_open, is_false);
   assert_that (scan_cluster_openvasd_deleting (task_status), is_true);
   /* The existing delete retry helper reports HTTP 404 as failure. */
-  return remote_stop_code == 404 ? -1 : 0;
+  return remote_stop_code == 404 ? -1 : remote_delete_result;
 }
 
 http_scanner_error_t
@@ -587,24 +589,32 @@ Ensure (manage_scan_cluster_openvasd, direct_handlers_quiesce_then_delete_withou
           }
 }
 
-Ensure (manage_scan_cluster_openvasd, quiescing_failure_preserves_deletion_request)
+Ensure (manage_scan_cluster_openvasd, quiescing_failure_does_not_block_task_deletion)
 {
-  reset_deletion_case (TASK_STATUS_DELETE_ULTIMATE_REQUESTED,
-                       SCANNER_TYPE_OPENVASD);
-  report_status = TASK_STATUS_STOP_REQUESTED;
-  remote_stop_code = -1;
-  assert_that (handle_pending_openvasd_task_deletion (TEST_TASK, TEST_REPORT),
-               is_equal_to (-3));
-  assert_that (remote_stops, is_equal_to (1));
-  assert_that (delete_calls, is_equal_to (0));
-  assert_that (deletion_begins, is_equal_to (0));
-  assert_that (task_status, is_equal_to (TASK_STATUS_DELETE_ULTIMATE_REQUESTED));
-  assert_that (report_status, is_equal_to (TASK_STATUS_STOP_REQUESTED));
-  assert_that (__real_handle_openvasd_scan_end (TEST_TASK, -3, FALSE),
-               is_equal_to (-3));
-  assert_that (task_status, is_equal_to (TASK_STATUS_DELETE_ULTIMATE_REQUESTED));
-  assert_that (report_status, is_equal_to (TASK_STATUS_STOP_REQUESTED));
-  assert_that (ends, is_equal_to (0));
+  for (int stop_failure = 0; stop_failure <= 1; stop_failure++)
+    for (int ultimate = 0; ultimate <= 1; ultimate++)
+      {
+        reset_deletion_case (ultimate ? TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+                                      : TASK_STATUS_DELETE_REQUESTED,
+                             SCANNER_TYPE_OPENVASD);
+        report_status = TASK_STATUS_STOP_REQUESTED;
+        remote_stop_code = stop_failure ? -1 : 200;
+        remote_delete_result = stop_failure ? 0 : -1;
+        assert_that (handle_pending_openvasd_task_deletion (TEST_TASK, TEST_REPORT),
+                     is_equal_to (-2));
+        assert_that (remote_stops, is_equal_to (1));
+        assert_that (delete_calls, is_equal_to (1));
+        assert_that (deletion_commits, is_equal_to (1));
+        assert_that (deletion_rollbacks, is_equal_to (0));
+        assert_that (task_missing, is_equal_to (ultimate));
+        assert_that (report_missing, is_equal_to (ultimate));
+        assert_that (hidden, is_equal_to (ultimate ? 0 : 2));
+        assert_that (global_current_report, is_equal_to (0));
+        assert_that (current_scanner_task, is_equal_to (0));
+        assert_that (__real_handle_openvasd_scan_end (TEST_TASK, -2, FALSE),
+                     is_equal_to (-2));
+        assert_that (ends, is_equal_to (2));
+      }
 }
 
 Ensure (manage_scan_cluster_openvasd, absent_remote_scan_does_not_block_task_deletion)
@@ -796,7 +806,7 @@ main (void)
   add_test_with_context (suite, manage_scan_cluster_openvasd,
                          direct_handlers_quiesce_then_delete_without_recreating_rows);
   add_test_with_context (suite, manage_scan_cluster_openvasd,
-                         quiescing_failure_preserves_deletion_request);
+                         quiescing_failure_does_not_block_task_deletion);
   add_test_with_context (suite, manage_scan_cluster_openvasd,
                          absent_remote_scan_does_not_block_task_deletion);
   add_test_with_context (suite, manage_scan_cluster_openvasd,
