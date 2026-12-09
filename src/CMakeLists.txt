@@ -631,6 +631,8 @@ set(
 )
 add_unit_test(manage "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 
+add_unit_test(manage-alerts "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+
 set(
   ALL_OBJECTS
   $<TARGET_OBJECTS:all-gmp-obj>
