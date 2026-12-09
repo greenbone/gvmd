@@ -3767,7 +3767,9 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       <p>
         Set the token attribute to 1 to request an access token and a refresh
         token.  On success, the response includes token, refresh_token, and
-        refresh_token_expiration_time as Unix seconds.
+        refresh_token_expiration_time as Unix seconds. If the configured per-user
+        JWT session limit is reached, token issuance fails with status 503 and
+        status_text "JWT session limit reached". Existing sessions remain active.
         The access token is a JSON Web Token with the user's UUID as its subject.
         The refresh token is an opaque string.  Neither token is returned when
         the token attribute is omitted or set to 0.

@@ -155,6 +155,16 @@ The refresh token lifetime is configured in seconds with
 The default is 900 seconds (15 minutes). The `GVMD_REFRESH_TOKEN_DURATION`
 environment variable overrides the configuration file value.
 
+`jwt_session_limit` in the same section sets the maximum active JWT sessions per
+user. The default is `0` (unlimited). `GVMD_JWT_SESSION_LIMIT` overrides the file
+value. Invalid values fall back to the file value or default; negative values
+use the default. Restart gvmd after changing the setting.
+
+At the limit, new JWT logins receive status `503` (`JWT session limit reached`).
+Existing sessions stay active, even if the limit is lowered. Refreshing tokens
+keeps the same session. Logout or refresh-token expiration frees a slot
+immediately. Password logins that do not request tokens are unaffected.
+
 Each successful refresh consumes the supplied refresh token and issues a new
 token pair. The replacement refresh token receives the full configured lifetime
 from the time of rotation, so continued activity extends the session.
