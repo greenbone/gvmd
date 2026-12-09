@@ -268,7 +268,11 @@ __wrap_init_system_report_type_iterator (report_type_iterator_t *iterator,
     {
       iterator->start = g_new0 (gchar *, 3);
       iterator->start[0] = g_strdup ("");
+#if GLIB_CHECK_VERSION(2, 68, 0)
       iterator->start[1] = g_memdup2 ("load\0Load", sizeof ("load\0Load"));
+#else
+      iterator->start[1] = g_memdup ("load\0Load", sizeof ("load\0Load"));
+#endif
       iterator->current = iterator->start;
     }
   return system_report_types_result;
