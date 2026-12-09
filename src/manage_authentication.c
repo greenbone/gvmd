@@ -140,6 +140,11 @@ manage_authentication_verify (const char *hash, const char *password)
 #define DEFAULT_REFRESH_TOKEN_DURATION 900
 
 /**
+ * @brief Default maximum active JWT sessions per user, zero for unlimited.
+ */
+#define DEFAULT_JWT_SESSION_LIMIT 0
+
+/**
  * @brief Lifetime for access tokens in seconds
  */
 int
@@ -150,6 +155,12 @@ jwt_access_duration = DEFAULT_JWT_ACCESS_DURATION;
  */
 static int
 refresh_token_duration = DEFAULT_REFRESH_TOKEN_DURATION;
+
+/**
+ * @brief Maximum active JWT sessions per user, or zero for unlimited.
+ */
+static int
+jwt_session_limit = DEFAULT_JWT_SESSION_LIMIT;
 
 /**
  * @brief The type of secret used for JSON web tokens (JWTs).
@@ -419,7 +430,24 @@ load_authentication_config ()
   gvmd_config_resolve_int ("GVMD_REFRESH_TOKEN_DURATION", has_value, value,
                            &refresh_token_duration);
 
+  jwt_session_limit = DEFAULT_JWT_SESSION_LIMIT;
+  gvmd_config_get_int (kf, AUTH_CONFIG_GROUP, "jwt_session_limit",
+                       &has_value, &value);
+  gvmd_config_resolve_int ("GVMD_JWT_SESSION_LIMIT", has_value, value,
+                           &jwt_session_limit);
+  if (jwt_session_limit < 0)
+    jwt_session_limit = DEFAULT_JWT_SESSION_LIMIT;
+
   return load_jwt_secrets (kf);
+}
+
+/**
+ * @brief Get the maximum active JWT sessions per user, or zero for unlimited.
+ */
+int
+get_jwt_session_limit ()
+{
+  return jwt_session_limit;
 }
 
 /**

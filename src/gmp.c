@@ -21756,6 +21756,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
                 break;
               }
+            case 4:   /* JWT session limit reached. */
+              free_credentials (&current_credentials);
+              SEND_TO_CLIENT_OR_FAIL (
+                XML_ERROR_UNAVAILABLE ("authenticate",
+                                       "JWT session limit reached"));
+              set_client_state (CLIENT_TOP);
+              break;
             case 3:   /* Verified access token expired. */
               g_debug ("Authentication failure: expired JWT from %s",
                        client_address);
