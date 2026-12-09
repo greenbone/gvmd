@@ -85,6 +85,7 @@ result_t __real_make_result (task_t, const char *, const char *, const char *,
                               const char *, const char *, const char *,
                               const char *);
 void __real_report_add_result (report_t, result_t);
+gboolean __real_resource_with_id_exists (const char *, resource_t);
 scanner_t __real_task_scanner (task_t);
 scanner_type_t __real_scanner_type (scanner_t);
 task_status_t __real_task_run_status (task_t);
@@ -215,6 +216,15 @@ __wrap_task_running_report (task_t task)
     return __real_task_running_report (task);
   assert_that (task, is_equal_to (42));
   return mocked_running_report;
+}
+
+gboolean
+__wrap_resource_with_id_exists (const char *type, resource_t resource)
+{
+  if (!mock_scan_setup)
+    return __real_resource_with_id_exists (type, resource);
+  assert_that (resource, is_equal_to (strcmp (type, "task") == 0 ? 42 : 84));
+  return TRUE;
 }
 
 scanner_t

@@ -7085,13 +7085,15 @@ scan_semaphore_update_end (int add_result_on_error,
 /**
  * @brief Send stop and deletion requests for a direct openvasd scan.
  *
- * @param[in]  task    Task associated with the scan.
- * @param[in]  report  Active scan report.
+ * @param[in]  task          Task associated with the scan.
+ * @param[in]  report        Active scan report.
+ * @param[in]  request_stop  Whether to mark the task Stop Requested.
  *
  * @return 0 on success, -1 on connection/stop error, or scan deletion result.
  */
 static int
-stop_direct_openvasd_scan (task_t task, report_t report)
+quiesce_direct_openvasd_scan_internal (task_t task, report_t report,
+                                      gboolean request_stop)
 {
   char *scan_id = report_uuid (report);
   http_scanner_connector_t connector = NULL;
@@ -7103,9 +7105,13 @@ stop_direct_openvasd_scan (task_t task, report_t report)
   connector = http_scanner_connect (task_scanner (task), scan_id);
   if (connector)
     {
-      set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
+      if (request_stop)
+        set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
       http_scanner_resp_t response = http_scanner_stop_scan (connector);
-      if (response && response->code >= 0)
+      if (!request_stop && response && response->code == 404)
+        /* Deletion may arrive before scan creation or after scanner cleanup. */
+        ret = 0;
+      else if (response && response->code >= 0)
         ret = delete_http_scanner_scan_with_retry (connector, scan_id);
       http_scanner_response_cleanup (response);
     }
@@ -7113,6 +7119,36 @@ stop_direct_openvasd_scan (task_t task, report_t report)
   http_scanner_connector_free (connector);
   g_free (scan_id);
   return ret;
+}
+
+/**
+ * @brief Stop a direct openvasd scan.
+ *
+ * @param[in]  task    Task associated with the scan.
+ * @param[in]  report  Active scan report.
+ *
+ * @return Result of the scanner stop/delete requests.
+ */
+static int
+stop_direct_openvasd_scan (task_t task, report_t report)
+{
+  return quiesce_direct_openvasd_scan_internal (task, report, TRUE);
+}
+
+/**
+ * @brief Stop and delete a direct openvasd scan before deleting its task.
+ *
+ * Preserve the task's pending deletion status.
+ *
+ * @param[in]  task    Task being deleted.
+ * @param[in]  report  Report associated with the scan.
+ *
+ * @return Result of the scanner stop/delete requests.
+ */
+static int
+quiesce_direct_openvasd_scan (task_t task, report_t report)
+{
+  return quiesce_direct_openvasd_scan_internal (task, report, FALSE);
 }
 
 /**
@@ -7159,6 +7195,168 @@ stop_openvasd_task (task_t task)
 
   current_scanner_task = previous_task;
   global_current_report = previous_report;
+  return ret;
+}
+
+/**
+ * @brief Check whether a task status requests deletion.
+ *
+ * @param[in]  status  Task status.
+ *
+ * @return TRUE for normal or ultimate deletion requested/waiting.
+ */
+static gboolean
+openvasd_task_deleting (task_status_t status)
+{
+  return status == TASK_STATUS_DELETE_REQUESTED
+         || status == TASK_STATUS_DELETE_WAITING
+         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+}
+
+/**
+ * @brief Complete a task deletion requested during scan handling.
+ *
+ * @param[in]  task    Task to delete.
+ * @param[in]  report  Report owned by this handler.
+ *
+ * @return -2 if deletion completed or the task was already removed/trashed,
+ *         -3 if the request changed or deletion failed.
+ */
+static int
+complete_openvasd_task_deletion (task_t task, report_t report)
+{
+  sql_begin_immediate ();
+  sql ("SELECT id FROM tasks WHERE id = %llu FOR UPDATE;", task);
+  if (!resource_with_id_exists ("task", task))
+    {
+      sql_commit ();
+      return -2;
+    }
+
+  task_status_t status = task_run_status (task);
+  if (!openvasd_task_deleting (status))
+    {
+      sql_rollback ();
+      return -3;
+    }
+  gboolean ultimate = status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+                      || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+  int hidden = sql_int ("SELECT hidden FROM tasks WHERE id = %llu;", task);
+  if (hidden == 2 && !ultimate)
+    {
+      sql_commit ();
+      return -2;
+    }
+  if (hidden == 1 || current_credentials.uuid == NULL)
+    {
+      sql_rollback ();
+      g_warning ("%s: unable to complete deletion of task %llu", __func__, task);
+      return -3;
+    }
+
+  /* Match the report-table locking used by existing task deletion, taking the
+   * task row first and the report row afterward. No network work occurs here. */
+  int retries = get_max_table_lock_retries ();
+  int locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  while (locked == 0 && retries-- > 0)
+    locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  if (locked <= 0)
+    {
+      sql_rollback ();
+      g_warning ("%s: reports table locked while deleting task %llu",
+                 __func__, task);
+      return -3;
+    }
+
+  if (resource_with_id_exists ("report", report))
+    {
+      task_t report_owner;
+      sql ("SELECT id FROM reports WHERE id = %llu FOR UPDATE;", report);
+      if (report_task (report, &report_owner) || report_owner != task)
+        {
+          sql_rollback ();
+          return -3;
+        }
+      time_t now = time (NULL);
+      set_task_run_status (task, TASK_STATUS_STOPPED);
+      set_report_scan_run_status (report, TASK_STATUS_STOPPED);
+      set_task_end_time_epoch (task, now);
+      set_scan_end_time_epoch (report, now);
+    }
+  else
+    {
+      set_task_run_status (task, TASK_STATUS_STOPPED);
+      set_task_end_time_epoch (task, time (NULL));
+    }
+
+  /* Stopped reports can be removed by ultimate deletion. Keep this transition
+   * in the deletion transaction so failure restores the pending request.
+   * TODO: Coordinate run_openvasd_task()/request_delete_task_uuid() state checks
+   * with these locks and align delete_task_lock()'s reports-before-task order. */
+  if (delete_task (task, ultimate))
+    {
+      sql_rollback ();
+      g_warning ("%s: failed to delete task %llu", __func__, task);
+      return -3;
+    }
+  sql_commit ();
+  return -2;
+}
+
+/**
+ * @brief Stop scan activity and complete requested task deletion.
+ *
+ * Cancel cluster setup or stop and delete the scanner scan before deleting
+ * the task and its reports.
+ *
+ * @param[in]  task    Task to delete.
+ * @param[in]  report  Report associated with the scan.
+ *
+ * @return 1 if deletion is not requested, -2 if removed/trashed or already gone,
+ *         -3 if stopping scan activity or deleting the task failed.
+ */
+int
+handle_pending_openvasd_task_deletion (task_t task, report_t report)
+{
+  int ret = -2;
+  if (resource_with_id_exists ("task", task))
+    {
+      if (!openvasd_task_deleting (task_run_status (task)))
+        return 1;
+
+      int (*quiesce_scan) (task_t, report_t) = quiesce_direct_openvasd_scan;
+#if ENABLE_SCAN_CLUSTER
+      if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+        quiesce_scan = quiesce_scan_cluster_openvasd_scan;
+#endif
+      if (resource_with_id_exists ("report", report))
+        {
+          task_t report_owner;
+          if (report_task (report, &report_owner) || report_owner != task)
+            return -3;
+          /* Network requests precede the deletion transaction. The callback
+           * must preserve pending deletion flags, including on failure. */
+          if (quiesce_scan (task, report))
+            {
+              g_warning ("%s: unable to quiesce task %llu", __func__, task);
+              return -3;
+            }
+        }
+
+      task_t previous_task = current_scanner_task;
+      report_t previous_report = global_current_report;
+      current_scanner_task = task;
+      global_current_report = report;
+      ret = complete_openvasd_task_deletion (task, report);
+      current_scanner_task = previous_task;
+      global_current_report = previous_report;
+    }
+  if (ret == -2 && current_scanner_task == task)
+    {
+      current_scanner_task = 0;
+      global_current_report = 0;
+    }
   return ret;
 }
 

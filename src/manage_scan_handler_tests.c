@@ -257,9 +257,9 @@ Ensure (manage_scan_handler, queue_start_shares_discovery_and_handover)
             is_equal_to (scan_result == 0 ? 2 : scan_result));
           assert_that (start_calls, is_equal_to (1));
           assert_that (scan_calls, is_equal_to (0));
-          assert_that (discovery_calls, is_equal_to (1));
-          assert_that (saved_discovery,
-                       is_equal_to (mocked_discovery));
+          assert_that (discovery_calls, is_equal_to (scan_result == 0));
+          if (scan_result == 0)
+            assert_that (saved_discovery, is_equal_to (mocked_discovery));
         }
 }
 
