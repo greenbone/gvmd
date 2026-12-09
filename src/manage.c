@@ -7154,6 +7154,9 @@ quiesce_direct_openvasd_scan (task_t task, report_t report)
 /**
  * @brief Stop a direct or scan cluster openvasd task.
  *
+ * Continue local stop finalization even if scanner stop or deletion requests
+ * fail, returning the original stop result to the caller.
+ *
  * @param[in]  task  Task to stop.
  *
  * @return 0 if stopped or inactive, 1 if stop requested,
@@ -7307,14 +7310,15 @@ complete_openvasd_task_deletion (task_t task, report_t report)
 /**
  * @brief Stop scan activity and complete requested task deletion.
  *
- * Cancel cluster setup or stop and delete the scanner scan before deleting
- * the task and its reports.
+ * Attempt to cancel cluster setup or stop and delete the scanner scan before
+ * deleting the task and its reports. Log failures of these requests and
+ * continue task deletion.
  *
  * @param[in]  task    Task to delete.
  * @param[in]  report  Report associated with the scan.
  *
  * @return 1 if deletion is not requested, -2 if removed/trashed or already gone,
- *         -3 if stopping scan activity or deleting the task failed.
+ *         -3 if validation or task deletion failed.
  */
 int
 handle_pending_openvasd_task_deletion (task_t task, report_t report)
@@ -7338,10 +7342,8 @@ handle_pending_openvasd_task_deletion (task_t task, report_t report)
           /* Network requests precede the deletion transaction. The callback
            * must preserve pending deletion flags, including on failure. */
           if (quiesce_scan (task, report))
-            {
-              g_warning ("%s: unable to quiesce task %llu", __func__, task);
-              return -3;
-            }
+            g_warning ("%s: unable to quiesce task %llu; continuing deletion",
+                       __func__, task);
         }
 
       task_t previous_task = current_scanner_task;
