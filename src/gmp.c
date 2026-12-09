@@ -12115,8 +12115,8 @@ handle_get_alerts (gmp_parser_t *gmp_parser, GError **error)
             {
               const char *certificate = alert_data_iterator_data (&data);
               time_t activation_time, expiration_time;
-              gchar *md5_fingerprint, *sha256_fingerprint;
-              gchar *subject, *issuer, *serial;
+              gchar *md5_fingerprint = NULL, *sha256_fingerprint = NULL;
+              gchar *subject = NULL, *issuer = NULL, *serial = NULL;
 
               if (certificate && strcmp (certificate, "")
                   && get_certificate_info ((gchar*)certificate,
