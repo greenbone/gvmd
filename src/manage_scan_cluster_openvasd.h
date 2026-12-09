@@ -24,6 +24,8 @@ int handle_scan_cluster_openvasd_scan (task_t, report_t, const char *, time_t);
 
 int handle_scan_cluster_openvasd_scan_end (task_t, int, gboolean);
 
+int quiesce_scan_cluster_openvasd_scan (task_t, report_t);
+
 int stop_scan_cluster_openvasd_scan (task_t, report_t);
 #endif /* ENABLE_SCAN_CLUSTER */
 

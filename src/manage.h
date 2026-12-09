@@ -889,6 +889,9 @@ request_delete_task (task_t*);
 int
 delete_task (task_t, int);
 
+int
+handle_pending_openvasd_task_deletion (task_t, report_t);
+
 void
 append_to_task_comment (task_t, const char*, int);
 

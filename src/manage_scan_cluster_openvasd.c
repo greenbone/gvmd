@@ -42,12 +42,28 @@ finish_scan_cluster_openvasd_scan (task_t task, report_t report,
 }
 
 /**
+ * @brief Check whether a task status requests deletion.
+ *
+ * @param[in]  status  Task status.
+ *
+ * @return TRUE for normal or ultimate deletion requested/waiting.
+ */
+static gboolean
+scan_cluster_openvasd_deleting (task_status_t status)
+{
+  return status == TASK_STATUS_DELETE_REQUESTED
+         || status == TASK_STATUS_DELETE_WAITING
+         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+}
+
+/**
  * @brief Check lifecycle state before advancing a scan.
  *
  * @param[in]  task    Task to check.
  * @param[in]  report  Report associated with the scan.
  *
- * @return 0 if active, 1 if already done, -2 if stopped or marked for deletion,
+ * @return 0 if active, 1 if already done, -2 if stopped or deleted,
  *         -3 if inactive or on error.
  */
 static int
@@ -55,17 +71,16 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
 {
   /* TODO: Protect these existence/status reads and subsequent writes with the
    * shared lifecycle locks; deletion can still race separate accessor calls. */
-  if (!resource_with_id_exists ("task", task)
-      || !resource_with_id_exists ("report", report))
+  if (!resource_with_id_exists ("task", task))
     return -3;
 
   task_status_t task_status = task_run_status (task), report_status;
 
-  if (task_status == TASK_STATUS_DELETE_REQUESTED
-      || task_status == TASK_STATUS_DELETE_WAITING
-      || task_status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-      || task_status == TASK_STATUS_DELETE_ULTIMATE_WAITING)
-    return -2;
+  if (scan_cluster_openvasd_deleting (task_status))
+    return handle_pending_openvasd_task_deletion (task, report);
+
+  if (!resource_with_id_exists ("report", report))
+    return -3;
 
   if (report_scan_run_status (report, &report_status))
     return -3;
@@ -101,7 +116,7 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
  * @param[in]  task    Task to check before and after the wait.
  * @param[in]  report  Report associated with the scan.
  *
- * @return 0 if active, 1 if already done, -2 if stopped or marked for deletion,
+ * @return 0 if active, 1 if already done, -2 if stopped or deleted,
  *         -3 if inactive or on error.
  */
 static int
@@ -135,7 +150,7 @@ wait_scan_cluster_openvasd_dummy_step (task_t task, report_t report)
  * @param[in]   wait_until_active  Whether to wait until the scan is active.
  * @param[out]  discovery_out      Discovery flag for the scan config.
  *
- * @return 0 if started, -2 if stopped or marked for deletion,
+ * @return 0 if started, -2 if stopped or deleted,
  *         -3 if inactive or on error.
  */
 int
@@ -179,7 +194,7 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
  *                        than the maximum active count, or 0 to run to the end.
  *
  * @return 0 if finished and ready for report processing,
- *         2 if yielded while running, -2 if stopped or marked for deletion,
+ *         2 if yielded while running, -2 if stopped or deleted,
  *         -3 if inactive or on error.
  */
 int
@@ -237,6 +252,27 @@ handle_scan_cluster_openvasd_scan_end (task_t task, int handle_progress_rc,
   global_current_report = 0;
   current_scanner_task = 0;
   return handle_progress_rc;
+}
+
+/**
+ * @brief Cancel setup or stop and delete the scanner scan before task deletion.
+ *
+ * Preserve the task's pending deletion status and leave instance release to
+ * periodic cleanup.
+ *
+ * @param[in]  task    Task being deleted.
+ * @param[in]  report  Report associated with the scan.
+ *
+ * @return 0 if scan activity is stopped, -1 on failure.
+ */
+int
+quiesce_scan_cluster_openvasd_scan (task_t task, report_t report)
+{
+  /* Dummy scans have no remote work to cancel. Real handling will cancel setup
+   * or stop the assigned scanner here, leaving instance release to cleanup. */
+  (void) task;
+  (void) report;
+  return 0;
 }
 
 /**

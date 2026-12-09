@@ -525,7 +525,8 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
  * @param[out] discovery_out  Discovery flag for scan config.
  *
  * @return 0 scan finished or start submitted without waiting,
- *         2 scan queued or running after waiting, -1 if error.
+ *         2 scan queued or running after waiting, -2 if deleted,
+ *         -3 if deletion failed, -1 for other errors.
  */
 int
 handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
@@ -535,23 +536,32 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
   char *error = NULL;
   int rc;
 
+  rc = handle_pending_openvasd_task_deletion (task, global_current_report);
+  if (rc != 1)
+    return rc;
+
   rc = launch_openvasd_openvas_task (task, target, scan_id, start_from, &error,
                                      discovery_out);
   if (rc < 0)
     {
-      result_t result;
-
       g_warning ("openvasd start_scan %s: %s", scan_id, error);
-      result = make_osp_result (task, "", "", "",
-                                threat_message_type ("Error"),
-                                error, "", "", QOD_DEFAULT, NULL, NULL);
+      result_t result = make_osp_result (task, "", "", "",
+                                          threat_message_type ("Error"),
+                                          error, "", "", QOD_DEFAULT, NULL, NULL);
       report_add_result (global_current_report, result);
+    }
+  g_free (error);
+
+  int deletion = handle_pending_openvasd_task_deletion (task,
+                                                      global_current_report);
+  if (deletion != 1)
+    return deletion;
+  if (rc < 0)
+    {
       set_task_run_status (task, TASK_STATUS_DONE);
       set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
       set_task_end_time_epoch (task, time (NULL));
       set_scan_end_time_epoch (global_current_report, time (NULL));
-
-      g_free (error);
 
       return -1;
     }
@@ -580,6 +590,12 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
         {
           int run_status, sem_op_ret;
 
+          deletion = handle_pending_openvasd_task_deletion (task, report);
+          if (deletion != 1)
+            {
+              rc = deletion;
+              break;
+            }
           run_status = task_run_status (task);
           if (run_status == TASK_STATUS_STOPPED
               || run_status == TASK_STATUS_STOP_REQUESTED)
@@ -613,6 +629,13 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
               break;
             }
 
+          deletion = handle_pending_openvasd_task_deletion (task, report);
+          if (deletion != 1)
+            {
+              rc = deletion;
+              break;
+            }
+
           // Exit loop on error or if scan finished
           if (rc <= 0)
             break;
@@ -628,7 +651,7 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
   else
     rc = 0;
 
-  return rc < 0 ? -1 : rc;
+  return deletion != 1 ? deletion : (rc < 0 ? -1 : rc);
 }
 
 /**
@@ -652,6 +675,10 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
   http_scanner_connector_t connector;
   http_scanner_resp_t response = NULL;
   int rc;
+
+  int deletion = handle_pending_openvasd_task_deletion (task, report);
+  if (deletion != 1)
+    return deletion;
 
   scanner = task_scanner (task);
   connector = http_scanner_connect (scanner, scan_id);
@@ -681,6 +708,12 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
     {
       int run_status, sem_op_ret;
 
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != 1)
+        {
+          rc = deletion;
+          break;
+        }
       run_status = task_run_status (task);
       if (run_status == TASK_STATUS_STOPPED
           || run_status == TASK_STATUS_STOP_REQUESTED)
@@ -714,6 +747,12 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
           break;
         }
 
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != 1)
+        {
+          rc = deletion;
+          break;
+        }
       if (rc <= 0)
         break;
 
@@ -739,14 +778,24 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
  * @brief Handle the end of an OpenVASD scan.
  *
  * @param[in]  task                 The task of the scan
- * @param[in]  handle_progress_rc   Return code from handle_openvasd_scan_start
+ * @param[in]  handle_progress_rc   Scan handling return code
  * @param[in]  discovery            Discovery flag for scan config.
  *
- * @return The given handle_openvasd_scan_start return code.
+ * @return The handling code, or deletion outcome if deletion is pending.
  */
 int
 handle_openvasd_scan_end (task_t task, int handle_progress_rc, gboolean discovery)
 {
+  if (global_current_report == 0)
+    return handle_progress_rc;
+  int deletion = handle_pending_openvasd_task_deletion (task,
+                                                      global_current_report);
+  if (deletion != 1)
+    {
+      current_scanner_task = 0;
+      global_current_report = 0;
+      return deletion;
+    }
   if (handle_progress_rc == 0)
    {
       set_task_run_status (task, TASK_STATUS_PROCESSING);

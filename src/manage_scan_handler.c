@@ -124,7 +124,8 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report,
           int rc = start_scan (task, target, scan_id, start_from,
                                TRUE, &discovery_scan);
           /* Set discovery flag to the report */
-          report_set_discovery (report, discovery_scan);
+          if (rc == 0 || rc == 2)
+            report_set_discovery (report, discovery_scan);
           return (rc == 0) ? 2 : rc;
         }
       default:

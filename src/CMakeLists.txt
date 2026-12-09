@@ -645,7 +645,7 @@ set_target_properties(
   manage-test
   PROPERTIES
     LINK_FLAGS
-      "-Wl,-wrap,run_osp_scan_get_report,-wrap,find_resource_no_acl,-wrap,scan_queue_add,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,task_running_report,-wrap,task_target,-wrap,fork,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,report_uuid,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free,-wrap,init_sentry,-wrap,gvm_close_sentry,-wrap,reinit_manage_process,-wrap,manage_session_init,-wrap,exit,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,handle_openvasd_scan_end,-wrap,make_result,-wrap,report_add_result"
+      "-Wl,-wrap,run_osp_scan_get_report,-wrap,find_resource_no_acl,-wrap,scan_queue_add,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,task_running_report,-wrap,task_target,-wrap,fork,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,report_uuid,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free,-wrap,init_sentry,-wrap,gvm_close_sentry,-wrap,reinit_manage_process,-wrap,manage_session_init,-wrap,exit,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,handle_openvasd_scan_end,-wrap,make_result,-wrap,report_add_result,-wrap,resource_with_id_exists"
 )
 if(ENABLE_SCAN_CLUSTER)
   set_property(
@@ -805,7 +805,7 @@ if(ENABLE_SCAN_CLUSTER)
     manage-scan-cluster-openvasd-test
     PROPERTIES
       LINK_FLAGS
-        "-Wl,-wrap,resource_with_id_exists,-wrap,task_run_status,-wrap,report_scan_run_status,-wrap,task_running_report,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,set_task_start_time_epoch,-wrap,set_scan_start_time_epoch,-wrap,set_task_end_time,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,set_report_slave_progress,-wrap,update_report_modification_time,-wrap,report_progress,-wrap,gvm_sleep,-wrap,scan_queue_length,-wrap,get_max_active_scan_handlers,-wrap,handle_openvasd_scan_end"
+        "-Wl,-wrap,resource_with_id_exists,-wrap,task_run_status,-wrap,report_scan_run_status,-wrap,task_running_report,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,set_task_start_time_epoch,-wrap,set_scan_start_time_epoch,-wrap,set_task_end_time,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,set_report_slave_progress,-wrap,update_report_modification_time,-wrap,report_progress,-wrap,gvm_sleep,-wrap,scan_queue_length,-wrap,get_max_active_scan_handlers,-wrap,handle_openvasd_scan_end,-wrap,sql_begin_immediate,-wrap,sql_commit,-wrap,sql_rollback,-wrap,sql,-wrap,sql_int,-wrap,sql_table_lock_wait,-wrap,report_task,-wrap,delete_task,-wrap,task_scanner,-wrap,scanner_type,-wrap,report_uuid,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free"
   )
 endif()
 
