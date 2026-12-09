@@ -105,6 +105,7 @@ __wrap_sql (const char *format, ...)
   va_end (args);
   assert_that (transaction_open, is_true);
   assert_that (statement, contains_string ("FOR UPDATE"));
+  assert_that (lock_calls > 0 && lock_result > 0, is_true);
   g_ptr_array_add (deletion_locks, statement);
 }
 
@@ -122,6 +123,7 @@ __wrap_sql_table_lock_wait (const char *table, int timeout)
   assert_that (transaction_open, is_true);
   assert_that (table, is_equal_to_string ("reports"));
   assert_that (timeout, is_equal_to (LOCK_TIMEOUT));
+  assert_that (deletion_locks->len, is_equal_to (0));
   lock_calls++;
   return lock_result;
 }
@@ -659,6 +661,7 @@ Ensure (manage_scan_cluster_openvasd, deletion_lock_failure_does_not_change_scan
                                                 TEST_SCAN_ID, 1),
                is_equal_to (-3));
   assert_that (lock_calls, is_equal_to (2));
+  assert_that (deletion_locks->len, is_equal_to (0));
   assert_that (delete_calls, is_equal_to (0));
   assert_that (deletion_rollbacks, is_equal_to (1));
   assert_that (task_status, is_equal_to (TASK_STATUS_DELETE_REQUESTED));
