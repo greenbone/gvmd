@@ -23,6 +23,7 @@
 
 #include <stdio.h>
 #include "debug_utils.h"
+#include "gvmd_config.h"
 #include "ipc.h"
 #include "manage_osp.h"
 #include "manage_sql.h"
@@ -3462,13 +3463,25 @@ check_db_scanners ()
                SCANNER_UUID_DEFAULT) == 0)
     {
       /* Create default scanner */
-      sql ("INSERT INTO scanners"
-           " (uuid, owner, name, host, port, type, ca_pub, credential,"
-           "  creation_time, modification_time)"
-           " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
-           " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
-           OPENVAS_DEFAULT_SOCKET,
-           SCANNER_TYPE_OPENVAS);
+      if (strcmp (get_default_scanner_type (), "openvasd") == 0)
+        {
+          sql ("INSERT INTO scanners"
+               " (uuid, owner, name, host, port, type, ca_pub, credential,"
+               "  creation_time, modification_time)"
+               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+               " 'localhost', 3000, %d, NULL, NULL, m_now (), m_now ());",
+               SCANNER_TYPE_OPENVASD);
+        }
+      else
+        {
+          sql ("INSERT INTO scanners"
+               " (uuid, owner, name, host, port, type, ca_pub, credential,"
+               "  creation_time, modification_time)"
+               " VALUES ('" SCANNER_UUID_DEFAULT "', NULL, 'OpenVAS Default',"
+               " '%s', 0, %d, NULL, NULL, m_now (), m_now ());",
+               OPENVAS_DEFAULT_SOCKET,
+               SCANNER_TYPE_OPENVAS);
+        }
     }
   else if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER)
            && get_scanner_type_by_uuid (SCANNER_UUID_DEFAULT)
@@ -19142,20 +19155,16 @@ manage_task_remove_file (const gchar *task_id, const char *name)
   else if (task == 0)
     return 1;
 
-  if (sql_int ("SELECT count(*) FROM task_files"
-               " WHERE task = %llu AND name = '%s';",
-               task))
-    {
-      gchar* quoted_name = sql_quote (name);
-      sql ("DELETE FROM task_files WHERE task = %llu AND name = '%s';",
-           task,
-           quoted_name);
-      sql ("UPDATE tasks SET modification_time = m_now () WHERE id = %llu;",
-           task);
-      g_free (quoted_name);
-      return 0;
-    }
-  return -1;
+  if (sql_int_ps ("SELECT count(*) FROM task_files"
+                  " WHERE task = $1 AND name = $2;",
+                  SQL_RESOURCE_PARAM (task), SQL_STR_PARAM (name), NULL) == 0)
+    return -1;
+
+  sql_ps ("DELETE FROM task_files WHERE task = $1 AND name = $2;",
+          SQL_RESOURCE_PARAM (task), SQL_STR_PARAM (name), NULL);
+  sql_ps ("UPDATE tasks SET modification_time = m_now () WHERE id = $1;",
+          SQL_RESOURCE_PARAM (task), NULL);
+  return 0;
 }
 
 /**

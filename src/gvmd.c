@@ -3785,6 +3785,14 @@ gvmd (int argc, char** argv, char *env[])
   /* Initialize runtime flags */
   runtime_flags_init ();
 
+  if (strcmp (get_default_scanner_type (), "openvasd") == 0
+      && !feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+    {
+      g_critical ("default_scanner_type = openvasd requires the OpenVASD"
+                  " runtime feature to be enabled");
+      exit (EXIT_FAILURE);
+    }
+
 #if ENABLE_AD_INTEGRATION
   /* Validate AD policy regardless of the runtime feature flag. */
   load_active_directory_config ();

@@ -38,7 +38,7 @@ If a line is missing, gvmd does not apply a value from the config file.
 ## Complete Feature Flag Table
 
 | Feature                             | **Build-Time Flag** (decides if feature exists in binary) | **Runtime Environment Variable**           | **Config File Key** (inside `[features]`) |
-|-------------------------------------|-----------------------------------------------------------|--------------------------------------------|-------------------------------------------|
+| ----------------------------------- | --------------------------------------------------------- | ------------------------------------------ | ----------------------------------------- |
 | Agents                              | `ENABLE_AGENTS`                                           | `GVMD_ENABLE_AGENTS`                       | `enable_agents`                           |
 | Container Scanning                  | `ENABLE_CONTAINER_SCANNING`                               | `GVMD_ENABLE_CONTAINER_SCANNING`           | `enable_container_scanning`               |
 | OpenVASd Integration                | Always exists in binary                                   | `GVMD_ENABLE_OPENVASD`                     | `enable_openvasd`                         |
@@ -53,8 +53,14 @@ If a line is missing, gvmd does not apply a value from the config file.
 ---
 
 OpenVASD support is always compiled in. Its runtime flag controls availability,
-not the default scanner type. Fresh databases use the OSP scanner at the default
-socket. Feed operations use the configured default scanner type.
+not the default scanner type.
+
+The `[scanner] default_scanner_type` setting selects `osp` (the default) or
+`openvasd` when gvmd initializes the system for the first time and creates the
+default scanner. Changing it later does not change an existing default scanner.
+`GVMD_DEFAULT_SCANNER_TYPE` overrides the config file. To use `openvasd`, also
+enable its runtime feature with `GVMD_ENABLE_OPENVASD=1` or
+`[features] enable_openvasd = true`.
 
 ## Accepted Runtime Values
 
