@@ -234,30 +234,31 @@ generation_error:
  * @param[out] pair_ret  Token pair, or NULL on failure.
  *                      Free with auth_token_pair_free.
  *
- * @return 0 success, -1 error.
+ * @return Session creation result.
  */
-int
+token_session_result_t
 generate_auth_token_pair (user_t owner, auth_token_pair_t *pair_ret)
 {
   auth_token_pair_t pair;
   gchar *owner_uuid, *session_id;
   refresh_token_t token_id;
+  token_session_result_t ret;
 
   if (pair_ret)
     *pair_ret = NULL;
 
-  g_return_val_if_fail (owner > 0, -1);
-  g_return_val_if_fail (pair_ret, -1);
+  g_return_val_if_fail (owner > 0, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (pair_ret, TOKEN_SESSION_ERROR);
 
   if (!feature_enabled (FEATURE_ID_JWT_AUTH))
     {
       g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
-      return -1;
+      return TOKEN_SESSION_ERROR;
     }
 
   owner_uuid = user_uuid (owner);
   if (owner_uuid == NULL)
-    return -1;
+    return TOKEN_SESSION_ERROR;
 
   pair = auth_token_pair_new ();
   if (generate_jwt_for_user (owner_uuid, &pair->access_token)
@@ -265,34 +266,35 @@ generate_auth_token_pair (user_t owner, auth_token_pair_t *pair_ret)
     {
       g_free (owner_uuid);
       auth_token_pair_free (pair);
-      return -1;
+      return TOKEN_SESSION_ERROR;
     }
   g_free (owner_uuid);
 
   if (generate_refresh_token (&pair->refresh_token))
     {
       auth_token_pair_free (pair);
-      return -1;
+      return TOKEN_SESSION_ERROR;
     }
 
   session_id = gvm_uuid_make ();
   if (session_id == NULL)
     {
       auth_token_pair_free (pair);
-      return -1;
+      return TOKEN_SESSION_ERROR;
     }
 
-  if (store_refresh_token (owner, session_id, pair->refresh_token, &token_id,
-                           &pair->refresh_token_expiration_time))
+  ret = store_refresh_token (owner, session_id, pair->refresh_token, &token_id,
+                             &pair->refresh_token_expiration_time);
+  if (ret != TOKEN_SESSION_OK)
     {
       g_free (session_id);
       auth_token_pair_free (pair);
-      return -1;
+      return ret;
     }
   g_free (session_id);
 
   *pair_ret = pair;
-  return 0;
+  return TOKEN_SESSION_OK;
 }
 
 /**
@@ -356,7 +358,7 @@ hash_refresh_token (const gchar *token)
 }
 
 /**
- * @brief Store a refresh token with the configured lifetime.
+ * @brief Store a new login's refresh token with the configured lifetime and limit.
  *
  * @param[in]  owner       User row ID.
  * @param[in]  session_id  Identifier shared by tokens from one login.
@@ -365,38 +367,38 @@ hash_refresh_token (const gchar *token)
  * @param[out] expiration_time  Stored expiration as Unix seconds, or zero
  *                             on failure.
  *
- * @return 0 success, -1 error.
+ * @return Session creation result.
  */
-int
+token_session_result_t
 store_refresh_token (user_t owner, const gchar *session_id, const gchar *token,
                      refresh_token_t *token_id, time_t *expiration_time)
 {
   gchar *token_hash;
   time_t now, expiration;
-  int ret;
+  token_session_result_t ret;
 
   if (token_id)
     *token_id = 0;
   if (expiration_time)
     *expiration_time = 0;
 
-  g_return_val_if_fail (owner > 0, -1);
-  g_return_val_if_fail (session_id && *session_id, -1);
-  g_return_val_if_fail (token && *token, -1);
-  g_return_val_if_fail (token_id, -1);
-  g_return_val_if_fail (expiration_time, -1);
+  g_return_val_if_fail (owner > 0, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (session_id && *session_id, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (token && *token, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (token_id, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (expiration_time, TOKEN_SESSION_ERROR);
 
   now = time (NULL);
   expiration = now + get_refresh_token_duration ();
 
   token_hash = hash_refresh_token (token);
   if (token_hash == NULL)
-    return -1;
+    return TOKEN_SESSION_ERROR;
 
-  ret =
-    create_refresh_token (owner, session_id, token_hash, expiration, token_id);
+  ret = create_refresh_token_session (owner, session_id, token_hash, expiration,
+                                      get_jwt_session_limit (), token_id);
   g_free (token_hash);
-  if (ret == 0)
+  if (ret == TOKEN_SESSION_OK)
     *expiration_time = expiration;
   return ret;
 }

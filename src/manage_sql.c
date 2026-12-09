@@ -5422,6 +5422,7 @@ authenticate_any_method (const gchar *username, const gchar *password,
  * @return 0 authentication success, 1 authentication failure,
  *         2 token auth unavailable (disabled or error),
  *         3 verified access token expired,
+ *         4 JWT session limit reached,
  *         99 permission denied, -1 error.
  */
 int
@@ -5578,15 +5579,20 @@ authenticate (credentials_t* credentials)
 #if ENABLE_JWT_AUTH
       user_t owner = 0;
       auth_token_pair_t pair = NULL;
+      token_session_result_t token_ret;
 
-      if (sql_int64_ps (&owner,
-                        "SELECT id FROM users WHERE uuid = $1;",
-                        SQL_STR_PARAM (credentials->uuid), NULL)
-          || generate_auth_token_pair (owner, &pair))
+      if (find_resource_no_acl ("user", credentials->uuid, &owner) || owner == 0)
         {
           g_clear_pointer (&credentials->uuid, g_free);
           g_clear_pointer (&credentials->role, g_free);
           return 2;
+        }
+      token_ret = generate_auth_token_pair (owner, &pair);
+      if (token_ret != TOKEN_SESSION_OK)
+        {
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
+          return token_ret == TOKEN_SESSION_LIMIT_REACHED ? 4 : 2;
         }
       g_free (credentials->jwt);
       g_free (credentials->refresh_token);

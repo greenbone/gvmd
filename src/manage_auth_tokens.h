@@ -44,6 +44,16 @@ typedef enum
   TOKEN_ROTATION_REUSED = 2,
 } token_rotation_result_t;
 
+/**
+ * @brief Result of creating an authentication token session.
+ */
+typedef enum
+{
+  TOKEN_SESSION_ERROR = -1,
+  TOKEN_SESSION_OK = 0,
+  TOKEN_SESSION_LIMIT_REACHED = 1,
+} token_session_result_t;
+
 #if ENABLE_JWT_AUTH
 
 int
@@ -52,7 +62,7 @@ logout_tokens (const gchar *, const gchar *);
 token_rotation_result_t
 rotate_tokens (const gchar *, const gchar *, auth_token_pair_t *);
 
-int
+token_session_result_t
 generate_auth_token_pair (user_t, auth_token_pair_t *);
 
 int
@@ -61,7 +71,7 @@ generate_refresh_token (gchar **);
 gchar *
 hash_refresh_token (const gchar *);
 
-int
+token_session_result_t
 store_refresh_token (user_t, const gchar *, const gchar *, refresh_token_t *,
                      time_t *);
 

@@ -13,6 +13,10 @@
 
 #include "manage_auth_tokens.h"
 
+token_session_result_t
+create_refresh_token_session (user_t, const gchar *, const gchar *, time_t, int,
+                              refresh_token_t *);
+
 int
 revoke_refresh_token (const gchar *, const gchar *);
 

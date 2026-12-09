@@ -157,6 +157,71 @@ create_refresh_token (user_t owner, const gchar *session_id,
 }
 
 /**
+ * @brief Create a login session subject to the per-user session limit.
+ *
+ * @param[in]  owner            User row ID.
+ * @param[in]  session_id       Identifier for the new login.
+ * @param[in]  token_hash       Hash of the refresh token.
+ * @param[in]  expiration_time  Expiration as Unix seconds.
+ * @param[in]  limit            Maximum active sessions, or zero for unlimited.
+ * @param[out] token_id         New token row ID, or zero on failure.
+ *
+ * @return Session creation result.
+ */
+token_session_result_t
+create_refresh_token_session (user_t owner, const gchar *session_id,
+                              const gchar *token_hash, time_t expiration_time,
+                              int limit, refresh_token_t *token_id)
+{
+  user_t locked_owner;
+  long long int count;
+  refresh_token_t new_token_id;
+
+  g_return_val_if_fail (token_id, TOKEN_SESSION_ERROR);
+  *token_id = 0;
+  g_return_val_if_fail (owner > 0, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (session_id && *session_id, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (token_hash && *token_hash, TOKEN_SESSION_ERROR);
+  g_return_val_if_fail (limit >= 0, TOKEN_SESSION_ERROR);
+
+  sql_begin_immediate ();
+  if (sql_int64_ps (&locked_owner,
+                    "SELECT id FROM users WHERE id = $1 FOR UPDATE;",
+                    SQL_RESOURCE_PARAM (owner), NULL))
+    goto rollback;
+
+  if (limit)
+    {
+      if (sql_int64_ps (
+            &count,
+            "SELECT count (DISTINCT session_id) FROM refresh_tokens"
+            " WHERE owner = $1 AND consumption_time IS NULL"
+            " AND revocation_time IS NULL AND expiration_time > m_now ();",
+            SQL_RESOURCE_PARAM (owner), NULL))
+        goto rollback;
+      if (count >= limit)
+        {
+          sql_rollback ();
+          return TOKEN_SESSION_LIMIT_REACHED;
+        }
+    }
+
+  if (create_refresh_token (owner, session_id, token_hash, expiration_time,
+                            &new_token_id))
+    goto rollback;
+
+  if (sql_commit_error ())
+    goto rollback;
+
+  *token_id = new_token_id;
+  return TOKEN_SESSION_OK;
+
+rollback:
+  sql_rollback ();
+  return TOKEN_SESSION_ERROR;
+}
+
+/**
  * @brief Find a refresh token, including consumed, revoked or expired tokens.
  *
  * @param[in]  owner       User row ID.
