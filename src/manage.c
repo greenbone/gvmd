@@ -7230,6 +7230,21 @@ static int
 complete_openvasd_task_deletion (task_t task, report_t report)
 {
   sql_begin_immediate ();
+  /* Match existing task deletion: reports table, task row, then report row.
+   * Take the table lock before holding any task row while waiting for it.
+   * No network work occurs here. */
+  int retries = get_max_table_lock_retries ();
+  int locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  while (locked == 0 && retries-- > 0)
+    locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  if (locked <= 0)
+    {
+      sql_rollback ();
+      g_warning ("%s: reports table locked while deleting task %llu",
+                 __func__, task);
+      return -3;
+    }
+
   sql ("SELECT id FROM tasks WHERE id = %llu FOR UPDATE;", task);
   if (!resource_with_id_exists ("task", task))
     {
@@ -7258,20 +7273,6 @@ complete_openvasd_task_deletion (task_t task, report_t report)
       return -3;
     }
 
-  /* Match the report-table locking used by existing task deletion, taking the
-   * task row first and the report row afterward. No network work occurs here. */
-  int retries = get_max_table_lock_retries ();
-  int locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
-  while (locked == 0 && retries-- > 0)
-    locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
-  if (locked <= 0)
-    {
-      sql_rollback ();
-      g_warning ("%s: reports table locked while deleting task %llu",
-                 __func__, task);
-      return -3;
-    }
-
   if (resource_with_id_exists ("report", report))
     {
       task_t report_owner;
@@ -7296,7 +7297,7 @@ complete_openvasd_task_deletion (task_t task, report_t report)
   /* Stopped reports can be removed by ultimate deletion. Keep this transition
    * in the deletion transaction so failure restores the pending request.
    * TODO: Coordinate run_openvasd_task()/request_delete_task_uuid() state checks
-   * with these locks and align delete_task_lock()'s reports-before-task order. */
+   * with these locks. */
   if (delete_task (task, ultimate))
     {
       sql_rollback ();
