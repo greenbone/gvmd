@@ -991,6 +991,9 @@ int
 stop_task (const char *);
 
 int
+stop_task_internal (task_t);
+
+int
 resume_task (const char *, char **);
 
 int

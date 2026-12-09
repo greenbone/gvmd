@@ -210,9 +210,6 @@ extern int authenticate_allow_all;
 
 int delete_reports (task_t);
 
-int
-stop_task_internal (task_t);
-
 
 /* Static headers. */
 
