@@ -303,7 +303,11 @@ if(ENABLE_AD_INTEGRATION)
 endif()
 
 if(ENABLE_SCAN_CLUSTER)
-  list(APPEND ALL_MANAGE_SRC manage_scan_cluster.c)
+  list(
+    APPEND ALL_MANAGE_SRC
+    manage_scan_cluster.c
+    manage_scan_cluster_openvasd.c
+  )
 endif()
 
 set(
@@ -637,6 +641,37 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+set_target_properties(
+  manage-test
+  PROPERTIES
+    LINK_FLAGS
+      "-Wl,-wrap,run_osp_scan_get_report,-wrap,find_resource_no_acl,-wrap,scan_queue_add,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,task_running_report,-wrap,task_target,-wrap,fork,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,report_uuid,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free,-wrap,init_sentry,-wrap,gvm_close_sentry,-wrap,reinit_manage_process,-wrap,manage_session_init,-wrap,exit,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,handle_openvasd_scan_end,-wrap,make_result,-wrap,report_add_result"
+)
+if(ENABLE_SCAN_CLUSTER)
+  set_property(
+    TARGET manage-test
+    APPEND_STRING
+    PROPERTY
+      LINK_FLAGS
+        " -Wl,-wrap,handle_scan_cluster_openvasd_scan_start,-wrap,handle_scan_cluster_openvasd_scan,-wrap,handle_scan_cluster_openvasd_scan_end"
+  )
+endif()
+add_unit_test(manage-scan-handler "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+set_target_properties(
+  manage-scan-handler-test
+  PROPERTIES
+    LINK_FLAGS
+      "-Wl,-wrap,user_uuid,-wrap,user_name,-wrap,manage_session_init,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,task_target,-wrap,get_scan_handler_active_time,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,report_set_discovery,-wrap,scan_queue_remove,-wrap,scan_queue_move_to_end,-wrap,task_preference_value,-wrap,report_set_processing_required"
+)
+if(ENABLE_SCAN_CLUSTER)
+  set_property(
+    TARGET manage-scan-handler-test
+    APPEND_STRING
+    PROPERTY
+      LINK_FLAGS
+        " -Wl,-wrap,handle_scan_cluster_openvasd_scan_start,-wrap,handle_scan_cluster_openvasd_scan"
+  )
+endif()
 
 add_unit_test(manage-alerts "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 
@@ -765,6 +800,13 @@ add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  add_unit_test(manage-scan-cluster-openvasd "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  set_target_properties(
+    manage-scan-cluster-openvasd-test
+    PROPERTIES
+      LINK_FLAGS
+        "-Wl,-wrap,resource_with_id_exists,-wrap,task_run_status,-wrap,report_scan_run_status,-wrap,task_running_report,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,set_task_start_time_epoch,-wrap,set_scan_start_time_epoch,-wrap,set_task_end_time,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,set_report_slave_progress,-wrap,update_report_modification_time,-wrap,report_progress,-wrap,gvm_sleep,-wrap,scan_queue_length,-wrap,get_max_active_scan_handlers,-wrap,handle_openvasd_scan_end"
+  )
 endif()
 
 if(ENABLE_AGENTS)
