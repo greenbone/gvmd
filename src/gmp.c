@@ -22022,24 +22022,24 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
             switch (request_delete_task_uuid (delete_task_data->task_id,
                                               delete_task_data->ultimate))
               {
-                case 0:    /* Deleted. */
+                case DELETE_TASK_OK_DELETED:    /* Deleted. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK ("delete_task"));
                   log_event ("task", "Task", delete_task_data->task_id,
                              "deleted");
                   break;
-                case 1:    /* Delete requested. */
+                case DELETE_TASK_OK_REQUESTED:    /* Delete requested. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK_REQUESTED ("delete_task"));
                   log_event ("task", "Task", delete_task_data->task_id,
                              "requested for delete");
                   break;
-                case 2:    /* Hidden task. */
+                case DELETE_TASK_HIDDEN:    /* Hidden task. */
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("delete_task",
                                       "Attempt to delete a hidden task"));
                   log_event_fail ("task", "Task", delete_task_data->task_id,
                                   "deleted");
                   break;
-                case 3:  /* Failed to find task. */
+                case DELETE_TASK_NOT_FOUND:  /* Failed to find task. */
                   if (send_find_error_to_client
                        ("delete_task", "task", delete_task_data->task_id,
                         gmp_parser))
@@ -22048,7 +22048,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                       return;
                     }
                   break;
-                case 4:
+                case DELETE_TASK_REPORTS_BUSY:
                   SENDF_TO_CLIENT_OR_FAIL(
                     "<delete_task_response"
                     " status=\"%s\""
@@ -22058,7 +22058,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   log_event_fail ("task", "Task", delete_task_data->task_id,
                                   "deleted");
                   break;
-                case 99:
+                case DELETE_TASK_PERMISSION_DENIED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("delete_task",
                                       "Permission denied"));
@@ -22067,13 +22067,12 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   break;
                 default:   /* Programming error. */
                   assert (0);
-                case -1:
+                case DELETE_TASK_INTERNAL_ERROR:
                   /* Some other error occurred. */
                   /** @todo Should respond with internal error. */
                   g_debug ("delete_task failed");
                   abort ();
                   break;
-
               }
           }
         else

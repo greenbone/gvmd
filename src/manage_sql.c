@@ -18504,7 +18504,8 @@ copy_task (const char* name, const char* comment, const char *task_id,
 /**
  * @brief Complete deletion of a task.
  *
- * This sets up a transaction around the delete.
+ * This sets up a transaction around the delete. Its hidden/busy results differ
+ * from the public deletion-request enum.
  *
  * @param[in]  task      The task.
  * @param[in]  ultimate  Whether to remove entirely, or to trashcan.
@@ -18615,7 +18616,7 @@ request_delete_task (task_t* task_pointer)
  * @return 0 deleted, 1 delete requested, 2 task is hidden, 3 failed to find
  *         task, 4 reports table locked, 99 permission denied, -1 error.
  */
-int
+delete_task_return_t
 request_delete_task_uuid (const char *task_id, int ultimate)
 {
   task_t task = 0;
@@ -18635,13 +18636,13 @@ request_delete_task_uuid (const char *task_id, int ultimate)
   if (acl_user_may ("delete_task") == 0)
     {
       sql_rollback ();
-      return 99;
+      return DELETE_TASK_PERMISSION_DENIED;
     }
 
   if (find_task_with_permission (task_id, &task, "delete_task"))
     {
       sql_rollback ();
-      return -1;
+      return DELETE_TASK_INTERNAL_ERROR;
     }
 
   if (task == 0)
@@ -18649,24 +18650,24 @@ request_delete_task_uuid (const char *task_id, int ultimate)
       if (find_trash_task (task_id, &task))
         {
           sql_rollback ();
-          return -1;
+          return DELETE_TASK_INTERNAL_ERROR;
         }
       if (task == 0)
         {
           sql_rollback ();
-          return 3;
+          return DELETE_TASK_NOT_FOUND;
         }
       if (ultimate == 0)
         {
           /* It's already in the trashcan. */
           sql_commit ();
-          return 0;
+          return DELETE_TASK_OK_DELETED;
         }
 
       if (delete_reports (task))
         {
           sql_rollback ();
-          return -1;
+          return DELETE_TASK_INTERNAL_ERROR;
         }
 
       permissions_set_orphans ("task", task, LOCATION_TRASH);
@@ -18679,13 +18680,13 @@ request_delete_task_uuid (const char *task_id, int ultimate)
       sql ("DELETE FROM task_preferences WHERE task = %llu;", task);
       sql ("DELETE FROM tasks WHERE id = %llu;", task);
       sql_commit ();
-      return 0;
+      return DELETE_TASK_OK_DELETED;
     }
 
   if (current_credentials.uuid == NULL)
     {
       sql_rollback ();
-      return -1;
+      return DELETE_TASK_INTERNAL_ERROR;
     }
 
   switch (stop_task_internal (task))
@@ -18712,7 +18713,7 @@ request_delete_task_uuid (const char *task_id, int ultimate)
               if (lock_ret == 0)
                 {
                   sql_rollback ();
-                  return 4;
+                  return DELETE_TASK_REPORTS_BUSY;
                 }
             }
 
@@ -18721,7 +18722,7 @@ request_delete_task_uuid (const char *task_id, int ultimate)
             sql_rollback ();
           else
             sql_commit ();
-          return ret;
+          return ret == 0 ? DELETE_TASK_OK_DELETED : DELETE_TASK_INTERNAL_ERROR;
         }
       case STOP_TASK_OK_STOP_REQUESTED:    /* Stop requested. */
         if (ultimate)
@@ -18731,17 +18732,17 @@ request_delete_task_uuid (const char *task_id, int ultimate)
           set_task_run_status (task,
                                TASK_STATUS_DELETE_REQUESTED);
         sql_commit ();
-        return 1;
+        return DELETE_TASK_OK_REQUESTED;
       default:   /* Programming error. */
         assert (0);
       case STOP_TASK_INTERNAL_ERROR:   /* Error. */
         sql_rollback ();
-        return -1;
+        return DELETE_TASK_INTERNAL_ERROR;
         break;
     }
 
   sql_commit ();
-  return 0;
+  return DELETE_TASK_OK_DELETED;
 }
 
 /**
