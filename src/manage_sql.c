@@ -71,6 +71,7 @@
 #include "manage_acl.h"
 #include "manage_commands.h"
 #include "manage_authentication.h"
+#include "manage_auth_tokens.h"
 #include "manage_oci_image_targets.h"
 #include "manage_users.h"
 #include "lsc_user.h"
@@ -5413,52 +5414,6 @@ authenticate_any_method (const gchar *username, const gchar *password,
   return ret;
 }
 
-#if ENABLE_JWT_AUTH
-/**
- * @brief Generate a new JSON web token for the given username.
- *
- * @param[in]  username   Username to generate token for.
- * @param[out] token_ret  Return pointer for newly allocated token.
- *
- * @return 0 success, -1 error.
- */
-static int
-generate_jwt_for_user (const char *username, gchar **token_ret)
-{
-  gvm_jwt_generate_token_err_t generate_token_err
-    = GVM_JWT_GENERATE_TOKEN_ERR_INTERNAL_ERROR;
-
-  gvm_jwt_encode_secret_t secret;
-  char *token;
-
-  *token_ret = NULL;
-
-  secret = get_jwt_encode_secret ();
-  if (secret == NULL)
-    {
-      g_warning ("%s: No JWT encode secret set", __func__);
-      return -1;
-    }
-
-  token = gvm_jwt_generate_token (secret, username,
-                                  get_jwt_access_duration (),
-                                  &generate_token_err);
-
-  if (generate_token_err != GVM_JWT_GENERATE_TOKEN_ERR_OK)
-    {
-      g_warning ("%s: Error getting token: %s",
-                 __func__,
-                 gvm_jwt_generate_token_strerror (generate_token_err));
-      return -1;
-    }
-
-  // Duplicate string to ensure it can be freed with g_free.
-  *token_ret = token ? g_strdup (token) : NULL;
-  gvm_auth_str_free (token);
-  return 0;
-}
-#endif /* ENABLE_JWT_AUTH */
-
 /**
  * @brief Authenticate credentials.
  *
@@ -5466,15 +5421,25 @@ generate_jwt_for_user (const char *username, gchar **token_ret)
  *
  * @return 0 authentication success, 1 authentication failure,
  *         2 token auth unavailable (disabled or error),
+ *         3 verified access token expired,
+ *         4 JWT session limit reached,
  *         99 permission denied, -1 error.
  */
 int
 authenticate (credentials_t* credentials)
 {
+  if ((credentials->jwt || credentials->jwt_requested)
+      && !feature_enabled (FEATURE_ID_JWT_AUTH))
+  {
+    g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+    return 2;
+  }
+
   if (credentials->jwt)
     {
 #if ENABLE_JWT_AUTH
       const char *sub;
+      gboolean token_expired = FALSE;
       gvm_jwt_claims_t claims = NULL;
       gvm_jwt_validate_token_err_t validate_token_err
         = GVM_JWT_VALIDATE_TOKEN_ERR_INTERNAL_ERROR;
@@ -5492,8 +5457,15 @@ authenticate (credentials_t* credentials)
           case GVM_JWT_VALIDATE_TOKEN_ERR_OK:
             break;
           case GVM_JWT_VALIDATE_TOKEN_ERR_VALIDATION_FAILED:
-            g_debug ("%s: token validation failed", __func__);
-            return 1;
+            validate_token_err = gvm_jwt_validate_token_with_expiration (
+              decode_secret, credentials->jwt, &claims, FALSE);
+            if (validate_token_err != GVM_JWT_VALIDATE_TOKEN_ERR_OK)
+              {
+                g_debug ("%s: token validation failed", __func__);
+                return 1;
+              }
+            token_expired = TRUE;
+            break;
           default:
             g_warning ("%s: Error validating JWT: %s",
                       __func__,
@@ -5504,25 +5476,28 @@ authenticate (credentials_t* credentials)
       sub = gvm_jwt_claims_get_sub (claims);
       if (sub == NULL)
         {
-          g_debug ("%s: subject (username) missing in token claims", __func__);
+          g_debug ("%s: subject (user UUID) missing in token claims", __func__);
           gvm_jwt_claims_free (claims);
           return 1;
         }
 
-      credentials->username = g_strdup (sub);
+      credentials->uuid = g_strdup (sub);
       gvm_jwt_claims_free (claims);
 
-      credentials->uuid = sql_string_ps ("SELECT uuid FROM users"
-                                         " WHERE name = $1",
-                                         SQL_STR_PARAM (credentials->username),
-                                         NULL);
+      credentials->username = sql_string_ps ("SELECT name FROM users"
+                                             " WHERE uuid = $1",
+                                             SQL_STR_PARAM (credentials->uuid),
+                                             NULL);
 
-      if (credentials->uuid == NULL)
+      if (credentials->username == NULL)
         {
           g_debug ("%s: user '%s' not found",
-                     __func__, credentials->username);
+                     __func__, credentials->uuid);
           return 1;
         }
+
+      if (token_expired)
+        return 3;
 
 #else /* ENABLE_JWT_AUTH */
       return 2;
@@ -5602,16 +5577,30 @@ authenticate (credentials_t* credentials)
   if (credentials->jwt_requested)
     {
 #if ENABLE_JWT_AUTH
-      char *new_jwt = NULL;
-      if (generate_jwt_for_user (credentials->username, &new_jwt))
+      user_t owner = 0;
+      auth_token_pair_t pair = NULL;
+      token_session_result_t token_ret;
+
+      if (find_resource_no_acl ("user", credentials->uuid, &owner) || owner == 0)
         {
-          free (credentials->uuid);
-          credentials->uuid = NULL;
-          credentials->role = NULL;
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
           return 2;
         }
+      token_ret = generate_auth_token_pair (owner, &pair);
+      if (token_ret != TOKEN_SESSION_OK)
+        {
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
+          return token_ret == TOKEN_SESSION_LIMIT_REACHED ? 4 : 2;
+        }
       g_free (credentials->jwt);
-      credentials->jwt = new_jwt;
+      g_free (credentials->refresh_token);
+      credentials->jwt = pair->access_token;
+      credentials->refresh_token = pair->refresh_token;
+      credentials->refresh_token_expiration_time =
+        pair->refresh_token_expiration_time;
+      g_free (pair);
 #else /* ENABLE_JWT_AUTH */
       return 2;
 #endif /* ENABLE_JWT_AUTH */

@@ -45,7 +45,7 @@ If a line is missing, gvmd does not apply a value from the config file.
 | Credential Stores                   | `ENABLE_CREDENTIAL_STORES`                                | `GVMD_ENABLE_CREDENTIAL_STORES`            | `enable_credential_store`                 |
 | VT Metadata Feed                    | Always exists in binary                                   | `GVMD_ENABLE_VT_METADATA`                  | `enable_vt_metadata`                      |
 | Security Intelligence Report Export | `ENABLE_SECURITY_INTELLIGENCE_EXPORT`                     | `GVMD_ENABLE_SECURITY_INTELLIGENCE_EXPORT` | `enable_security_intelligence_export`     |
-| JSON web token authentication       | `ENABLE_JWT_AUTH`                                         | `GVMD_ENABLE_JWT_AUTH`                     | `enable_jwt_auth`                         |
+| JWT authentication and refresh tokens | `ENABLE_JWT_AUTH`                                       | `GVMD_ENABLE_JWT_AUTH`                     | `enable_jwt_auth`                         |
 | Web Application Scanning            | `ENABLE_WEB_APPLICATION_SCANNING`                         | `GVMD_ENABLE_WEB_APPLICATION_SCANNING`     | `enable_web_application_scanning`         |
 | Active Directory Integration        | `ENABLE_AD_INTEGRATION`                                   | `GVMD_ENABLE_AD_INTEGRATION`               | `enable_ad_integration`                   |
 | Scan Cluster Integration            | `ENABLE_SCAN_CLUSTER`                                     | `GVMD_ENABLE_SCAN_CLUSTER`                 | `enable_scan_cluster`                     |
@@ -156,6 +156,14 @@ verify_credential_store
 get_integration_configs
 modify_integration_config
 ```
+
+### JWT authentication disabled - this command is hidden
+
+```
+refresh_token
+```
+
+The `authenticate` command remains available for username and password login.
 
 ### Web Application Scanning disabled - these commands are hidden
 

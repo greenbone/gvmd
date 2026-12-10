@@ -79,11 +79,18 @@ Response
    <role>User</role>
    <timezone>UTC</timezone>
    <token><!-- JSON Web Token --></token>
+   <refresh_token><!-- Opaque refresh token --></refresh_token>
+   <refresh_token_expiration_time>1800000900</refresh_token_expiration_time>
  </authenticate_response>
 ```
 
-Only return `<token>` with a JWT if the client requested it explicitly via
-the `token` attribute. If it is equal "1" a JWT is returned.
+Return `<token>`, `<refresh_token>`, and `<refresh_token_expiration_time>` only
+if the client explicitly requested
+JWT authentication via `token="1"`. The refresh token is stored as a hash in
+gvmd, with the configured refresh-token lifetime.
+The expiration time is the stored refresh-token expiration as Unix seconds.
+Successful `refresh_token` responses return the same three elements, with the
+replacement token's expiration time.
 
 ## GMP Requests with Token
 
@@ -143,6 +150,28 @@ These are valid only for a short time, so gvmd will also create refresh
 tokens with a longer lifetime that can be used to generate a new access
 token as part of the authentication.
 
+The refresh token lifetime is configured in seconds with
+`refresh_token_duration` in the `[authentication]` section of `gvmd.conf`.
+The default is 900 seconds (15 minutes). The `GVMD_REFRESH_TOKEN_DURATION`
+environment variable overrides the configuration file value.
+
+`jwt_session_limit` in the same section sets the maximum active JWT sessions per
+user. The default is `0` (unlimited). `GVMD_JWT_SESSION_LIMIT` overrides the file
+value. Invalid values fall back to the file value or default; negative values
+use the default. Restart gvmd after changing the setting.
+
+At the limit, new JWT logins receive status `503` (`JWT session limit reached`).
+Existing sessions stay active, even if the limit is lowered. Refreshing tokens
+keeps the same session. Logout or refresh-token expiration frees a slot
+immediately. Password logins that do not request tokens are unaffected.
+
+Each successful refresh consumes the supplied refresh token and issues a new
+token pair. The replacement refresh token receives the full configured lifetime
+from the time of rotation, so continued activity extends the session.
+Consumed tokens remain available for reuse detection until their expiration
+plus the cleanup retention period. Cleanup keeps the oldest token row as the
+session lock until the entire remaining history is eligible for deletion.
+
 Additionally, gvmd will also take on the session handling, which is currently
 part of gsad. For this, the refresh tokens will also serve as session
 identifiers.
@@ -157,6 +186,33 @@ can be moved into a separate service.
 > An idea is to implement JWT generation and validation in a Rust library and
 > call it from C in gvmd. This will allow for an easy migration to a Rust based
 > authentication service in future.
+
+### Logout
+
+To revoke the current login session, send its access JWT and refresh token:
+
+```xml
+<logout token="1">
+  <token>ACCESS_JWT</token>
+  <refresh_token>REFRESH_TOKEN</refresh_token>
+</logout>
+```
+
+The access JWT may be expired but must otherwise validate. The refresh token
+identifies the session and must belong to the user in the JWT subject. Its stored
+history may identify the session even if that token was consumed or expired.
+Logout revokes all refresh tokens in that session and leaves other login sessions
+unchanged. Repeating logout with a retained token from a revoked session succeeds.
+
+Token logout is accepted before authentication and on authenticated connections.
+Successful logout leaves the GMP connection unauthenticated. A failed logout
+preserves its prior authentication state. Existing access JWTs remain valid until
+they expire; logout prevents further refreshes.
+
+The `token="1"` attribute selects token logout and requires both token elements.
+Bare `<logout/>` keeps its existing behavior for authenticated connections and
+does not revoke refresh tokens. Token logout requires the JWT runtime feature to
+be enabled.
 
 ### Steps of the authentication process
 

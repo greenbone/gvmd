@@ -103,6 +103,7 @@
 #include "gmp_port_lists.h"
 #include "gmp_scan_report.h"
 #include "gmp_report_applications.h"
+#include "gmp_refresh_tokens.h"
 #include "gmp_report_closed_cves.h"
 #include "gmp_report_configs.h"
 #include "gmp_report_cves.h"
@@ -4632,6 +4633,9 @@ typedef enum
   CLIENT_MODIFY_WEB_APPLICATION_TARGET,
 #endif
   CLIENT_MOVE_TASK,
+#if ENABLE_JWT_AUTH
+  CLIENT_REFRESH_TOKEN,
+#endif /* ENABLE_JWT_AUTH */
   CLIENT_RESTORE,
   CLIENT_RESUME_TASK,
   CLIENT_RUN_WIZARD,
@@ -4789,6 +4793,40 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
               current_credentials.jwt_requested = strcmp (attribute, "0");
             set_client_state (CLIENT_AUTHENTICATE);
           }
+#if ENABLE_JWT_AUTH
+        else if (strcasecmp ("LOGOUT", element_name) == 0)
+          {
+            if (command_disabled (gmp_parser, element_name))
+              {
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_UNAVAILABLE ("gmp",
+                                         "Service unavailable: Command disabled"));
+                g_set_error (error, G_MARKUP_ERROR,
+                             G_MARKUP_ERROR_UNKNOWN_ELEMENT,
+                             "Command Unavailable");
+                return;
+              }
+            logout_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_LOGOUT);
+          }
+        else if (strcasecmp ("REFRESH_TOKEN", element_name) == 0)
+          {
+            if (command_disabled (gmp_parser, element_name))
+              {
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_UNAVAILABLE ("gmp",
+                                         "Service unavailable: Command disabled"));
+                g_set_error (error, G_MARKUP_ERROR,
+                             G_MARKUP_ERROR_UNKNOWN_ELEMENT,
+                             "Command Unavailable");
+                return;
+              }
+            refresh_token_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_REFRESH_TOKEN);
+          }
+#endif /* ENABLE_JWT_AUTH */
         else
           {
             /** @todo If a real GMP command, return STATUS_ERROR_MUST_AUTH. */
@@ -6083,6 +6121,7 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
             logout_start (gmp_parser,
                           attribute_names,
                           attribute_values);
+            gmp_parser->parent_state = client_state;
             set_client_state (CLIENT_LOGOUT);
           }
 #if ENABLE_AGENTS
@@ -6310,6 +6349,14 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
                               &move_task_data->slave_id);
             set_client_state (CLIENT_MOVE_TASK);
           }
+#if ENABLE_JWT_AUTH
+        else if (strcasecmp ("REFRESH_TOKEN", element_name) == 0)
+          {
+            refresh_token_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_REFRESH_TOKEN);
+          }
+#endif /* ENABLE_JWT_AUTH */
         else if (strcasecmp ("RESTORE", element_name) == 0)
           {
             append_attribute (attribute_names, attribute_values, "id",
@@ -8357,6 +8404,13 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
           attribute_values);
         break;
 #endif /* ENABLE_CONTAINER_SCANNING */
+
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        refresh_token_element_start (gmp_parser, element_name,
+                                      attribute_names, attribute_values);
+        break;
+#endif /* ENABLE_JWT_AUTH */
 
       case CLIENT_RUN_WIZARD:
         if (strcasecmp ("MODE", element_name) == 0)
@@ -21677,12 +21731,18 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   }
 
                 if (current_credentials.jwt_requested
-                    && current_credentials.jwt)
+                    && current_credentials.jwt
+                    && current_credentials.refresh_token)
                   {
                     buffer_xml_append_printf (
                       response,
-                      "<token>%s</token>",
-                      current_credentials.jwt
+                      "<token>%s</token>"
+                      "<refresh_token>%s</refresh_token>"
+                      "<refresh_token_expiration_time>%" G_GINT64_FORMAT
+                      "</refresh_token_expiration_time>",
+                      current_credentials.jwt,
+                      current_credentials.refresh_token,
+                      (gint64) current_credentials.refresh_token_expiration_time
                     );
                   }
 
@@ -21696,6 +21756,20 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
                 break;
               }
+            case 4:   /* JWT session limit reached. */
+              free_credentials (&current_credentials);
+              SEND_TO_CLIENT_OR_FAIL (
+                XML_ERROR_UNAVAILABLE ("authenticate",
+                                       "JWT session limit reached"));
+              set_client_state (CLIENT_TOP);
+              break;
+            case 3:   /* Verified access token expired. */
+              g_debug ("Authentication failure: expired JWT from %s",
+                       client_address);
+              free_credentials (&current_credentials);
+              SEND_TO_CLIENT_OR_FAIL (XML_ERROR_AUTH_FAILED ("authenticate"));
+              set_client_state (CLIENT_TOP);
+              break;
             case 1:   /* Authentication failed. */
               g_warning ("Authentication failure for '%s' from %s",
                          current_credentials.username ?: "", client_address);
@@ -25905,10 +25979,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         break;
       case CLIENT_LOGOUT:
         {
-          if (logout_element_end (gmp_parser, error, element_name))
-            {
-              set_client_state (CLIENT_TOP);
-            }
+          int ret = logout_element_end (gmp_parser, error, element_name);
+          if (ret == 1)
+            set_client_state (CLIENT_TOP);
+          else if (ret == 2)
+            set_client_state (gmp_parser->parent_state);
+          if (ret)
+            gmp_parser->parent_state = 0;
           break;
         }
 #if ENABLE_AGENTS
@@ -28762,6 +28839,16 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         set_client_state (CLIENT_AUTHENTIC);
         break;
 
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        if (refresh_token_element_end (gmp_parser, error, element_name))
+          {
+            set_client_state (gmp_parser->parent_state);
+            gmp_parser->parent_state = 0;
+          }
+        break;
+#endif /* ENABLE_JWT_AUTH */
+
       case CLIENT_RESTORE:
         if (restore_data->id)
           {
@@ -29509,6 +29596,10 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
         delete_agent_element_text (text, text_len);
         break;
 #endif /* ENABLE_AGENTS */
+
+      case CLIENT_LOGOUT:
+        logout_element_text (text, text_len);
+        break;
 
       case CLIENT_MODIFY_CONFIG:
         modify_config_element_text (text, text_len);
@@ -30416,6 +30507,12 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
         modify_web_application_target_element_text (text, text_len);
         break;
 #endif /* ENABLE_WEB_APPLICATION_SCANNING */
+
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        refresh_token_element_text (text, text_len);
+        break;
+#endif /* ENABLE_JWT_AUTH */
 
       APPEND (CLIENT_RUN_WIZARD_MODE,
               &run_wizard_data->mode);

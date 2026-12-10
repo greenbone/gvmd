@@ -14,7 +14,7 @@ find_package(Threads)
 ## might occur.
 
 pkg_check_modules(CJSON REQUIRED libcjson>=1.7.14)
-pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=22.39)
+pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.21)
 pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
@@ -49,7 +49,7 @@ else(ENABLE_CONTAINER_SCANNING)
 endif(ENABLE_CONTAINER_SCANNING)
 
 if(ENABLE_JWT_AUTH)
-  pkg_check_modules(LIBGVM_AUTH REQUIRED libgvm_auth>=0.3)
+  pkg_check_modules(LIBGVM_AUTH REQUIRED libgvm_auth>=0.5)
 else(ENABLE_JWT_AUTH)
   message(STATUS "ENABLE_JWT_AUTH flag is not enabled")
 endif(ENABLE_JWT_AUTH)
@@ -230,6 +230,7 @@ set(
   manage_permissions.c
   manage_port_lists.c
   manage_preferences.c
+  manage_auth_tokens.c
   manage_resources.c
   manage_report_common.c
   manage_scan_report.c
@@ -326,6 +327,7 @@ set(
   manage_sql_permissions_cache.c
   manage_sql_port_lists.c
   manage_sql_configs.c
+  manage_sql_auth_tokens.c
   manage_sql_scan_report.c
   manage_sql_report_applications.c
   manage_sql_report_closed_cves.c
@@ -387,6 +389,7 @@ set(
   gmp_integration_configs.c
   gmp_license.c
   gmp_logout.c
+  gmp_refresh_tokens.c
   gmp_oci_image_targets.c
   gmp_port_lists.c
   gmp_scan_report.c
