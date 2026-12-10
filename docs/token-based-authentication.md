@@ -166,8 +166,13 @@ keeps the same session. Logout or refresh-token expiration frees a slot
 immediately. Password logins that do not request tokens are unaffected.
 
 Each successful refresh consumes the supplied refresh token and issues a new
-token pair. The replacement refresh token receives the full configured lifetime
-from the time of rotation, so continued activity extends the session.
+token pair. Use `<refresh_token renew="0">` for background rotation: the new
+refresh token keeps the existing expiration, so polling does not extend the
+session. Use `renew="1"` for user-driven renewal to grant the full configured
+lifetime from the time of rotation. Omitting `renew` retains renewal behavior
+for existing clients. Both modes reject expired refresh tokens and return the
+effective deadline in `refresh_token_expiration_time`. GSA displays that deadline.
+Access JWTs retain their existing expiration semantics.
 Consumed tokens remain available for reuse detection until their expiration
 plus the cleanup retention period. Cleanup keeps the oldest token row as the
 session lock until the entire remaining history is eligible for deletion.

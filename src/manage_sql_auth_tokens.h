@@ -22,7 +22,7 @@ revoke_refresh_token (const gchar *, const gchar *);
 
 token_rotation_result_t
 rotate_refresh_token (const gchar *, const gchar *, const gchar *, time_t,
-                      time_t *);
+                      gboolean, time_t *);
 
 /**
  * @brief Columns in refresh token iterator order.

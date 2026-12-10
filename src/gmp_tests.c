@@ -4,6 +4,7 @@
  */
 
 #include "gmp.c"
+#include "manage_auth_tokens.h"
 
 #include <cgreen/cgreen.h>
 #include <glib/gstdio.h>
@@ -1651,6 +1652,97 @@ Ensure (gmp, scan_config_xml_decodes_excluded_path_backslash_pairs)
 }
 #endif
 
+#if ENABLE_JWT_AUTH
+static int token_rotation_calls;
+static gboolean token_rotation_renew;
+
+token_rotation_result_t
+__real_rotate_tokens (const gchar *, const gchar *, gboolean,
+                      auth_token_pair_t *);
+
+token_rotation_result_t
+__wrap_rotate_tokens (const gchar *access, const gchar *refresh, gboolean renew,
+                      auth_token_pair_t *pair)
+{
+  if (g_strcmp0 (access, "test-renew-access"))
+    return __real_rotate_tokens (access, refresh, renew, pair);
+
+  token_rotation_calls++;
+  token_rotation_renew = renew;
+  assert_that (refresh, is_equal_to_string ("test-renew-refresh"));
+  *pair = auth_token_pair_new ();
+  (*pair)->access_token = g_strdup ("replacement-access");
+  (*pair)->refresh_token = g_strdup ("replacement-refresh");
+  (*pair)->refresh_token_expiration_time = 1800000900;
+  return TOKEN_ROTATION_OK;
+}
+
+static void
+run_refresh_token_command (const gchar *renew)
+{
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+  const gchar *names[] = {renew ? "renew" : NULL, NULL};
+  const gchar *values[] = {renew, NULL};
+  gchar *previous = g_strdup (g_getenv ("GVMD_ENABLE_JWT_AUTH"));
+
+  token_rotation_calls = 0;
+  g_setenv ("GVMD_ENABLE_JWT_AUTH", "1", TRUE);
+  runtime_flags_init ();
+  parser.client_writer = capture_client_writer;
+  refresh_token_start (&parser, names, values);
+  refresh_token_element_start (&parser, "token", NULL, NULL);
+  refresh_token_element_text ("test-renew-access",
+                              strlen ("test-renew-access"));
+  refresh_token_element_end (&parser, &error, "token");
+  refresh_token_element_start (&parser, "refresh_token", NULL, NULL);
+  refresh_token_element_text ("test-renew-refresh",
+                              strlen ("test-renew-refresh"));
+  refresh_token_element_end (&parser, &error, "refresh_token");
+  refresh_token_element_end (&parser, &error, "refresh_token");
+  assert_that (error, is_null);
+  if (previous)
+    g_setenv ("GVMD_ENABLE_JWT_AUTH", previous, TRUE);
+  else
+    g_unsetenv ("GVMD_ENABLE_JWT_AUTH");
+  g_free (previous);
+  runtime_flags_init ();
+}
+
+Ensure (gmp, refresh_token_preserves_deadline_when_renew_is_zero)
+{
+  run_refresh_token_command ("0");
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_false);
+  assert_that (captured_output->str, contains_string ("status=\"200\""));
+  assert_that (captured_output->str,
+               contains_string ("<refresh_token_expiration_time>1800000900"));
+}
+
+Ensure (gmp, refresh_token_renews_when_requested)
+{
+  run_refresh_token_command ("1");
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_true);
+}
+
+Ensure (gmp, refresh_token_defaults_to_renewal)
+{
+  run_refresh_token_command (NULL);
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_true);
+}
+
+Ensure (gmp, refresh_token_rejects_invalid_renew)
+{
+  run_refresh_token_command ("invalid");
+  assert_that (token_rotation_calls, is_equal_to (0));
+  assert_that (captured_output->str, contains_string ("status=\"400\""));
+  assert_that (captured_output->str,
+               contains_string ("Invalid renew attribute"));
+}
+#endif /* ENABLE_JWT_AUTH */
+
 int
 main (int argc, char **argv)
 {
@@ -1732,6 +1824,14 @@ main (int argc, char **argv)
     (suite, gmp, move_task_without_slave_id_restores_authenticated_state);
   add_test_with_context
     (suite, gmp, move_task_without_task_id_restores_authenticated_state);
+
+#if ENABLE_JWT_AUTH
+  add_test_with_context
+    (suite, gmp, refresh_token_preserves_deadline_when_renew_is_zero);
+  add_test_with_context (suite, gmp, refresh_token_renews_when_requested);
+  add_test_with_context (suite, gmp, refresh_token_defaults_to_renewal);
+  add_test_with_context (suite, gmp, refresh_token_rejects_invalid_renew);
+#endif /* ENABLE_JWT_AUTH */
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

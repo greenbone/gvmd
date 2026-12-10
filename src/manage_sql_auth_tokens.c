@@ -440,7 +440,8 @@ revoke_user_refresh_tokens (user_t owner)
  * @param[in] user_uuid  UUID from verified access-token claims.
  * @param[in] old_hash   Hash of the supplied refresh token.
  * @param[in] new_hash   Hash of the replacement refresh token.
- * @param[in] duration   Lifetime of the replacement token, in seconds.
+ * @param[in] duration   Lifetime for renewal, in seconds.
+ * @param[in] renew      Whether to extend the session deadline.
  * @param[out] expiration_time  Stored expiration as Unix seconds, or zero
  *                             on failure.
  *
@@ -448,7 +449,7 @@ revoke_user_refresh_tokens (user_t owner)
  */
 token_rotation_result_t
 rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
-                      const gchar *new_hash, time_t duration,
+                      const gchar *new_hash, time_t duration, gboolean renew,
                       time_t *expiration_time)
 {
   user_t owner = 0;
@@ -534,7 +535,7 @@ rotate_refresh_token (const gchar *user_uuid, const gchar *old_hash,
       if (consume_refresh_token (token->id))
         goto rollback;
 
-      expiration = now + duration;
+      expiration = renew ? now + duration : token->expiration_time;
       if (create_refresh_token (owner, token->session_id, new_hash, expiration,
                                 &new_token_id))
         goto rollback;
