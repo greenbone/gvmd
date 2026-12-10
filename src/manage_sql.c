@@ -22312,8 +22312,8 @@ modify_scanner (const char *scanner_id, const char *name, const char *comment,
 
   scanner_type_t current_type = get_scanner_type (scanner);
   itype = type ? atoi (type) : current_type;
-  if (!scanner_type_modifyable (current_type)
-      || !scanner_type_modifyable (itype))
+  if (!scanner_type_modifiable (current_type)
+      || !scanner_type_modifiable (itype))
     {
       sql_rollback ();
       return MODIFY_SCANNER_INVALID_TYPE;

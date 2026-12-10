@@ -448,7 +448,7 @@ int
 scanner_type_creatable (scanner_type_t);
 
 int
-scanner_type_modifyable (scanner_type_t);
+scanner_type_modifiable (scanner_type_t);
 
 int
 scanner_type_cloneable (scanner_type_t);

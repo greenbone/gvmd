@@ -834,7 +834,7 @@ Ensure (manage, configurable_scanner_type_policies)
   for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
     {
       assert_that (scanner_type_creatable (cases[i].type), is_equal_to (1));
-      assert_that (scanner_type_modifyable (cases[i].type), is_equal_to (1));
+      assert_that (scanner_type_modifiable (cases[i].type), is_equal_to (1));
       assert_that (scanner_type_cloneable (cases[i].type),
                    is_equal_to (cases[i].can_clone));
     }
@@ -844,7 +844,7 @@ Ensure (manage, cve_scanner_type_is_valid_but_cannot_be_managed)
 {
   assert_that (scanner_type_valid (SCANNER_TYPE_CVE), is_equal_to (1));
   assert_that (scanner_type_creatable (SCANNER_TYPE_CVE), is_equal_to (0));
-  assert_that (scanner_type_modifyable (SCANNER_TYPE_CVE), is_equal_to (0));
+  assert_that (scanner_type_modifiable (SCANNER_TYPE_CVE), is_equal_to (0));
   assert_that (scanner_type_cloneable (SCANNER_TYPE_CVE), is_equal_to (0));
 }
 
@@ -860,7 +860,7 @@ Ensure (manage, invalid_scanner_types_cannot_be_managed)
   for (size_t i = 0; i < G_N_ELEMENTS (types); i++)
     {
       assert_that (scanner_type_creatable (types[i]), is_equal_to (0));
-      assert_that (scanner_type_modifyable (types[i]), is_equal_to (0));
+      assert_that (scanner_type_modifiable (types[i]), is_equal_to (0));
       assert_that (scanner_type_cloneable (types[i]), is_equal_to (0));
     }
 }
@@ -873,7 +873,7 @@ Ensure (manage, scan_cluster_scanner_type_is_predefined_only)
                is_equal_to (1));
   assert_that (scanner_type_creatable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
                is_equal_to (0));
-  assert_that (scanner_type_modifyable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
+  assert_that (scanner_type_modifiable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
                is_equal_to (0));
   assert_that (scanner_type_cloneable (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD),
                is_equal_to (0));

@@ -17922,7 +17922,7 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
         break;
 #endif
       case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
-        /* Scanner defails are instance dependent and there is no
+        /* Scanner details are instance dependent and there is no
          * node manager info endpoint. */
         SENDF_TO_CLIENT_OR_FAIL
          ("<info><scanner><name>Scan Cluster OpenVASD</name><version/></scanner>"
