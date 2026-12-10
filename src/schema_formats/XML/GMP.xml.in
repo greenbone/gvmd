@@ -162,9 +162,10 @@ SPDX-License-Identifier: AGPL-3.0-or-later
       The mapping of the numbers is as follows:
       '2' for OpenVAS (classic), '3' for CVE, '5' for OSP Sensor,
       '6' for OpenVASD, '7' for Agent Controller,
-      '8' for OpenVASD Sensor, '9' for Agent Controller Sensor.
+      '8' for OpenVASD Sensor, '9' for Agent Controller Sensor,
+      '12' for Scan Cluster OpenVASD (predefined only).
     </description>
-    <pattern>xsd:token { pattern = "2|3|5|6|7|8|9" }</pattern>
+    <pattern>xsd:token { pattern = "2|3|5|6|7|8|9|12" }</pattern>
   </type>
   <type>
     <name>severity</name>
@@ -32858,6 +32859,10 @@ END:VCALENDAR
       <p>
         The client uses the get_system_reports command to get system reports.
       </p>
+      <p>
+        Only OpenVAS, OSP Sensor, OpenVASD, and OpenVASD Sensor scanners support
+        system reports. Requests for other scanner types return status 400.
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -42643,8 +42648,11 @@ END:VCALENDAR
         and must be unexpired, unrevoked, and unused.
       </p>
       <p>
-        On success, the supplied refresh token is consumed and the replacement
-        receives the full configured refresh-token lifetime. Attempting to reuse
+        On success, the supplied refresh token is consumed. With renew set to 0,
+        the replacement keeps the existing expiration. With renew set to 1 or
+        omitted, it receives the full configured refresh-token lifetime.
+        Neither mode can renew an expired session. The response returns the
+        effective deadline in refresh_token_expiration_time. Attempting to reuse
         a consumed token fails and revokes its session's refresh tokens.
       </p>
       <p>
@@ -42653,6 +42661,11 @@ END:VCALENDAR
       </p>
     </description>
     <pattern>
+      <attrib>
+        <name>renew</name>
+        <summary>Whether to extend the session deadline (default: 1)</summary>
+        <type>boolean</type>
+      </attrib>
       <e>token</e>
       <e>refresh_token</e>
     </pattern>
@@ -42703,9 +42716,9 @@ END:VCALENDAR
       </ele>
     </response>
     <example>
-      <summary>Refresh an access JWT and rotate the refresh token</summary>
+      <summary>Rotate tokens without extending the session deadline</summary>
       <request>
-        <refresh_token>
+        <refresh_token renew="0">
           <token>ACCESS_JWT</token>
           <refresh_token>REFRESH_TOKEN</refresh_token>
         </refresh_token>

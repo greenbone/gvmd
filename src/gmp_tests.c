@@ -4,6 +4,7 @@
  */
 
 #include "gmp.c"
+#include "manage_auth_tokens.h"
 
 #include <cgreen/cgreen.h>
 #include <glib/gstdio.h>
@@ -26,6 +27,11 @@ static gboolean mock_ad_response;
 static credential_return_t mock_credential_result;
 static int credential_command_calls;
 static int credential_failure_logs;
+static scanner_type_t mocked_scanner_type;
+static int scanner_details_calls;
+static int scanner_version_calls;
+static gboolean mock_system_reports;
+static int system_report_types_result;
 #if ENABLE_AD_INTEGRATION
 static verify_ad_return_t mock_verify_result;
 static get_ad_objects_return_t mock_search_result;
@@ -48,6 +54,11 @@ BeforeEach (gmp)
   mock_credential_result = CREDENTIAL_OK;
   credential_command_calls = 0;
   credential_failure_logs = 0;
+  mocked_scanner_type = SCANNER_TYPE_NONE;
+  scanner_details_calls = 0;
+  scanner_version_calls = 0;
+  mock_system_reports = FALSE;
+  system_report_types_result = SYSTEM_REPORT_UNSUPPORTED_SCANNER;
 #if ENABLE_AD_INTEGRATION
   mock_search_result = GET_AD_OBJECTS_OK;
   mock_verify_result = VERIFY_AD_CREDENTIAL_OK;
@@ -93,11 +104,244 @@ capture_client_writer (const char *message, void *data)
   return 0;
 }
 
+int __real_scanner_iterator_type (iterator_t *);
+int
+__real_openvasd_get_details_from_iterator (iterator_t *, char **, GSList **);
+int
+__real_osp_get_version_from_iterator (iterator_t *, char **, char **, char **,
+                                      char **, char **, char **);
+int
+__real_osp_get_details_from_iterator (iterator_t *, char **, GSList **);
+resource_t __real_get_iterator_resource (iterator_t *);
+#if ENABLE_AGENTS
+int __real_verify_agent_controller_connection (scanner_t);
+#endif
+
+int
+__wrap_scanner_iterator_type (iterator_t *iterator)
+{
+  if (mocked_scanner_type != SCANNER_TYPE_NONE)
+    return mocked_scanner_type;
+  return __real_scanner_iterator_type (iterator);
+}
+
+int
+__wrap_openvasd_get_details_from_iterator (iterator_t *iterator, char **desc,
+                                           GSList **params)
+{
+  if (mocked_scanner_type == SCANNER_TYPE_NONE)
+    return __real_openvasd_get_details_from_iterator (iterator, desc, params);
+  scanner_details_calls++;
+  return 1;
+}
+
+int
+__wrap_osp_get_version_from_iterator (iterator_t *iterator, char **scanner_name,
+                                      char **scanner_version,
+                                      char **daemon_name, char **daemon_version,
+                                      char **protocol_name,
+                                      char **protocol_version)
+{
+  if (mocked_scanner_type == SCANNER_TYPE_NONE)
+    return __real_osp_get_version_from_iterator (
+      iterator, scanner_name, scanner_version, daemon_name, daemon_version,
+      protocol_name, protocol_version);
+  scanner_version_calls++;
+  return 0;
+}
+
+int
+__wrap_osp_get_details_from_iterator (iterator_t *iterator, char **desc,
+                                      GSList **params)
+{
+  if (mocked_scanner_type == SCANNER_TYPE_NONE)
+    return __real_osp_get_details_from_iterator (iterator, desc, params);
+  scanner_details_calls++;
+  return 1;
+}
+
+resource_t
+__wrap_get_iterator_resource (iterator_t *iterator)
+{
+  if (mocked_scanner_type == SCANNER_TYPE_NONE)
+    return __real_get_iterator_resource (iterator);
+  return 42;
+}
+
+#if ENABLE_AGENTS
+int
+__wrap_verify_agent_controller_connection (scanner_t scanner)
+{
+  if (mocked_scanner_type == SCANNER_TYPE_NONE)
+    return __real_verify_agent_controller_connection (scanner);
+  assert_that (scanner, is_equal_to (42));
+  scanner_details_calls++;
+  return 1;
+}
+#endif
+
+Ensure (gmp, scanner_details_respect_scanner_type)
+{
+  const char *empty_info =
+    "<info><scanner><name/><version/></scanner>"
+    "<daemon><name/><version/></daemon>"
+    "<protocol><name/><version/></protocol><description/><params/></info>";
+  const char *default_info =
+    "<info><scanner><name>OpenVAS</name><version/></scanner>"
+    "<daemon><name/><version/></daemon>"
+    "<protocol><name/><version/></protocol><description/><params/></info>";
+  const char *cluster_info =
+    "<info><scanner><name>Scan Cluster OpenVASD</name><version/></scanner>"
+    "<daemon><name/><version/></daemon>"
+    "<protocol><name/><version/></protocol><description/><params/></info>";
+#if ENABLE_AGENTS
+  const char *agent_info = empty_info;
+  int agent_details_calls = 1;
+#else
+  const char *agent_info = default_info;
+  int agent_details_calls = 0;
+#endif
+#if ENABLE_WEB_APPLICATION_SCANNING
+  const char *web_info =
+    "<info><scanner><name>web-application</name><version>0.1</version>"
+    "</scanner><daemon><name>WebAppScanner</name><version>1.0</version>"
+    "</daemon><protocol><name>SCANNER API</name><version>0.1"
+    "</version></protocol><description>Web Application Scanner</description>"
+    "<params></params></info>";
+#else
+  const char *web_info = default_info;
+#endif
+  const struct
+  {
+    scanner_type_t type;
+    const char *expected;
+    int details_calls;
+    int version_calls;
+  } cases[] = {
+    {SCANNER_TYPE_OPENVAS, empty_info, 1, 1},
+    {SCANNER_TYPE_CVE, default_info, 0, 0},
+    {SCANNER_TYPE_OSP_SENSOR, empty_info, 1, 1},
+    {SCANNER_TYPE_OPENVASD, empty_info, 1, 0},
+    {SCANNER_TYPE_AGENT_CONTROLLER, agent_info, agent_details_calls, 0},
+    {SCANNER_TYPE_OPENVASD_SENSOR, empty_info, 1, 0},
+    {SCANNER_TYPE_AGENT_CONTROLLER_SENSOR, agent_info, agent_details_calls, 0},
+    {SCANNER_TYPE_CONTAINER_IMAGE, default_info, 0, 0},
+    {SCANNER_TYPE_WEB_APPLICATION, web_info, 0, 0},
+    {SCANNER_TYPE_SCAN_CLUSTER_OPENVASD, cluster_info, 0, 0}};
+  iterator_t iterator = {0};
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+
+  parser.client_writer = capture_client_writer;
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      mocked_scanner_type = cases[i].type;
+      scanner_details_calls = 0;
+      scanner_version_calls = 0;
+      g_string_truncate (captured_output, 0);
+      send_scanner_info (&iterator, &parser, &error);
+      assert_that (error, is_null);
+      assert_that (captured_output->str,
+                   is_equal_to_string (cases[i].expected));
+      assert_that (scanner_details_calls, is_equal_to (cases[i].details_calls));
+      assert_that (scanner_version_calls, is_equal_to (cases[i].version_calls));
+    }
+}
+
 credential_return_t __real_create_credential (const credential_data_t *,
                                              credential_t *);
 credential_return_t __real_modify_credential (const credential_data_t *);
 void __real_log_event_fail (const char *, const char *, const char *,
                             const char *);
+
+int __real_init_system_report_type_iterator (report_type_iterator_t *,
+                                             const char *, const char *);
+int __real_manage_system_report (const char *, const char *, const char *,
+                                  const char *, const char *, char **);
+
+int
+__wrap_init_system_report_type_iterator (report_type_iterator_t *iterator,
+                                         const char *type, const char *scanner)
+{
+  if (!mock_system_reports)
+    return __real_init_system_report_type_iterator (iterator, type, scanner);
+  if (system_report_types_result == 0)
+    {
+      iterator->start = g_new0 (gchar *, 3);
+      iterator->start[0] = g_strdup ("");
+#if GLIB_CHECK_VERSION(2, 68, 0)
+      iterator->start[1] = g_memdup2 ("load\0Load", sizeof ("load\0Load"));
+#else
+      iterator->start[1] = g_memdup ("load\0Load", sizeof ("load\0Load"));
+#endif
+      iterator->current = iterator->start;
+    }
+  return system_report_types_result;
+}
+
+int
+__wrap_manage_system_report (const char *name, const char *duration,
+                              const char *start, const char *end,
+                              const char *scanner, char **report)
+{
+  if (!mock_system_reports)
+    return __real_manage_system_report (name, duration, start, end, scanner,
+                                        report);
+  *report = NULL;
+  return SYSTEM_REPORT_UNSUPPORTED_SCANNER;
+}
+
+Ensure (gmp, unsupported_performance_scanner_returns_syntax_error)
+{
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+  const struct
+  {
+    int result;
+    const char *response;
+  } cases[] = {
+    {SYSTEM_REPORT_UNSUPPORTED_SCANNER,
+     "<get_system_reports_response status=\"400\" status_text=\"Performance "
+     "reports are not supported for this scanner type\"/>"},
+    {6,
+     "<get_system_reports_response status=\"503\" status_text=\"Failed to get "
+     "system report from slave\"/>"}
+  };
+
+  mock_system_reports = TRUE;
+  parser.client_writer = capture_client_writer;
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    for (int brief = 0; brief <= 1; brief++)
+      {
+        g_string_truncate (captured_output, 0);
+        system_report_types_result = cases[i].result;
+        get_system_reports_data->brief = brief;
+        handle_get_system_reports (&parser, &error);
+        assert_that (error, is_null);
+        assert_that (captured_output->str,
+                     is_equal_to_string (cases[i].response));
+        assert_that (client_state, is_equal_to (CLIENT_AUTHENTIC));
+      }
+}
+
+Ensure (gmp, unsupported_performance_after_enumeration_returns_text_error)
+{
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+
+  mock_system_reports = TRUE;
+  system_report_types_result = 0;
+  parser.client_writer = capture_client_writer;
+  handle_get_system_reports (&parser, &error);
+  assert_that (error, is_null);
+  assert_that (captured_output->str, is_equal_to_string (
+    "<get_system_reports_response status=\"200\" status_text=\"OK\">"
+    "<system_report><name>load</name><title>Load</title>"
+    "<report format=\"txt\" start_time=\"\" end_time=\"\" duration=\"86400\">"
+    "Performance reports are not supported for this scanner type"
+    "</report></system_report></get_system_reports_response>"));
+  assert_that (client_state, is_equal_to (CLIENT_AUTHENTIC));
+}
 
 #if ENABLE_AD_INTEGRATION
 /**
@@ -1408,6 +1652,97 @@ Ensure (gmp, scan_config_xml_decodes_excluded_path_backslash_pairs)
 }
 #endif
 
+#if ENABLE_JWT_AUTH
+static int token_rotation_calls;
+static gboolean token_rotation_renew;
+
+token_rotation_result_t
+__real_rotate_tokens (const gchar *, const gchar *, gboolean,
+                      auth_token_pair_t *);
+
+token_rotation_result_t
+__wrap_rotate_tokens (const gchar *access, const gchar *refresh, gboolean renew,
+                      auth_token_pair_t *pair)
+{
+  if (g_strcmp0 (access, "test-renew-access"))
+    return __real_rotate_tokens (access, refresh, renew, pair);
+
+  token_rotation_calls++;
+  token_rotation_renew = renew;
+  assert_that (refresh, is_equal_to_string ("test-renew-refresh"));
+  *pair = auth_token_pair_new ();
+  (*pair)->access_token = g_strdup ("replacement-access");
+  (*pair)->refresh_token = g_strdup ("replacement-refresh");
+  (*pair)->refresh_token_expiration_time = 1800000900;
+  return TOKEN_ROTATION_OK;
+}
+
+static void
+run_refresh_token_command (const gchar *renew)
+{
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+  const gchar *names[] = {renew ? "renew" : NULL, NULL};
+  const gchar *values[] = {renew, NULL};
+  gchar *previous = g_strdup (g_getenv ("GVMD_ENABLE_JWT_AUTH"));
+
+  token_rotation_calls = 0;
+  g_setenv ("GVMD_ENABLE_JWT_AUTH", "1", TRUE);
+  runtime_flags_init ();
+  parser.client_writer = capture_client_writer;
+  refresh_token_start (&parser, names, values);
+  refresh_token_element_start (&parser, "token", NULL, NULL);
+  refresh_token_element_text ("test-renew-access",
+                              strlen ("test-renew-access"));
+  refresh_token_element_end (&parser, &error, "token");
+  refresh_token_element_start (&parser, "refresh_token", NULL, NULL);
+  refresh_token_element_text ("test-renew-refresh",
+                              strlen ("test-renew-refresh"));
+  refresh_token_element_end (&parser, &error, "refresh_token");
+  refresh_token_element_end (&parser, &error, "refresh_token");
+  assert_that (error, is_null);
+  if (previous)
+    g_setenv ("GVMD_ENABLE_JWT_AUTH", previous, TRUE);
+  else
+    g_unsetenv ("GVMD_ENABLE_JWT_AUTH");
+  g_free (previous);
+  runtime_flags_init ();
+}
+
+Ensure (gmp, refresh_token_preserves_deadline_when_renew_is_zero)
+{
+  run_refresh_token_command ("0");
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_false);
+  assert_that (captured_output->str, contains_string ("status=\"200\""));
+  assert_that (captured_output->str,
+               contains_string ("<refresh_token_expiration_time>1800000900"));
+}
+
+Ensure (gmp, refresh_token_renews_when_requested)
+{
+  run_refresh_token_command ("1");
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_true);
+}
+
+Ensure (gmp, refresh_token_defaults_to_renewal)
+{
+  run_refresh_token_command (NULL);
+  assert_that (token_rotation_calls, is_equal_to (1));
+  assert_that (token_rotation_renew, is_true);
+}
+
+Ensure (gmp, refresh_token_rejects_invalid_renew)
+{
+  run_refresh_token_command ("invalid");
+  assert_that (token_rotation_calls, is_equal_to (0));
+  assert_that (captured_output->str, contains_string ("status=\"400\""));
+  assert_that (captured_output->str,
+               contains_string ("Invalid renew attribute"));
+}
+#endif /* ENABLE_JWT_AUTH */
+
 int
 main (int argc, char **argv)
 {
@@ -1415,6 +1750,14 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, gmp,
+                         unsupported_performance_scanner_returns_syntax_error);
+  add_test_with_context (suite, gmp,
+                         unsupported_performance_after_enumeration_returns_text_error);
+
+  add_test_with_context (suite, gmp,
+                         scanner_details_respect_scanner_type);
 
 #if ENABLE_AGENTS
   add_test_with_context
@@ -1481,6 +1824,14 @@ main (int argc, char **argv)
     (suite, gmp, move_task_without_slave_id_restores_authenticated_state);
   add_test_with_context
     (suite, gmp, move_task_without_task_id_restores_authenticated_state);
+
+#if ENABLE_JWT_AUTH
+  add_test_with_context
+    (suite, gmp, refresh_token_preserves_deadline_when_renew_is_zero);
+  add_test_with_context (suite, gmp, refresh_token_renews_when_requested);
+  add_test_with_context (suite, gmp, refresh_token_defaults_to_renewal);
+  add_test_with_context (suite, gmp, refresh_token_rejects_invalid_renew);
+#endif /* ENABLE_JWT_AUTH */
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

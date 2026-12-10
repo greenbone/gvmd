@@ -421,7 +421,8 @@ typedef enum scanner_type
   SCANNER_TYPE_AGENT_CONTROLLER_SENSOR = 9,
   SCANNER_TYPE_CONTAINER_IMAGE = 10,
   SCANNER_TYPE_WEB_APPLICATION = 11,
-  SCANNER_TYPE_MAX = 12,
+  SCANNER_TYPE_SCAN_CLUSTER_OPENVASD = 12,
+  SCANNER_TYPE_MAX = 13,
 } scanner_type_t;
 
 /**
@@ -436,11 +437,21 @@ typedef enum
  SCANNER_FEATURE_OPENVASD_DISABLED = 1,
  SCANNER_FEATURE_AGENTS_DISABLED = 2,
  SCANNER_FEATURE_CONTAINER_DISABLED = 3,
- SCANNER_FEATURE_WEB_APPLICATION_DISABLED = 4
+ SCANNER_FEATURE_WEB_APPLICATION_DISABLED = 4,
+ SCANNER_FEATURE_SCAN_CLUSTER_DISABLED = 5
 } scanner_feature_status_t;
 
 int
 scanner_type_valid (scanner_type_t);
+
+int
+scanner_type_creatable (scanner_type_t);
+
+int
+scanner_type_modifiable (scanner_type_t);
+
+int
+scanner_type_cloneable (scanner_type_t);
 
 int
 scanner_type_supports_unix_sockets (scanner_type_t);
@@ -878,6 +889,9 @@ request_delete_task (task_t*);
 int
 delete_task (task_t, int);
 
+int
+handle_pending_openvasd_task_deletion (task_t, report_t);
+
 void
 append_to_task_comment (task_t, const char*, int);
 
@@ -967,6 +981,18 @@ severity_data_level_counts (const severity_data_t*,
 
 /* General task facilities. */
 
+gboolean
+task_status_active (task_status_t);
+
+gboolean
+task_status_deleting (task_status_t);
+
+gboolean
+task_status_stopping (task_status_t);
+
+gboolean
+task_status_terminal (task_status_t);
+
 const char*
 run_status_name (task_status_t);
 
@@ -978,6 +1004,9 @@ start_task (const char *, char**);
 
 int
 stop_task (const char *);
+
+int
+stop_task_internal (task_t);
 
 int
 resume_task (const char *, char **);
@@ -2164,6 +2193,11 @@ credential_encrypted_value (credential_t, const char*);
 
 
 /* System reports. */
+
+/**
+ * @brief System report result for an unsupported scanner type.
+ */
+#define SYSTEM_REPORT_UNSUPPORTED_SCANNER 8
 
 /**
  * @brief A system report type iterator.

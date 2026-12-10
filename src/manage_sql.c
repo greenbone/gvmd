@@ -210,9 +210,6 @@ extern int authenticate_allow_all;
 
 int delete_reports (task_t);
 
-int
-stop_task_internal (task_t);
-
 
 /* Static headers. */
 
@@ -3132,16 +3129,8 @@ task_in_use (task_t task)
 {
   task_status_t status;
   status = task_run_status (task);
-  return status == TASK_STATUS_DELETE_REQUESTED
-         || status == TASK_STATUS_DELETE_WAITING
-         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING
-         || status == TASK_STATUS_REQUESTED
-         || status == TASK_STATUS_RUNNING
-         || status == TASK_STATUS_QUEUED
-         || status == TASK_STATUS_STOP_REQUESTED
-         || status == TASK_STATUS_STOP_WAITING
-         || status == TASK_STATUS_PROCESSING;
+  return task_status_deleting (status)
+         || task_status_active (status);
 }
 
 /**
@@ -3453,7 +3442,7 @@ manage_update_nvti_cache ()
 }
 
 /**
- * @brief Ensure the predefined scanner exists.
+ * @brief Ensure the predefined scanners exist.
  *
  * @return 0 if success, -1 if error.
  */
@@ -3545,6 +3534,18 @@ check_db_scanners ()
          " VALUES ('" SCANNER_UUID_CVE "', NULL, 'CVE',"
          " '', 0, %d, NULL, NULL, m_now (), m_now ());",
          SCANNER_TYPE_CVE);
+
+#if ENABLE_SCAN_CLUSTER
+  if (sql_int ("SELECT count(*) FROM scanners WHERE uuid = '%s';",
+               SCANNER_UUID_SCAN_CLUSTER_OPENVASD) == 0)
+    sql ("INSERT INTO scanners"
+         " (uuid, owner, name, host, port, type, ca_pub, credential,"
+         "  creation_time, modification_time)"
+         " VALUES ('" SCANNER_UUID_SCAN_CLUSTER_OPENVASD "', NULL,"
+         " 'Scan Cluster OpenVASD', '', 0, %d, NULL, NULL,"
+         " m_now (), m_now ());",
+         SCANNER_TYPE_SCAN_CLUSTER_OPENVASD);
+#endif
 
   return 0;
 }
@@ -4536,34 +4537,20 @@ stop_active_tasks ()
   init_task_iterator (&tasks, &get);
   while (next (&tasks))
     {
-      switch (task_iterator_run_status (&tasks))
+      task_status_t status = task_iterator_run_status (&tasks);
+      if (task_status_active (status) || task_status_deleting (status))
         {
-          case TASK_STATUS_DELETE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_WAITING:
-          case TASK_STATUS_DELETE_WAITING:
-          case TASK_STATUS_REQUESTED:
-          case TASK_STATUS_RUNNING:
-          case TASK_STATUS_QUEUED:
-          case TASK_STATUS_STOP_REQUESTED:
-          case TASK_STATUS_STOP_WAITING:
-          case TASK_STATUS_PROCESSING:
-            {
-              task_t index = get_iterator_resource (&tasks);
-              /* Set the current user, for event checks. */
-              current_credentials.uuid = task_owner_uuid (index);
-              task_last_report_any_status (index, &global_current_report);
-              set_task_interrupted (index,
-                                    "Task process exited abnormally"
-                                    " (e.g. machine lost power or process was"
-                                    " sent SIGKILL)."
-                                    "  Setting scan status to Interrupted.");
-              global_current_report = 0;
-              free (current_credentials.uuid);
-              break;
-            }
-          default:
-            break;
+          task_t index = get_iterator_resource (&tasks);
+          /* Set the current user, for event checks. */
+          current_credentials.uuid = task_owner_uuid (index);
+          task_last_report_any_status (index, &global_current_report);
+          set_task_interrupted (index,
+                                "Task process exited abnormally"
+                                " (e.g. machine lost power or process was"
+                                " sent SIGKILL)."
+                                "  Setting scan status to Interrupted.");
+          global_current_report = 0;
+          free (current_credentials.uuid);
         }
     }
   cleanup_iterator (&tasks);
@@ -21441,6 +21428,12 @@ manage_delete_scanner (GSList *log_config, const db_conn_info_t *database,
       return 3;
     }
 
+  if (!strcmp (uuid, SCANNER_UUID_SCAN_CLUSTER_OPENVASD))
+    {
+      fprintf (stderr, "Scan Cluster OpenVASD Scanner can't be deleted.\n");
+      return 3;
+    }
+
   ret = manage_option_setup (log_config, database,
                              0 /* avoid_db_check_inserts */);
   if (ret)
@@ -21921,35 +21914,6 @@ agent_scanner_endpoint_exists (const char *host, int port,
 }
 
 /**
- * @brief Check whether a scanner is an Agent Controller or Sensor.
- *
- * @param[in] scanner_uuid UUID of the scanner.
- *
- * @return TRUE if the scanner is an Agent Controller or Sensor, FALSE otherwise.
- */
-static gboolean
-scanner_is_agent_controller_or_sensor (const char *scanner_uuid)
-{
-  scanner_t scanner = 0;
-
-  if (!scanner_uuid)
-    return FALSE;
-
-  sql_int64_ps (
-    &scanner,
-    "SELECT id FROM scanners "
-    "WHERE uuid = $1 "
-    "AND type IN ($2, $3) "
-    "LIMIT 1;",
-    SQL_STR_PARAM (scanner_uuid),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER_SENSOR),
-    NULL);
-
-  return scanner != 0;
-}
-
-/**
  * @brief Check whether a scanner port is invalid.
  *
  * @param[in]  port  Port to validate.
@@ -22050,7 +22014,7 @@ create_scanner (const char* name, const char *comment, const char *host,
   relay_unix_socket = relay_host && (*relay_host == '/');
   itype = atoi (type);
 
-  if (scanner_type_valid (itype) == 0)
+  if (!scanner_type_creatable (itype))
     {
       sql_rollback ();
       return CREATE_SCANNER_INVALID_TYPE;
@@ -22233,16 +22197,35 @@ create_scanner (const char* name, const char *comment, const char *host,
  * @return 0 success, 1 scanner exists already, 2 failed to find existing
  *         scanner, -1 error, 98 not allowed to copy cve scanner,
  *         97 not allowed Agent controller or Agent controller sensor scanner,
+ *         96 not allowed to copy scan cluster scanner,
  *         99 permission denied.
  */
 int
 copy_scanner (const char* name, const char* comment, const char *scanner_id,
               scanner_t* new_scanner)
 {
-  if (strcmp (scanner_id, SCANNER_UUID_CVE) == 0)
-    return 98;
-  if (scanner_is_agent_controller_or_sensor (scanner_id))
-    return 97;
+  scanner_t scanner = 0;
+
+  if (scanner_id == NULL
+      || find_resource_no_acl ("scanner", scanner_id, &scanner))
+    return -1;
+
+  if (scanner)
+    {
+      scanner_type_t type = get_scanner_type (scanner);
+
+      if (!scanner_type_cloneable (type))
+        {
+          if (type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+            return 96;
+          if (type == SCANNER_TYPE_CVE)
+            return 98;
+          if (type == SCANNER_TYPE_AGENT_CONTROLLER
+              || type == SCANNER_TYPE_AGENT_CONTROLLER_SENSOR)
+            return 97;
+          return -1;
+        }
+    }
 
   return copy_resource ("scanner", name, comment, scanner_id,
                         "host, port, type, ca_pub, credential", 1,
@@ -22305,17 +22288,14 @@ modify_scanner (const char *scanner_id, const char *name, const char *comment,
       return MODIFY_SCANNER_NOT_FOUND;
     }
 
-  if (type)
+  scanner_type_t current_type = get_scanner_type (scanner);
+  itype = type ? atoi (type) : current_type;
+  if (!scanner_type_modifiable (current_type)
+      || !scanner_type_modifiable (itype))
     {
-      itype = atoi (type);
-      if (scanner_type_valid (itype) == 0)
-        {
-          sql_rollback ();
-          return MODIFY_SCANNER_INVALID_TYPE;
-        }
+      sql_rollback ();
+      return MODIFY_SCANNER_INVALID_TYPE;
     }
-  else
-    itype = sql_int ("SELECT type FROM scanners WHERE id = %llu;", scanner);
 
   scanner_feature_status_t feature_res = check_scanner_feature (
     (scanner_type_t) itype);
@@ -22609,8 +22589,12 @@ delete_scanner (const char *scanner_id, int ultimate)
     }
 
   if (strcmp (scanner_id, SCANNER_UUID_CVE) == 0
-      || strcmp (scanner_id, SCANNER_UUID_DEFAULT) == 0)
-    return 3;
+      || strcmp (scanner_id, SCANNER_UUID_DEFAULT) == 0
+      || strcmp (scanner_id, SCANNER_UUID_SCAN_CLUSTER_OPENVASD) == 0)
+    {
+      sql_rollback ();
+      return 3;
+    }
 
   if (find_scanner_with_permission (scanner_id, &scanner, "delete_scanner"))
     {
@@ -23582,6 +23566,12 @@ verify_scanner (const char *scanner_id, char **version)
       cleanup_iterator (&scanner);
       return 0;
     }
+  else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      /* Verification has no report-specific instance endpoint. */
+      cleanup_iterator (&scanner);
+      return 2;
+    }
   assert (0);
   return -1;
 }
@@ -23635,6 +23625,9 @@ manage_get_scanners (GSList *log_config, const db_conn_info_t *database)
             break;
           case SCANNER_TYPE_OPENVASD:
             scanner_type_str = "openvasd";
+            break;
+          case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+            scanner_type_str = "scan-cluster-openvasd";
             break;
           case SCANNER_TYPE_OPENVASD_SENSOR:
             scanner_type_str = "openvasd-sensor";

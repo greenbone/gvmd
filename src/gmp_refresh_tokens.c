@@ -102,6 +102,7 @@ refresh_token_run (gmp_parser_t *gmp_parser, GError **error)
   token_rotation_result_t ret;
   gchar *response;
   int send_ret;
+  const gchar *renew;
 
   if (!feature_enabled (FEATURE_ID_JWT_AUTH))
     {
@@ -114,8 +115,16 @@ refresh_token_run (gmp_parser_t *gmp_parser, GError **error)
   token = entity_child (entity, "token");
   refresh_token = entity_child (entity, "refresh_token");
 
+  renew = entity_attribute (entity, "renew");
+  if (renew && strcmp (renew, "0") && strcmp (renew, "1"))
+    {
+      SEND_TO_CLIENT_OR_FAIL (
+        XML_ERROR_SYNTAX ("refresh_token", "Invalid renew attribute"));
+      return;
+    }
   ret = rotate_tokens (token ? token->text : NULL,
-                       refresh_token ? refresh_token->text : NULL, &pair);
+                       refresh_token ? refresh_token->text : NULL,
+                       renew == NULL || strcmp (renew, "0"), &pair);
   switch (ret)
     {
     case TOKEN_ROTATION_OK:

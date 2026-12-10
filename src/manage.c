@@ -48,6 +48,7 @@
 #include "manage_integration_report_exports.h"
 #include "manage_report_formats.h"
 #include "manage_scan_queue.h"
+#include "manage_scan_cluster_openvasd.h"
 #include "manage_schedules.h"
 #include "manage_settings.h"
 #include "manage_oci_image_targets.h"
@@ -840,6 +841,52 @@ scanner_type_valid (scanner_type_t scanner_type)
 }
 
 /**
+ * @brief Check whether a scanner type can be created through GMP or the CLI.
+ *
+ * Predefined scanners are managed internally.  Feature availability and
+ * permissions are checked separately.
+ *
+ * @param[in]  scanner_type  Scanner type.
+ *
+ * @return 1 if creation is allowed for this type, else 0.
+ */
+int
+scanner_type_creatable (scanner_type_t scanner_type)
+{
+  return scanner_type_valid (scanner_type)
+         && scanner_type != SCANNER_TYPE_CVE
+         && scanner_type != SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+}
+
+/**
+ * @brief Check whether a scanner type can be modified through GMP or the CLI.
+ *
+ * @param[in]  scanner_type  Current or requested scanner type.
+ *
+ * @return 1 if modification is allowed for this type, else 0.
+ */
+int
+scanner_type_modifiable (scanner_type_t scanner_type)
+{
+  return scanner_type_creatable (scanner_type);
+}
+
+/**
+ * @brief Check whether a scanner type can be cloned through GMP.
+ *
+ * @param[in]  scanner_type  Scanner type.
+ *
+ * @return 1 if cloning is allowed for this type, else 0.
+ */
+int
+scanner_type_cloneable (scanner_type_t scanner_type)
+{
+  return scanner_type_creatable (scanner_type)
+         && scanner_type != SCANNER_TYPE_AGENT_CONTROLLER
+         && scanner_type != SCANNER_TYPE_AGENT_CONTROLLER_SENSOR;
+}
+
+/**
  * @brief Check if required feature for a scanner type is enabled.
  *
  * @param scanner_type  Scanner type.
@@ -856,6 +903,14 @@ check_scanner_feature (scanner_type_t scanner_type)
   if (scanner_type == SCANNER_TYPE_OPENVASD
       || scanner_type == SCANNER_TYPE_OPENVASD_SENSOR)
     {
+      if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+        return SCANNER_FEATURE_OPENVASD_DISABLED;
+      return SCANNER_FEATURE_OK;
+    }
+  else if (scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      if (!feature_enabled (FEATURE_ID_SCAN_CLUSTER))
+        return SCANNER_FEATURE_SCAN_CLUSTER_DISABLED;
       if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
         return SCANNER_FEATURE_OPENVASD_DISABLED;
       return SCANNER_FEATURE_OK;
@@ -1461,6 +1516,69 @@ report_t global_current_report = (report_t) 0;
 /* General task facilities. */
 
 /**
+ * @brief Check whether a task or report has an active scan lifecycle.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Requested, Queued, Running, Processing, or a stopping status.
+ *         Deletion statuses are excluded.
+ */
+gboolean
+task_status_active (task_status_t status)
+{
+  return status == TASK_STATUS_REQUESTED
+         || status == TASK_STATUS_QUEUED
+         || status == TASK_STATUS_RUNNING
+         || status == TASK_STATUS_PROCESSING
+         || task_status_stopping (status);
+}
+
+/**
+ * @brief Check whether a task status requests deletion.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for normal or ultimate deletion requested/waiting.
+ */
+gboolean
+task_status_deleting (task_status_t status)
+{
+  return status == TASK_STATUS_DELETE_REQUESTED
+         || status == TASK_STATUS_DELETE_WAITING
+         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+}
+
+/**
+ * @brief Check whether a task or report is waiting to stop.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Stop Requested or Stop Waiting.
+ */
+gboolean
+task_status_stopping (task_status_t status)
+{
+  return status == TASK_STATUS_STOP_REQUESTED
+         || status == TASK_STATUS_STOP_WAITING;
+}
+
+/**
+ * @brief Check whether a task or report has reached a terminal status.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Done, Stopped, or Interrupted.
+ */
+gboolean
+task_status_terminal (task_status_t status)
+{
+  return status == TASK_STATUS_DONE
+         || status == TASK_STATUS_STOPPED
+         || status == TASK_STATUS_INTERRUPTED;
+}
+
+/**
  * @brief Get the name of a run status.
  *
  * @param[in]  status  Run status.
@@ -1693,6 +1811,9 @@ queue_scan_task (task_t task, int start_from, char **report_id_return)
     *report_id_return = report_id;
   else
     g_free (report_id);
+  /* The queue handler owns the report now; the requesting process may start
+   * another task and must not retain this report as its current scan. */
+  global_current_report = 0;
   return 0;
 }
 
@@ -2280,7 +2401,11 @@ run_task (const char *task_id, char **report_id, int from)
     return run_osp_task (task, from, report_id);
 
   if (scanner_type (scanner) == SCANNER_TYPE_OPENVASD
-    || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
+      || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR
+#if ENABLE_SCAN_CLUSTER
+      || scanner_type (scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+#endif
+     )
     return run_openvasd_task (task, from, report_id);
 
 #if ENABLE_AGENTS
@@ -2490,7 +2615,11 @@ stop_task (const char *task_id)
     return map_stop_osp_task_rc_to_modify_task_rc (stop_osp_task (task));
 
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD
-      || scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD_SENSOR)
+      || scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD_SENSOR
+#if ENABLE_SCAN_CLUSTER
+      || scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+#endif
+     )
     return stop_openvasd_task (task);
 
 #if ENABLE_CONTAINER_SCANNING
@@ -2639,8 +2768,7 @@ move_task (const char *task_id, const char *slave_id)
             should_resume_task = 1;
 
             status = task_run_status (task);
-            while (status == TASK_STATUS_STOP_REQUESTED
-                   || status == TASK_STATUS_STOP_WAITING)
+            while (task_status_stopping (status))
               {
                 sleep (5);
                 status = task_run_status (task);
@@ -2651,8 +2779,7 @@ move_task (const char *task_id, const char *slave_id)
         break;
       case TASK_STATUS_STOP_REQUESTED:
       case TASK_STATUS_STOP_WAITING:
-        while (status == TASK_STATUS_STOP_REQUESTED
-               || status == TASK_STATUS_STOP_WAITING)
+        while (task_status_stopping (status))
           {
             sleep (5);
             status = task_run_status (task);
@@ -2731,7 +2858,7 @@ credential_full_type (const char* abbreviation)
  * @param[in]  start            The start time of the performance report.
  * @param[in]  end              The end time of the performance report.
  * @param[in]  titles           The end titles for the performance report.
- * @param[in]  performance_str  The performance string.
+ * @param[out] performance_str  The performance string.
  * @param[out] error            Error return.
  *
  * @return 0 if successful, 6 could not connect to scanner or failed to get
@@ -2742,36 +2869,6 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
                             const char *titles, gchar **performance_str,
                             gchar **error)
 {
-  if (scanner_type (scanner) == SCANNER_TYPE_OPENVASD
-      || scanner_type (scanner) == SCANNER_TYPE_OPENVASD_SENSOR)
-    {
-      http_scanner_connector_t connector;
-      int err;
-      openvasd_get_performance_opts_t opts;
-
-      connector = http_scanner_connect (scanner, NULL);
-      if (!connector)
-        {
-          *error = g_strdup ("Could not connect to scanner");
-          return 6;
-        }
-
-      opts.start = start;
-      opts.end = end;
-      opts.titles = titles;
-
-      err = openvasd_parsed_performance (connector, opts, performance_str, error);
-      if (err)
-        {
-          g_warning ("Error getting openvasd performance report: %s", *error);
-          http_scanner_connector_free (connector);
-          return 6;
-        }
-
-      http_scanner_connector_free (connector);
-      return 0;
-    }
-
   osp_connect_data_t *conn_data;
   int return_value;
   osp_connection_t *connection = NULL;
@@ -2816,6 +2913,82 @@ get_osp_performance_string (scanner_t scanner, int start, int end,
   g_free (opts.titles);
 
   return 0;
+}
+
+/**
+ * @brief Get a performance report from an openvasd scanner.
+ *
+ * @copydetails get_osp_performance_string
+ */
+static int
+get_openvasd_performance_string (scanner_t scanner, int start, int end,
+                                 const char *titles, gchar **performance_str,
+                                 gchar **error)
+{
+  http_scanner_connector_t connector;
+  int err;
+  openvasd_get_performance_opts_t opts;
+
+  connector = http_scanner_connect (scanner, NULL);
+  if (!connector)
+    {
+      *error = g_strdup ("Could not connect to scanner");
+      return 6;
+    }
+
+  opts.start = start;
+  opts.end = end;
+  opts.titles = titles;
+
+  err = openvasd_parsed_performance (connector, opts, performance_str, error);
+  if (err)
+    {
+      g_warning ("Error getting openvasd performance report: %s", *error);
+      http_scanner_connector_free (connector);
+      return 6;
+    }
+
+  http_scanner_connector_free (connector);
+  return 0;
+}
+
+/**
+ * @brief Get a performance report using the scanner's protocol.
+ *
+ * @param[in]  scanner          Scanner to query.
+ * @param[in]  start            Start time.
+ * @param[in]  end              End time.
+ * @param[in]  titles           Requested report titles.
+ * @param[out] performance_str  Performance report.
+ * @param[out] error            Error message on connection/request failure.
+ *
+ * @return 0 success, 6 connection/request failure,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER if the scanner type is unsupported.
+ */
+static int
+get_performance_string (scanner_t scanner, int start, int end,
+                        const char *titles, gchar **performance_str,
+                        gchar **error)
+{
+  switch (scanner_type (scanner))
+    {
+      case SCANNER_TYPE_OPENVAS:
+      case SCANNER_TYPE_OSP_SENSOR:
+        return get_osp_performance_string (scanner, start, end, titles,
+                                           performance_str, error);
+      case SCANNER_TYPE_OPENVASD:
+      case SCANNER_TYPE_OPENVASD_SENSOR:
+        return get_openvasd_performance_string (scanner, start, end, titles,
+                                                performance_str, error);
+      case SCANNER_TYPE_CVE:
+      case SCANNER_TYPE_AGENT_CONTROLLER:
+      case SCANNER_TYPE_AGENT_CONTROLLER_SENSOR:
+      case SCANNER_TYPE_CONTAINER_IMAGE:
+      case SCANNER_TYPE_WEB_APPLICATION:
+      case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+      default:
+        return SYSTEM_REPORT_UNSUPPORTED_SCANNER;
+    }
 }
 
 /**
@@ -2894,6 +3067,7 @@ get_fallback_report_string(GString *fallback_report)
  * @return 0 if successful, 1 failed to find report type, 2 failed to find
  *         slave, 3 serving the fallback, 4 could not connect to slave,
  *         5 authentication failed, 6 failed to get system report,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type,
  *         -1 otherwise.
  */
 static int
@@ -2918,9 +3092,8 @@ get_system_report_types (const char *required_type, gchar ***start,
       if (slave == 0)
         return 2;
 
-      // Assume OSP scanner
-      ret = get_osp_performance_string (slave, 0, 0, "titles",
-                                        &astdout, &slave_error);
+      ret = get_performance_string (slave, 0, 0, "titles",
+                                    &astdout, &slave_error);
 
       if (ret)
         {
@@ -3022,6 +3195,7 @@ get_system_report_types (const char *required_type, gchar ***start,
  * @return 0 on success, 1 failed to find report type, 2 failed to find slave,
  *         3 used the fallback report,  4 could not connect to slave,
  *         5 authentication failed, 6 failed to get system report,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type,
  *         99 permission denied, -1 on error.
  */
 int
@@ -3214,7 +3388,8 @@ parse_performance_params (const char *duration,
  *
  * @return 0 if successful (including failure to find report), -1 on error,
  *         2 could not find slave scanner,
- *         3 if used the fallback report or got an error message to print
+ *         3 if used the fallback report or got an error message to print,
+ *         SYSTEM_REPORT_UNSUPPORTED_SCANNER for an unsupported scanner type.
  */
 int
 manage_system_report (const char *name, const char *duration,
@@ -3258,22 +3433,14 @@ manage_system_report (const char *name, const char *duration,
           // only duration
           time_t now;
           now = time (NULL);
-          return_code = get_osp_performance_string (slave,
-                                                    now - cmd_param_1,
-                                                    now,
-                                                    name,
-                                                    report,
-                                                    &slave_error);
+          return_code = get_performance_string (slave, now - cmd_param_1, now,
+                                                name, report, &slave_error);
         }
       else
         {
           // start and end time
-          return_code = get_osp_performance_string (slave,
-                                                    cmd_param_1,
-                                                    cmd_param_2,
-                                                    name,
-                                                    report,
-                                                    &slave_error);
+          return_code = get_performance_string (slave, cmd_param_1, cmd_param_2,
+                                                name, report, &slave_error);
         }
     }
   else
@@ -3334,6 +3501,12 @@ manage_system_report (const char *name, const char *duration,
 
   g_free (astderr);
   g_free (slave_error);
+
+  if (return_code == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
+    {
+      g_free (astdout);
+      return return_code;
+    }
 
   if (return_code == 6 || return_code == 7)
     return_code = 3;
@@ -6971,11 +7144,84 @@ scan_semaphore_update_end (int add_result_on_error,
 /* openvasd */
 
 /**
- * @brief Stop an openvasd task.
+ * @brief Send stop and deletion requests for a direct openvasd scan.
  *
- * @param[in]   task  The task.
+ * @param[in]  task          Task associated with the scan.
+ * @param[in]  report        Active scan report.
+ * @param[in]  request_stop  Whether to mark the task Stop Requested.
  *
- * @return 0 on success, else -1.
+ * @return 0 on success, -1 on connection/stop error, or scan deletion result.
+ */
+static int
+quiesce_direct_openvasd_scan_internal (task_t task, report_t report,
+                                      gboolean request_stop)
+{
+  char *scan_id = report_uuid (report);
+  http_scanner_connector_t connector = NULL;
+  int ret = -1;
+
+  if (!scan_id)
+    return -1;
+
+  connector = http_scanner_connect (task_scanner (task), scan_id);
+  if (connector)
+    {
+      if (request_stop)
+        set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
+      http_scanner_resp_t response = http_scanner_stop_scan (connector);
+      if (!request_stop && response && response->code == 404)
+        /* Deletion may arrive before scan creation or after scanner cleanup. */
+        ret = 0;
+      else if (response && response->code >= 0)
+        ret = delete_http_scanner_scan_with_retry (connector, scan_id);
+      http_scanner_response_cleanup (response);
+    }
+
+  http_scanner_connector_free (connector);
+  g_free (scan_id);
+  return ret;
+}
+
+/**
+ * @brief Stop a direct openvasd scan.
+ *
+ * @param[in]  task    Task associated with the scan.
+ * @param[in]  report  Active scan report.
+ *
+ * @return Result of the scanner stop/delete requests.
+ */
+static int
+stop_direct_openvasd_scan (task_t task, report_t report)
+{
+  return quiesce_direct_openvasd_scan_internal (task, report, TRUE);
+}
+
+/**
+ * @brief Stop and delete a direct openvasd scan before deleting its task.
+ *
+ * Preserve the task's pending deletion status.
+ *
+ * @param[in]  task    Task being deleted.
+ * @param[in]  report  Report associated with the scan.
+ *
+ * @return Result of the scanner stop/delete requests.
+ */
+static int
+quiesce_direct_openvasd_scan (task_t task, report_t report)
+{
+  return quiesce_direct_openvasd_scan_internal (task, report, FALSE);
+}
+
+/**
+ * @brief Stop a direct or scan cluster openvasd task.
+ *
+ * Continue local stop finalization even if scanner stop or deletion requests
+ * fail, returning the original stop result to the caller.
+ *
+ * @param[in]  task  Task to stop.
+ *
+ * @return 0 if stopped or inactive, 1 if stop requested,
+ *         -1 on error, or the backend scan deletion result.
  */
 static int
 stop_openvasd_task (task_t task)
@@ -6985,71 +7231,185 @@ stop_openvasd_task (task_t task)
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
       return -1;
     }
-  int ret = 0;
-  report_t scan_report;
-  char *scan_id;
-  task_t previous_task;
-  report_t previous_report;
 
-  scanner_t scanner;
-  http_scanner_resp_t response;
-  http_scanner_connector_t connector = NULL;
-
-  scan_report = task_running_report (task);
-  if (!scan_report)
+  report_t report = task_running_report (task);
+  if (!report)
     return 0;
 
-  previous_task = current_scanner_task;
-  previous_report = global_current_report;
-
-  scan_id = report_uuid (scan_report);
-  if (!scan_id)
+  int (*stop_scan) (task_t, report_t) = stop_direct_openvasd_scan;
+  int (*end_scan) (task_t, int, gboolean) = handle_openvasd_scan_end;
+#if ENABLE_SCAN_CLUSTER
+  if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
     {
-      ret = -1;
-      goto end_stop_openvasd;
+      stop_scan = stop_scan_cluster_openvasd_scan;
+      end_scan = handle_scan_cluster_openvasd_scan_end;
     }
-  scanner = task_scanner (task);
-  connector = http_scanner_connect (scanner, scan_id);
-  if (!connector)
-    {
-      ret = -1;
-      g_free (scan_id);
-      goto end_stop_openvasd;
-    }
+#endif
 
+  task_t previous_task = current_scanner_task;
+  report_t previous_report = global_current_report;
   current_scanner_task = task;
-  global_current_report = task_running_report (task);
-  set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
-  response = http_scanner_stop_scan (connector);
-  if (response->code < 0)
-    {
-      ret = -1;
-      http_scanner_response_cleanup (response);
-      g_free (scan_id);
-      goto end_stop_openvasd;
-    }
-  http_scanner_response_cleanup (response);
+  global_current_report = report;
 
-  ret = delete_http_scanner_scan_with_retry (connector, scan_id);
-  g_free (scan_id);
+  int ret = stop_scan (task, report);
+  /* Use the stopped handling code, not the stop result: zero would mean Done.
+   * Direct scans finalize even on failure; cluster scans preserve the stop
+   * request for their handler. Return the original stop result to the caller. */
+  end_scan (task, -2, FALSE);
 
-end_stop_openvasd:
-  http_scanner_connector_free (connector);
-  set_task_end_time_epoch (task, time (NULL));
-  set_task_run_status (task, TASK_STATUS_STOPPED);
-  if (scan_report)
-    {
-      set_scan_end_time_epoch (scan_report, time (NULL));
-      set_report_scan_run_status (scan_report, TASK_STATUS_STOPPED);
-    }
   current_scanner_task = previous_task;
   global_current_report = previous_report;
-
   return ret;
 }
 
 /**
- * @brief Fork a child to handle an openvasd scan's fetching and inserting.
+ * @brief Complete a task deletion requested during scan handling.
+ *
+ * @param[in]  task    Task to delete.
+ * @param[in]  report  Report owned by this handler.
+ *
+ * @return -2 if deletion completed or the task was already removed/trashed,
+ *         -3 if the request changed or deletion failed.
+ */
+static int
+complete_openvasd_task_deletion (task_t task, report_t report)
+{
+  sql_begin_immediate ();
+  /* Match existing task deletion: reports table, task row, then report row.
+   * Take the table lock before holding any task row while waiting for it.
+   * No network work occurs here. */
+  int retries = get_max_table_lock_retries ();
+  int locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  while (locked == 0 && retries-- > 0)
+    locked = sql_table_lock_wait ("reports", LOCK_TIMEOUT);
+  if (locked <= 0)
+    {
+      sql_rollback ();
+      g_warning ("%s: reports table locked while deleting task %llu",
+                 __func__, task);
+      return -3;
+    }
+
+  sql ("SELECT id FROM tasks WHERE id = %llu FOR UPDATE;", task);
+  if (!resource_with_id_exists ("task", task))
+    {
+      sql_commit ();
+      return -2;
+    }
+
+  task_status_t status = task_run_status (task);
+  if (!task_status_deleting (status))
+    {
+      sql_rollback ();
+      return -3;
+    }
+  gboolean ultimate = status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+                      || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+  int hidden = sql_int ("SELECT hidden FROM tasks WHERE id = %llu;", task);
+  if (hidden == 2 && !ultimate)
+    {
+      sql_commit ();
+      return -2;
+    }
+  if (hidden == 1 || current_credentials.uuid == NULL)
+    {
+      sql_rollback ();
+      g_warning ("%s: unable to complete deletion of task %llu", __func__, task);
+      return -3;
+    }
+
+  if (resource_with_id_exists ("report", report))
+    {
+      task_t report_owner;
+      sql ("SELECT id FROM reports WHERE id = %llu FOR UPDATE;", report);
+      if (report_task (report, &report_owner) || report_owner != task)
+        {
+          sql_rollback ();
+          return -3;
+        }
+      time_t now = time (NULL);
+      set_task_run_status (task, TASK_STATUS_STOPPED);
+      set_report_scan_run_status (report, TASK_STATUS_STOPPED);
+      set_task_end_time_epoch (task, now);
+      set_scan_end_time_epoch (report, now);
+    }
+  else
+    {
+      set_task_run_status (task, TASK_STATUS_STOPPED);
+      set_task_end_time_epoch (task, time (NULL));
+    }
+
+  /* Stopped reports can be removed by ultimate deletion. Keep this transition
+   * in the deletion transaction so failure restores the pending request.
+   * TODO: Coordinate run_openvasd_task()/request_delete_task_uuid() state checks
+   * with these locks. */
+  if (delete_task (task, ultimate))
+    {
+      sql_rollback ();
+      g_warning ("%s: failed to delete task %llu", __func__, task);
+      return -3;
+    }
+  sql_commit ();
+  return -2;
+}
+
+/**
+ * @brief Stop scan activity and complete requested task deletion.
+ *
+ * Attempt to cancel cluster setup or stop and delete the scanner scan before
+ * deleting the task and its reports. Log failures of these requests and
+ * continue task deletion.
+ *
+ * @param[in]  task    Task to delete.
+ * @param[in]  report  Report associated with the scan.
+ *
+ * @return 1 if deletion is not requested, -2 if removed/trashed or already gone,
+ *         -3 if validation or task deletion failed.
+ */
+int
+handle_pending_openvasd_task_deletion (task_t task, report_t report)
+{
+  int ret = -2;
+  if (resource_with_id_exists ("task", task))
+    {
+      if (!task_status_deleting (task_run_status (task)))
+        return 1;
+
+      int (*quiesce_scan) (task_t, report_t) = quiesce_direct_openvasd_scan;
+#if ENABLE_SCAN_CLUSTER
+      if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+        quiesce_scan = quiesce_scan_cluster_openvasd_scan;
+#endif
+      if (resource_with_id_exists ("report", report))
+        {
+          task_t report_owner;
+          if (report_task (report, &report_owner) || report_owner != task)
+            return -3;
+          /* Network requests precede the deletion transaction. The callback
+           * must preserve pending deletion flags, including on failure. */
+          if (quiesce_scan (task, report))
+            g_warning ("%s: unable to quiesce task %llu; continuing deletion",
+                       __func__, task);
+        }
+
+      task_t previous_task = current_scanner_task;
+      report_t previous_report = global_current_report;
+      current_scanner_task = task;
+      global_current_report = report;
+      ret = complete_openvasd_task_deletion (task, report);
+      current_scanner_task = previous_task;
+      global_current_report = previous_report;
+    }
+  if (ret == -2 && current_scanner_task == task)
+    {
+      current_scanner_task = 0;
+      global_current_report = 0;
+    }
+  return ret;
+}
+
+/**
+ * @brief Fork a child to handle a direct or scan cluster openvasd scan.
  *
  * @param[in]   task       The task.
  * @param[in]   target     The target.
@@ -7087,7 +7447,6 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
         break;
       case -1:
         /* Parent, failed to fork. */
-        global_current_report = 0;
         g_warning ("%s: Failed to fork: %s",
                    __func__,
                    strerror (errno));
@@ -7118,41 +7477,116 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
   reinit_manage_process ();
   manage_session_init (current_credentials.uuid);
 
-  if (handle_openvasd_scan_start (task, target, report_id, from, FALSE,
-                                  &discovery_scan))
+  int (*start_scan) (task_t, target_t, const char *, int, gboolean, gboolean *)
+    = handle_openvasd_scan_start;
+  int (*handle_scan) (task_t, report_t, const char *, time_t)
+    = handle_openvasd_scan;
+  int (*end_scan) (task_t, int, gboolean) = handle_openvasd_scan_end;
+  const char *scanner_name = "openvasd";
+#if ENABLE_SCAN_CLUSTER
+  if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      start_scan = handle_scan_cluster_openvasd_scan_start;
+      handle_scan = handle_scan_cluster_openvasd_scan;
+      end_scan = handle_scan_cluster_openvasd_scan_end;
+      scanner_name = "scan cluster";
+    }
+#endif
+
+  if (start_scan (task, target, report_id, from, FALSE, &discovery_scan))
     {
       g_free (report_id);
       gvm_close_sentry ();
       exit (-1);
     }
 
-  setproctitle ("openvasd: Handling scan %s", report_id);
+  setproctitle ("%s: Handling scan %s", scanner_name, report_id);
 
-  rc = handle_openvasd_scan (task, global_current_report, report_id, 0);
+  rc = handle_scan (task, global_current_report, report_id, 0);
   g_free (report_id);
-  rc = handle_openvasd_scan_end (task, rc, discovery_scan);
+  rc = end_scan (task, rc, discovery_scan);
   gvm_close_sentry ();
   exit (rc);
 }
 
 /**
- * @brief Start a task on an openvasd scanner.
+ * @brief Check prerequisites for running a direct openvasd scan.
+ *
+ * @param[in]  task  Task to start.
+ * @param[in]  from  Start or resume mode.
+ *
+ * @return 0 if eligible, -1 if openvasd is disabled.
+ */
+static int
+pre_run_direct_openvasd_scan (task_t task, int from)
+{
+  (void) task;
+  (void) from;
+  if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
+    {
+      g_warning ("%s: openvasd runtime flag is disabled", __func__);
+      return -1;
+    }
+  return 0;
+}
+
+#if ENABLE_SCAN_CLUSTER
+/**
+ * @brief Check prerequisites for running a scan cluster openvasd scan.
+ *
+ * @param[in]  task  Task to start.
+ * @param[in]  from  0 for a new scan; resuming is unsupported.
+ *
+ * @return 0 if eligible, 1 if active, 4 if resuming,
+ *         -1 if a required feature is disabled or deletion is in progress.
+ */
+static int
+pre_run_scan_cluster_openvasd_scan (task_t task, int from)
+{
+  if (from)
+    return 4;
+  if (check_scanner_feature (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+      != SCANNER_FEATURE_OK)
+    {
+      g_warning ("%s: scan cluster or openvasd runtime flag is disabled", __func__);
+      return -1;
+    }
+  /* TODO: Replace this provisional guard with shared atomic acceptance.
+   * Concurrent starts can still race this status check. */
+  task_status_t status = task_run_status (task);
+  if (task_status_active (status))
+    return 1;
+  if (task_status_deleting (status))
+    return -1;
+  /* TODO: Check configuration readiness when its management/GMP error mapping
+   * is added. The intermediate dummy backend needs no node-manager settings. */
+  return 0;
+}
+#endif /* ENABLE_SCAN_CLUSTER */
+
+/**
+ * @brief Start a task on a direct or scan cluster openvasd scanner.
  *
  * @param[in]   task       The task.
  * @param[in]   from       0 start from beginning, 1 continue from stopped,
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return 0 success, 1 cluster task already active, 4 cluster resume unsupported,
+ *         99 permission denied, -1 unavailable feature, deletion, or other error.
  */
 static int
 run_openvasd_task (task_t task, int from, char **report_id)
 {
-  if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
-    {
-      g_warning ("%s: openvasd runtime flag is disabled", __func__);
-      return -1;
-    }
+  int (*pre_run_scan) (task_t, int) = pre_run_direct_openvasd_scan;
+#if ENABLE_SCAN_CLUSTER
+  if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    pre_run_scan = pre_run_scan_cluster_openvasd_scan;
+#endif
+  int ret = pre_run_scan (task, from);
+  if (ret)
+    return ret;
+
   target_t target;
 
   target = task_target (task);
