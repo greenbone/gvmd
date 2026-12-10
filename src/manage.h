@@ -981,6 +981,18 @@ severity_data_level_counts (const severity_data_t*,
 
 /* General task facilities. */
 
+gboolean
+task_status_active (task_status_t);
+
+gboolean
+task_status_deleting (task_status_t);
+
+gboolean
+task_status_stopping (task_status_t);
+
+gboolean
+task_status_terminal (task_status_t);
+
 const char*
 run_status_name (task_status_t);
 

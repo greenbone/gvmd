@@ -1516,6 +1516,69 @@ report_t global_current_report = (report_t) 0;
 /* General task facilities. */
 
 /**
+ * @brief Check whether a task or report has an active scan lifecycle.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Requested, Queued, Running, Processing, or a stopping status.
+ *         Deletion statuses are excluded.
+ */
+gboolean
+task_status_active (task_status_t status)
+{
+  return status == TASK_STATUS_REQUESTED
+         || status == TASK_STATUS_QUEUED
+         || status == TASK_STATUS_RUNNING
+         || status == TASK_STATUS_PROCESSING
+         || task_status_stopping (status);
+}
+
+/**
+ * @brief Check whether a task status requests deletion.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for normal or ultimate deletion requested/waiting.
+ */
+gboolean
+task_status_deleting (task_status_t status)
+{
+  return status == TASK_STATUS_DELETE_REQUESTED
+         || status == TASK_STATUS_DELETE_WAITING
+         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
+}
+
+/**
+ * @brief Check whether a task or report is waiting to stop.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Stop Requested or Stop Waiting.
+ */
+gboolean
+task_status_stopping (task_status_t status)
+{
+  return status == TASK_STATUS_STOP_REQUESTED
+         || status == TASK_STATUS_STOP_WAITING;
+}
+
+/**
+ * @brief Check whether a task or report has reached a terminal status.
+ *
+ * @param[in]  status  Task or report status.
+ *
+ * @return TRUE for Done, Stopped, or Interrupted.
+ */
+gboolean
+task_status_terminal (task_status_t status)
+{
+  return status == TASK_STATUS_DONE
+         || status == TASK_STATUS_STOPPED
+         || status == TASK_STATUS_INTERRUPTED;
+}
+
+/**
  * @brief Get the name of a run status.
  *
  * @param[in]  status  Run status.
@@ -2705,8 +2768,7 @@ move_task (const char *task_id, const char *slave_id)
             should_resume_task = 1;
 
             status = task_run_status (task);
-            while (status == TASK_STATUS_STOP_REQUESTED
-                   || status == TASK_STATUS_STOP_WAITING)
+            while (task_status_stopping (status))
               {
                 sleep (5);
                 status = task_run_status (task);
@@ -2717,8 +2779,7 @@ move_task (const char *task_id, const char *slave_id)
         break;
       case TASK_STATUS_STOP_REQUESTED:
       case TASK_STATUS_STOP_WAITING:
-        while (status == TASK_STATUS_STOP_REQUESTED
-               || status == TASK_STATUS_STOP_WAITING)
+        while (task_status_stopping (status))
           {
             sleep (5);
             status = task_run_status (task);
@@ -7202,22 +7263,6 @@ stop_openvasd_task (task_t task)
 }
 
 /**
- * @brief Check whether a task status requests deletion.
- *
- * @param[in]  status  Task status.
- *
- * @return TRUE for normal or ultimate deletion requested/waiting.
- */
-static gboolean
-openvasd_task_deleting (task_status_t status)
-{
-  return status == TASK_STATUS_DELETE_REQUESTED
-         || status == TASK_STATUS_DELETE_WAITING
-         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
-}
-
-/**
  * @brief Complete a task deletion requested during scan handling.
  *
  * @param[in]  task    Task to delete.
@@ -7253,7 +7298,7 @@ complete_openvasd_task_deletion (task_t task, report_t report)
     }
 
   task_status_t status = task_run_status (task);
-  if (!openvasd_task_deleting (status))
+  if (!task_status_deleting (status))
     {
       sql_rollback ();
       return -3;
@@ -7327,7 +7372,7 @@ handle_pending_openvasd_task_deletion (task_t task, report_t report)
   int ret = -2;
   if (resource_with_id_exists ("task", task))
     {
-      if (!openvasd_task_deleting (task_run_status (task)))
+      if (!task_status_deleting (task_run_status (task)))
         return 1;
 
       int (*quiesce_scan) (task_t, report_t) = quiesce_direct_openvasd_scan;
@@ -7508,23 +7553,11 @@ pre_run_scan_cluster_openvasd_scan (task_t task, int from)
     }
   /* TODO: Replace this provisional guard with shared atomic acceptance.
    * Concurrent starts can still race this status check. */
-  switch (task_run_status (task))
-    {
-      case TASK_STATUS_REQUESTED:
-      case TASK_STATUS_QUEUED:
-      case TASK_STATUS_RUNNING:
-      case TASK_STATUS_PROCESSING:
-      case TASK_STATUS_STOP_REQUESTED:
-      case TASK_STATUS_STOP_WAITING:
-        return 1;
-      case TASK_STATUS_DELETE_REQUESTED:
-      case TASK_STATUS_DELETE_WAITING:
-      case TASK_STATUS_DELETE_ULTIMATE_REQUESTED:
-      case TASK_STATUS_DELETE_ULTIMATE_WAITING:
-        return -1;
-      default:
-        break;
-    }
+  task_status_t status = task_run_status (task);
+  if (task_status_active (status))
+    return 1;
+  if (task_status_deleting (status))
+    return -1;
   /* TODO: Check configuration readiness when its management/GMP error mapping
    * is added. The intermediate dummy backend needs no node-manager settings. */
   return 0;

@@ -3129,16 +3129,8 @@ task_in_use (task_t task)
 {
   task_status_t status;
   status = task_run_status (task);
-  return status == TASK_STATUS_DELETE_REQUESTED
-         || status == TASK_STATUS_DELETE_WAITING
-         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING
-         || status == TASK_STATUS_REQUESTED
-         || status == TASK_STATUS_RUNNING
-         || status == TASK_STATUS_QUEUED
-         || status == TASK_STATUS_STOP_REQUESTED
-         || status == TASK_STATUS_STOP_WAITING
-         || status == TASK_STATUS_PROCESSING;
+  return task_status_deleting (status)
+         || task_status_active (status);
 }
 
 /**
@@ -4545,34 +4537,20 @@ stop_active_tasks ()
   init_task_iterator (&tasks, &get);
   while (next (&tasks))
     {
-      switch (task_iterator_run_status (&tasks))
+      task_status_t status = task_iterator_run_status (&tasks);
+      if (task_status_active (status) || task_status_deleting (status))
         {
-          case TASK_STATUS_DELETE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_WAITING:
-          case TASK_STATUS_DELETE_WAITING:
-          case TASK_STATUS_REQUESTED:
-          case TASK_STATUS_RUNNING:
-          case TASK_STATUS_QUEUED:
-          case TASK_STATUS_STOP_REQUESTED:
-          case TASK_STATUS_STOP_WAITING:
-          case TASK_STATUS_PROCESSING:
-            {
-              task_t index = get_iterator_resource (&tasks);
-              /* Set the current user, for event checks. */
-              current_credentials.uuid = task_owner_uuid (index);
-              task_last_report_any_status (index, &global_current_report);
-              set_task_interrupted (index,
-                                    "Task process exited abnormally"
-                                    " (e.g. machine lost power or process was"
-                                    " sent SIGKILL)."
-                                    "  Setting scan status to Interrupted.");
-              global_current_report = 0;
-              free (current_credentials.uuid);
-              break;
-            }
-          default:
-            break;
+          task_t index = get_iterator_resource (&tasks);
+          /* Set the current user, for event checks. */
+          current_credentials.uuid = task_owner_uuid (index);
+          task_last_report_any_status (index, &global_current_report);
+          set_task_interrupted (index,
+                                "Task process exited abnormally"
+                                " (e.g. machine lost power or process was"
+                                " sent SIGKILL)."
+                                "  Setting scan status to Interrupted.");
+          global_current_report = 0;
+          free (current_credentials.uuid);
         }
     }
   cleanup_iterator (&tasks);
