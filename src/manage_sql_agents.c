@@ -58,14 +58,11 @@ agent_column_exists (const gchar *column_name, const gchar *value)
       return -1;
     }
 
-  gchar *insert_value = sql_insert (value);
-  gchar *query = g_strdup_printf ("SELECT COUNT(*) FROM agents WHERE %s = %s;",
-                                  column_name, insert_value);
+  gchar *query = g_strdup_printf ("SELECT COUNT(*) FROM agents WHERE %s = $1;",
+                                  column_name);
 
-  int result = sql_int (query);
-
+  int result = sql_int_ps (query, SQL_STR_PARAM (value), NULL);
   g_free (query);
-  g_free (insert_value);
 
   if (result < 0)
     g_warning ("%s: SQL execution failed for column %s", __func__, column_name);
