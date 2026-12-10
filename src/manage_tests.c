@@ -109,6 +109,18 @@ Ensure (manage, truncate_text_truncates)
   g_free (given);
 }
 
+Ensure (manage, truncate_text_preserves_utf8_characters)
+{
+  gchar at_boundary[] = "AéZ";
+  gchar inside_character[] = "AéZ";
+
+  truncate_text (at_boundary, 1, FALSE, NULL);
+  assert_that (at_boundary, is_equal_to_string ("A"));
+
+  truncate_text (inside_character, 2, FALSE, NULL);
+  assert_that (inside_character, is_equal_to_string ("A"));
+}
+
 Ensure (manage, truncate_text_does_not_truncate)
 {
   const gchar *original;
@@ -165,6 +177,17 @@ Ensure (manage, truncate_text_preserves_xml)
   truncate_text (given, 5, 1 /* Preserve entities. */, NULL /* No suffix. */);
   assert_that (given, is_equal_to_string ("12"));
   g_free (given);
+}
+
+/* xml_escape_text_truncated */
+
+Ensure (manage, xml_escape_text_truncated_at_string_end)
+{
+  gchar *escaped;
+
+  escaped = xml_escape_text_truncated ("Aé", 2, NULL);
+  assert_that (escaped, is_equal_to_string ("A"));
+  g_free (escaped);
 }
 
 /* get_certificate_info */
@@ -234,11 +257,15 @@ main (int argc, char **argv)
   add_test_with_context (suite, manage, truncate_certificate_extra_data);
 
   add_test_with_context (suite, manage, truncate_text_truncates);
+  add_test_with_context (suite, manage, truncate_text_preserves_utf8_characters);
   add_test_with_context (suite, manage, truncate_text_does_not_truncate);
   add_test_with_context (suite, manage, truncate_text_handles_null);
   add_test_with_context (suite, manage, truncate_text_appends_suffix);
   add_test_with_context (suite, manage, truncate_text_skips_suffix);
   add_test_with_context (suite, manage, truncate_text_preserves_xml);
+
+  add_test_with_context (suite, manage,
+                         xml_escape_text_truncated_at_string_end);
 
   add_test_with_context (suite, manage, get_certificate_info_returns_serial);
 

@@ -711,14 +711,15 @@ truncate_text (gchar *string, size_t max_len, gboolean xml, const char *suffix)
       size_t offset;
       offset = max_len;
 
-      // Move offset according according to suffix length
+      // Move offset according to suffix length
       if (suffix && strlen (suffix) < max_len)
         offset = offset - strlen (suffix);
 
       // Go back to start of UTF-8 character
-      if (offset > 0 && (string[offset] & 0x80) == 0x80)
+      if (offset > 0 && (string[offset] & 0xC0) == 0x80)
         {
-          offset = g_utf8_find_prev_char (string, string + offset) - string;
+          gchar *prev = g_utf8_find_prev_char (string, string + offset);
+          offset = prev ? prev - string : 0;
         }
 
       if (xml)
@@ -778,7 +779,7 @@ xml_escape_text_truncated (const char *string, size_t max_len,
 
       offset_next = g_utf8_find_next_char (string + max_len,
                                            string + orig_len);
-      offset = offset_next - string;
+      offset = offset_next ? offset_next - string : orig_len;
       escaped = g_markup_escape_text (string, offset);
     }
 
