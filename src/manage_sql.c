@@ -18564,8 +18564,7 @@ delete_task_lock (task_t task, int ultimate)
  * @param[in]  task_pointer  A pointer to the task.
  *
  * @return 0 if deleted, 1 if delete requested, 2 if task is hidden,
- *         3 if reports table is locked,
- *         -1 if error, -5 if scanner is down.
+ *         3 if reports table is locked, -1 if error.
  */
 int
 request_delete_task (task_t* task_pointer)
@@ -18588,18 +18587,15 @@ request_delete_task (task_t* task_pointer)
 
   switch (stop_task_internal (task))
     {
-      case 0:    /* Stopped. */
+      case STOP_TASK_OK_STOPPED:    /* Stopped. */
         return delete_task_lock (task, 1);
-      case 1:    /* Stop requested. */
+      case STOP_TASK_OK_STOP_REQUESTED:    /* Stop requested. */
         set_task_run_status (task, TASK_STATUS_DELETE_ULTIMATE_REQUESTED);
         return 1;
       default:   /* Programming error. */
         assert (0);
-      case -1:   /* Error. */
+      case STOP_TASK_INTERNAL_ERROR:   /* Error. */
         return -1;
-        break;
-      case -5:   /* Scanner down. */
-        return -5;
         break;
     }
 
@@ -18617,8 +18613,7 @@ request_delete_task (task_t* task_pointer)
  * @param[in]  ultimate  Whether to remove entirely, or to trashcan.
  *
  * @return 0 deleted, 1 delete requested, 2 task is hidden, 3 failed to find
- *         task, 4 reports table locked, 99 permission denied,
- *         -1 error, -5 scanner is down, -7 no CA cert.
+ *         task, 4 reports table locked, 99 permission denied, -1 error.
  */
 int
 request_delete_task_uuid (const char *task_id, int ultimate)
@@ -18695,7 +18690,7 @@ request_delete_task_uuid (const char *task_id, int ultimate)
 
   switch (stop_task_internal (task))
     {
-      case 0:    /* Stopped. */
+      case STOP_TASK_OK_STOPPED:    /* Stopped. */
         {
           int ret;
 
@@ -18728,7 +18723,7 @@ request_delete_task_uuid (const char *task_id, int ultimate)
             sql_commit ();
           return ret;
         }
-      case 1:    /* Stop requested. */
+      case STOP_TASK_OK_STOP_REQUESTED:    /* Stop requested. */
         if (ultimate)
           set_task_run_status (task,
                                TASK_STATUS_DELETE_ULTIMATE_REQUESTED);
@@ -18739,17 +18734,9 @@ request_delete_task_uuid (const char *task_id, int ultimate)
         return 1;
       default:   /* Programming error. */
         assert (0);
-      case -1:   /* Error. */
+      case STOP_TASK_INTERNAL_ERROR:   /* Error. */
         sql_rollback ();
         return -1;
-        break;
-      case -5:   /* Scanner down. */
-        sql_rollback ();
-        return -5;
-        break;
-      case -7:   /* No CA cert. */
-        sql_rollback ();
-        return -5;
         break;
     }
 

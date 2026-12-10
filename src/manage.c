@@ -1828,7 +1828,7 @@ queue_scan_task (task_t task, int start_from, char **report_id_return)
  * @return 0 success, 99 permission denied, -1 error,
  *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
-static int
+static run_task_return_t
 run_osp_task (task_t task, int from, char **report_id)
 {
   target_t target;
@@ -1843,17 +1843,17 @@ run_osp_task (task_t task, int from, char **report_id)
       if (find_target_with_permission (uuid, &found, "get_targets"))
         {
           g_free (uuid);
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
       g_free (uuid);
       if (found == 0)
-        return 99;
+        return RUN_TASK_PERMISSION_DENIED;
 
       if (target_alive_tests (target) & ALIVE_TEST_HOST_DISCOVERY_IPV6)
         {
           g_warning ("%s: Host Discovery IPv6 is not supported by OSP scanners",
                      __func__);
-          return -10;
+          return RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED;
         }
     }
 
@@ -1862,7 +1862,7 @@ run_osp_task (task_t task, int from, char **report_id)
       if (queue_scan_task (task, from, report_id))
         {
           g_warning ("Couldn't queue OSP scan");
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
     }
   else
@@ -1870,11 +1870,11 @@ run_osp_task (task_t task, int from, char **report_id)
       if (fork_osp_scan_handler (task, target, from, report_id))
         {
           g_warning ("Couldn't fork OSP scan handler");
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
     }
 
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 /**
@@ -2045,7 +2045,7 @@ fork_cve_scan_handler (task_t task, target_t target)
  *
  * @return 0 success, 99 permission denied, -1 error, -9 failed to fork.
  */
-static int
+static run_task_return_t
 run_cve_task (task_t task)
 {
   target_t target;
@@ -2060,19 +2060,19 @@ run_cve_task (task_t task)
       if (find_target_with_permission (uuid, &found, "get_targets"))
         {
           g_free (uuid);
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
       g_free (uuid);
       if (found == 0)
-        return 99;
+        return RUN_TASK_PERMISSION_DENIED;
     }
 
   if (fork_cve_scan_handler (task, target))
     {
       g_warning ("Couldn't fork CVE scan handler");
-      return -1;
+      return RUN_TASK_INTERNAL_ERROR;
     }
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 
@@ -2284,12 +2284,12 @@ slave_get_relay (const char *original_host,
 }
 
 /* Prototype */
-static int
+static run_task_return_t
 run_openvasd_task (task_t task, int from, char **report_id);
 
 #if ENABLE_AGENTS
 /* Prototype */
-static int
+static run_task_return_t
 run_agent_control_task (task_t task, char **report_id);
 #endif
 
@@ -2353,7 +2353,7 @@ scans_blocked_by_maintenance_window (const char *user_uuid)
  *         -9 fork failed,
  *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
-static int
+static run_task_return_t
 run_task (const char *task_id, char **report_id, int from)
 {
   task_t task;
@@ -2365,11 +2365,11 @@ run_task (const char *task_id, char **report_id, int from)
     {
       g_warning ("%s: task %s cannot be started or resumed"
                  " in maintenance window", __func__, task_id);
-      return -8;
+      return RUN_TASK_MAINTENANCE;
     }
 
   if (current_scanner_task)
-    return -6;
+    return RUN_TASK_PROCESS_BUSY;
 
   if (from == 0)
     permission = "start_task";
@@ -2383,15 +2383,15 @@ run_task (const char *task_id, char **report_id, int from)
 
   task = 0;
   if (find_task_with_permission (task_id, &task, permission))
-    return -1;
+    return RUN_TASK_INTERNAL_ERROR;
   if (task == 0)
-    return 3;
+    return RUN_TASK_NOT_FOUND;
 
   scanner = task_scanner (task);
   assert (scanner);
   ret = check_available ("scanner", scanner, "get_scanners");
   if (ret)
-    return ret;
+    return ret == 99 ? RUN_TASK_PERMISSION_DENIED : RUN_TASK_INTERNAL_ERROR;
 
   if (scanner_type (scanner) == SCANNER_TYPE_CVE)
     return run_cve_task (task);
@@ -2414,7 +2414,7 @@ run_task (const char *task_id, char **report_id, int from)
     {
       if (from == 1)
         // Resume task is not supported by agent controller
-        return 4;
+        return RUN_TASK_RESUME_UNSUPPORTED;
       return run_agent_control_task (task, report_id);
     }
 #endif
@@ -2429,12 +2429,12 @@ run_task (const char *task_id, char **report_id, int from)
     {
       if (from == 1)
         // Resume task is not supported in initial version.
-        return 4;
+        return RUN_TASK_RESUME_UNSUPPORTED;
       return run_web_application_task (task, 0, report_id);
     }
 #endif
 
-  return -1; // Unknown scanner type
+  return RUN_TASK_INTERNAL_ERROR; // Unknown scanner type
 }
 
 /**
@@ -2459,11 +2459,11 @@ run_task (const char *task_id, char **report_id, int from)
  *         -9 fork failed,
  *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
-int
+run_task_return_t
 start_task (const char *task_id, char **report_id)
 {
   if (acl_user_may ("start_task") == 0)
-    return 99;
+    return RUN_TASK_PERMISSION_DENIED;
 
   return run_task (task_id, report_id, 0);
 }
@@ -2530,15 +2530,14 @@ end_stop_osp:
 }
 
 /**
- * @brief Map the return code of stop_osp_task to an modify
- * task return code.
+ * @brief Map an OSP stop protocol result to a stop request result.
  *
  * @param[in]   rc  The stop_osp_task (..) return code.
  *
- * @return The corresponding modify task return code.
+ * @return The corresponding stop request result.
  */
 static stop_task_return_t
-map_stop_osp_task_rc_to_modify_task_rc (int rc)
+map_stop_osp_task_rc_to_stop_task_rc (int rc)
 {
   switch (rc)
     {
@@ -2553,13 +2552,32 @@ map_stop_osp_task_rc_to_modify_task_rc (int rc)
 }
 
 /**
+ * @brief Map an openvasd stop result to a stop request result.
+ *
+ * @param[in]  rc  Backend stop result; direct scans return 0/-1, cluster 0/1.
+ *
+ * @return The corresponding stop request result, or internal error for an
+ *         unexpected backend result.
+ */
+static stop_task_return_t
+map_stop_openvasd_task_rc_to_stop_task_rc (int rc)
+{
+  switch (rc)
+    {
+      case 0: return STOP_TASK_OK_STOPPED;
+      case 1: return STOP_TASK_OK_STOP_REQUESTED;
+      default: return STOP_TASK_INTERNAL_ERROR;
+    }
+}
+
+/**
  * @brief Initiate stopping a task.
  *
  * @param[in]  task  Task.
  *
  * @return 0 on success, 1 if stop requested.
  */
-int
+stop_task_return_t
 stop_task_internal (task_t task)
 {
   task_status_t run_status;
@@ -2579,10 +2597,10 @@ stop_task_internal (task_t task)
       set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
       current_scanner_task = previous_task;
       global_current_report = previous_report;
-      return 1;
+      return STOP_TASK_OK_STOP_REQUESTED;
     }
 
-  return 0;
+  return STOP_TASK_OK_STOPPED;
 }
 
 static int
@@ -2596,23 +2614,23 @@ stop_openvasd_task (task_t task);
  * @return 0 on success, 1 if stop requested, 3 failed to find task,
  *         99 permission denied, -1 error.
  */
-int
+stop_task_return_t
 stop_task (const char *task_id)
 {
   task_t task;
 
   if (acl_user_may ("stop_task") == 0)
-    return 99;
+    return STOP_TASK_PERMISSION_DENIED;
 
   task = 0;
   if (find_task_with_permission (task_id, &task, "stop_task"))
-    return -1;
+    return STOP_TASK_INTERNAL_ERROR;
   if (task == 0)
-    return 3;
+    return STOP_TASK_NOT_FOUND;
 
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVAS
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_OSP_SENSOR)
-    return map_stop_osp_task_rc_to_modify_task_rc (stop_osp_task (task));
+    return map_stop_osp_task_rc_to_stop_task_rc (stop_osp_task (task));
 
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_OPENVASD_SENSOR
@@ -2620,7 +2638,7 @@ stop_task (const char *task_id)
       || scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
 #endif
      )
-    return stop_openvasd_task (task);
+    return map_stop_openvasd_task_rc_to_stop_task_rc (stop_openvasd_task (task));
 
 #if ENABLE_CONTAINER_SCANNING
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_CONTAINER_IMAGE)
@@ -2658,26 +2676,26 @@ stop_task (const char *task_id)
  *         -9 fork failed,
  *         -10 Host Discovery IPv6 is not supported by OSP scanners.
  */
-int
+run_task_return_t
 resume_task (const char *task_id, char **report_id)
 {
   task_t task;
   task_status_t run_status;
 
   if (acl_user_may ("resume_task") == 0)
-    return 99;
+    return RUN_TASK_PERMISSION_DENIED;
 
   task = 0;
   if (find_task_with_permission (task_id, &task, "resume_task"))
-    return -1;
+    return RUN_TASK_INTERNAL_ERROR;
   if (task == 0)
-    return 3;
+    return RUN_TASK_NOT_FOUND;
 
   run_status = task_run_status (task);
   if ((run_status == TASK_STATUS_STOPPED)
       || (run_status == TASK_STATUS_INTERRUPTED))
     return run_task (task_id, report_id, 1);
-  return 22;
+  return RUN_TASK_INVALID_RESUME_STATE;
 }
 
 /**
@@ -3905,7 +3923,7 @@ scheduled_task_fork_runner (scheduled_task_t *scheduled_task,
                             sigset_t *sigmask_current)
 {
   int pipe_fds[2];
-  int flags, task_ret;
+  int flags;
   pid_t pid;
   scheduled_task_runner_t *runner;
 
@@ -3964,14 +3982,16 @@ scheduled_task_fork_runner (scheduled_task_t *scheduled_task,
                 {
                   setproctitle ("scheduler: starting %s", scheduled_task->task_uuid);
 
-                  task_ret = resume_task (scheduled_task->task_uuid, NULL);
-                  if (task_ret)
+                  run_task_return_t task_ret =
+                    resume_task (scheduled_task->task_uuid, NULL);
+                  if (task_ret != RUN_TASK_OK_REQUESTED)
                     task_ret = start_task (scheduled_task->task_uuid, NULL);
 
-                  if (task_ret == 0 || task_ret == 99)
+                  if (task_ret == RUN_TASK_OK_REQUESTED
+                      || task_ret == RUN_TASK_PERMISSION_DENIED)
                     {
                       gvm_close_sentry ();
-                      if (task_ret == 0)
+                      if (task_ret == RUN_TASK_OK_REQUESTED)
                         exit (EXIT_SUCCESS);
                       g_warning ("%s: user denied permission to start task", __func__);
                       /* Permission denied. No need to reschedule. */
@@ -3985,12 +4005,14 @@ scheduled_task_fork_runner (scheduled_task_t *scheduled_task,
                 }
               case SCHEDULED_TASK_ACTION_STOP:
                 {
-                  task_ret = stop_task (scheduled_task->task_uuid);
+                  stop_task_return_t task_ret =
+                    stop_task (scheduled_task->task_uuid);
 
-                  if (task_ret == 0 || task_ret == 99)
+                  if (task_ret == STOP_TASK_OK_STOPPED
+                      || task_ret == STOP_TASK_PERMISSION_DENIED)
                     {
                       gvm_close_sentry ();
-                      if (task_ret == 0)
+                      if (task_ret == STOP_TASK_OK_STOPPED)
                         exit (EXIT_SUCCESS);
                       g_warning ("%s: user denied permission to stop task", __func__);
                       /* Permission denied. No need to reschedule. */
@@ -7575,7 +7597,7 @@ pre_run_scan_cluster_openvasd_scan (task_t task, int from)
  * @return 0 success, 1 cluster task already active, 4 cluster resume unsupported,
  *         99 permission denied, -1 unavailable feature, deletion, or other error.
  */
-static int
+static run_task_return_t
 run_openvasd_task (task_t task, int from, char **report_id)
 {
   int (*pre_run_scan) (task_t, int) = pre_run_direct_openvasd_scan;
@@ -7583,9 +7605,17 @@ run_openvasd_task (task_t task, int from, char **report_id)
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
     pre_run_scan = pre_run_scan_cluster_openvasd_scan;
 #endif
-  int ret = pre_run_scan (task, from);
-  if (ret)
-    return ret;
+  switch (pre_run_scan (task, from))
+    {
+      case 0:
+        break;
+      case 1:
+        return RUN_TASK_ACTIVE;
+      case 4:
+        return RUN_TASK_RESUME_UNSUPPORTED;
+      default:
+        return RUN_TASK_INTERNAL_ERROR;
+    }
 
   target_t target;
 
@@ -7599,11 +7629,11 @@ run_openvasd_task (task_t task, int from, char **report_id)
       if (find_target_with_permission (uuid, &found, "get_targets"))
         {
           g_free (uuid);
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
       g_free (uuid);
       if (found == 0)
-        return 99;
+        return RUN_TASK_PERMISSION_DENIED;
     }
 
   if (get_use_scan_queue ())
@@ -7611,7 +7641,7 @@ run_openvasd_task (task_t task, int from, char **report_id)
       if (queue_scan_task (task, from, report_id))
         {
           g_warning ("Couldn't queue openvasd scan");
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
     }
   else
@@ -7619,11 +7649,11 @@ run_openvasd_task (task_t task, int from, char **report_id)
       if (fork_openvasd_scan_handler (task, target, from, report_id))
         {
           g_warning ("Couldn't fork openvasd scan handler");
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
     }
 
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 #if ENABLE_AGENTS
@@ -7951,13 +7981,13 @@ fork_agent_controller_scan_handler (task_t task, agent_group_t agent_group,
  *
  * @return 0 success, 99 permission denied, -1 error.
  */
-static int
+static run_task_return_t
 run_agent_control_task (task_t task, char **report_id)
 {
   if (!feature_enabled (FEATURE_ID_AGENTS))
     {
       g_warning ("%s: Agent runtime flag is disabled", __func__);
-      return -1;
+      return RUN_TASK_INTERNAL_ERROR;
     }
   agent_group_t agent_group;
 
@@ -7972,21 +8002,21 @@ run_agent_control_task (task_t task, char **report_id)
                                          "get_agent_groups", 0))
         {
           g_free (uuid);
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
 
       g_free (uuid);
 
       if (found == 0)
-        return 99;
+        return RUN_TASK_PERMISSION_DENIED;
     }
 
   if (fork_agent_controller_scan_handler (task, agent_group, report_id))
     {
       g_warning ("Couldn't fork agent-controller scan handler");
-      return -1;
+      return RUN_TASK_INTERNAL_ERROR;
     }
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 #endif

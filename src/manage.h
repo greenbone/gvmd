@@ -63,7 +63,6 @@
 
 #if ENABLE_CONTAINER_SCANNING
 #include "manage_oci_image_targets.h"
-#include "manage_container_image_scanner.h"
 #endif
 
 #if ENABLE_WEB_APPLICATION_SCANNING
@@ -156,6 +155,34 @@ typedef enum {
 } modify_task_return_t;
 
 
+/**
+ * @brief Start/resume request results, preserving management/GMP numeric values.
+ *
+ * Acceptance is distinct from scanner execution. Some values are retained for
+ * legacy mappings; configuration rejection is reserved for later integration.
+ */
+typedef enum
+{
+  RUN_TASK_OK_REQUESTED = 0,
+  RUN_TASK_ACTIVE = 1,
+  RUN_TASK_NOT_FOUND = 3,
+  RUN_TASK_RESUME_UNSUPPORTED = 4,
+  RUN_TASK_INVALID_RESUME_STATE = 22,
+  RUN_TASK_PERMISSION_DENIED = 99,
+  RUN_TASK_INTERNAL_ERROR = -1,
+  RUN_TASK_MISSING_TARGET = -2,
+  RUN_TASK_REPORT_FAILED = -3,
+  RUN_TASK_MISSING_HOSTS = -4,
+  RUN_TASK_SCANNER_DOWN = -5,
+  RUN_TASK_PROCESS_BUSY = -6,
+  RUN_TASK_NO_CA_CERTIFICATE = -7,
+  RUN_TASK_MAINTENANCE = -8,
+  RUN_TASK_FORK_FAILED = -9,
+  RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED = -10,
+  RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED = -11,
+} run_task_return_t;
+
+/** @brief Stop request results, distinct from backend protocol results. */
 typedef enum {
   STOP_TASK_OK_STOPPED = 0,
   STOP_TASK_OK_STOP_REQUESTED = 1,
@@ -167,6 +194,11 @@ typedef enum {
   STOP_TASK_PERMISSION_DENIED = 99,
   STOP_TASK_INTERNAL_ERROR = -1
 } stop_task_return_t;
+
+#if ENABLE_CONTAINER_SCANNING
+/* Scanner declarations depend on the request result types above. */
+#include "manage_container_image_scanner.h"
+#endif
 
 /**
  * @brief Name value pair.
@@ -999,16 +1031,16 @@ run_status_name (task_status_t);
 void
 set_task_interrupted (task_t, const gchar *);
 
-int
+run_task_return_t
 start_task (const char *, char**);
 
-int
+stop_task_return_t
 stop_task (const char *);
 
-int
+stop_task_return_t
 stop_task_internal (task_t);
 
-int
+run_task_return_t
 resume_task (const char *, char **);
 
 int

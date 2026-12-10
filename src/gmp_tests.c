@@ -32,6 +32,10 @@ static int scanner_details_calls;
 static int scanner_version_calls;
 static gboolean mock_system_reports;
 static int system_report_types_result;
+static const char *mock_task_command;
+static run_task_return_t mock_task_start_result;
+static stop_task_return_t mock_task_stop_result;
+static int task_request_calls, task_request_logs;
 #if ENABLE_AD_INTEGRATION
 static verify_ad_return_t mock_verify_result;
 static get_ad_objects_return_t mock_search_result;
@@ -59,6 +63,10 @@ BeforeEach (gmp)
   scanner_version_calls = 0;
   mock_system_reports = FALSE;
   system_report_types_result = SYSTEM_REPORT_UNSUPPORTED_SCANNER;
+  mock_task_command = NULL;
+  mock_task_start_result = RUN_TASK_OK_REQUESTED;
+  mock_task_stop_result = STOP_TASK_OK_STOPPED;
+  task_request_calls = task_request_logs = 0;
 #if ENABLE_AD_INTEGRATION
   mock_search_result = GET_AD_OBJECTS_OK;
   mock_verify_result = VERIFY_AD_CREDENTIAL_OK;
@@ -102,6 +110,169 @@ capture_client_writer (const char *message, void *data)
   (void) data;
   g_string_append (captured_output, message);
   return 0;
+}
+
+run_task_return_t __real_start_task (const char *, char **);
+run_task_return_t __real_resume_task (const char *, char **);
+stop_task_return_t __real_stop_task (const char *);
+void __real_log_event (const char *, const char *, const char *, const char *);
+
+static run_task_return_t
+mock_task_start_request (const char *command, const char *task_id,
+                          char **report_id)
+{
+  assert_that (mock_task_command, is_equal_to_string (command));
+  assert_that (task_id, is_equal_to_string ("request-task"));
+  task_request_calls++;
+  if (mock_task_start_result == RUN_TASK_OK_REQUESTED)
+    *report_id = g_strdup (report_uuid_value);
+  return mock_task_start_result;
+}
+
+run_task_return_t
+__wrap_start_task (const char *task_id, char **report_id)
+{
+  return mock_task_command
+           ? mock_task_start_request ("start_task", task_id, report_id)
+           : __real_start_task (task_id, report_id);
+}
+
+run_task_return_t
+__wrap_resume_task (const char *task_id, char **report_id)
+{
+  return mock_task_command
+           ? mock_task_start_request ("resume_task", task_id, report_id)
+           : __real_resume_task (task_id, report_id);
+}
+
+stop_task_return_t
+__wrap_stop_task (const char *task_id)
+{
+  if (!mock_task_command)
+    return __real_stop_task (task_id);
+  assert_that (mock_task_command, is_equal_to_string ("stop_task"));
+  assert_that (task_id, is_equal_to_string ("request-task"));
+  task_request_calls++;
+  return mock_task_stop_result;
+}
+
+void
+__wrap_log_event (const char *type, const char *name, const char *id,
+                   const char *action)
+{
+  if (!mock_task_command)
+    {
+      __real_log_event (type, name, id, action);
+      return;
+    }
+  assert_that (type, is_equal_to_string ("task"));
+  assert_that (id, is_equal_to_string ("request-task"));
+  task_request_logs++;
+}
+
+static void
+assert_task_request_response (const char *command, int status, const char *text,
+                              gboolean with_report)
+{
+  gmp_parser_t parser = {0};
+  GError *error = NULL;
+  const gchar *names[] = {"task_id", NULL};
+  const gchar *values[] = {"request-task", NULL};
+  gchar *expected = with_report
+    ? g_strdup_printf ("<%s_response status=\"%d\" status_text=\"%s\">"
+                       "<report_id>%s</report_id></%s_response>",
+                       command, status, text, report_uuid_value, command)
+    : status == 503
+    ? g_strdup_printf ("<%s_response status='%d' status_text='%s'/>",
+                       command, status, text)
+    : g_strdup_printf ("<%s_response status=\"%d\" status_text=\"%s\"/>",
+                       command, status, text);
+
+  mock_task_command = command;
+  task_request_calls = task_request_logs = 0;
+  g_string_truncate (captured_output, 0);
+  parser.client_writer = capture_client_writer;
+  client_state = CLIENT_AUTHENTIC;
+  gmp_xml_handle_start_element (NULL, command, names, values, &parser, &error);
+  gmp_xml_handle_end_element (NULL, command, &parser, &error);
+  assert_that (error, is_null);
+  assert_that (captured_output->str, is_equal_to_string (expected));
+  assert_that (task_request_calls, is_equal_to (1));
+  assert_that (client_state, is_equal_to (CLIENT_AUTHENTIC));
+  g_free (expected);
+}
+
+Ensure (gmp, start_and_resume_request_results_preserve_responses)
+{
+  const struct
+  {
+    run_task_return_t result;
+    int status;
+    const char *text;
+    gboolean start_only, resume_only;
+  } cases[] = {
+    {RUN_TASK_OK_REQUESTED, 202, "OK, request submitted", FALSE, FALSE},
+    {RUN_TASK_ACTIVE, 400, "Task is active already", FALSE, FALSE},
+    {RUN_TASK_NOT_FOUND, 404, "Failed to find task 'request-task'", FALSE, FALSE},
+    {RUN_TASK_RESUME_UNSUPPORTED, 400, "Resuming not supported", FALSE, TRUE},
+    {RUN_TASK_INVALID_RESUME_STATE, 400,
+     "Task must be in Stopped or Interrupted state", FALSE, TRUE},
+    {RUN_TASK_PERMISSION_DENIED, 400, "Permission denied", FALSE, FALSE},
+    {RUN_TASK_INTERNAL_ERROR, 500, "Internal error", FALSE, FALSE},
+    {RUN_TASK_MISSING_TARGET, 400, "Task must have a target", TRUE, FALSE},
+    {RUN_TASK_REPORT_FAILED, 500, "Internal error", FALSE, FALSE},
+    {RUN_TASK_SCANNER_DOWN, 503, "Service temporarily down", FALSE, FALSE},
+    {RUN_TASK_PROCESS_BUSY, 400,
+     "There is already a task running in this process", FALSE, FALSE},
+    {RUN_TASK_NO_CA_CERTIFICATE, 400, "No CA certificate", FALSE, FALSE},
+    {RUN_TASK_MAINTENANCE, 400,
+     "Task cannot be started or resumed in maintenance window", FALSE, FALSE},
+    {RUN_TASK_FORK_FAILED, 500, "Internal error", TRUE, FALSE},
+    {RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED, 400,
+     "Host Discovery IPv6 is not supported by OSP scanners", FALSE, FALSE},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    for (int resume = 0; resume <= 1; resume++)
+      {
+        if ((resume && cases[i].start_only) || (!resume && cases[i].resume_only))
+          continue;
+        mock_task_start_result = cases[i].result;
+        assert_task_request_response (resume ? "resume_task" : "start_task",
+                                       cases[i].status, cases[i].text,
+                                       cases[i].result == RUN_TASK_OK_REQUESTED);
+        assert_that (task_request_logs,
+                     is_equal_to (cases[i].result == RUN_TASK_NOT_FOUND ? 0 : 1));
+      }
+}
+
+Ensure (gmp, stop_request_results_preserve_responses)
+{
+  const struct
+  {
+    stop_task_return_t result;
+    int status;
+    const char *text;
+  } cases[] = {
+    {STOP_TASK_OK_STOPPED, 200, "OK"},
+    {STOP_TASK_OK_STOP_REQUESTED, 202, "OK, request submitted"},
+    {STOP_TASK_NOT_FOUND, 404, "Failed to find task 'request-task'"},
+    {STOP_TASK_SEND_INTERNAL_ERROR, 400, "Internal error while sending command"},
+    {STOP_TASK_SEND_TIMEOUT, 400, "Sending command timed out"},
+    {STOP_TASK_RECEIVE_TIMEOUT, 400, "Reading command response timed out"},
+    {STOP_TASK_DELETE_FAILED, 400, "Problem deleting scan from scanner"},
+    {STOP_TASK_PERMISSION_DENIED, 400, "Permission denied"},
+    {STOP_TASK_INTERNAL_ERROR, 400, "Internal error stopping task"},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      mock_task_stop_result = cases[i].result;
+      assert_task_request_response ("stop_task", cases[i].status, cases[i].text,
+                                     FALSE);
+      assert_that (task_request_logs,
+                   is_equal_to (cases[i].result == STOP_TASK_NOT_FOUND
+                                || cases[i].result == STOP_TASK_INTERNAL_ERROR
+                                  ? 0 : 1));
+    }
 }
 
 int __real_scanner_iterator_type (iterator_t *);
@@ -405,6 +576,13 @@ void
 __wrap_log_event_fail (const char *type, const char *name, const char *id,
                        const char *action)
 {
+  if (mock_task_command)
+    {
+      assert_that (type, is_equal_to_string ("task"));
+      assert_that (id, is_equal_to_string ("request-task"));
+      task_request_logs++;
+      return;
+    }
   if (!mock_ad_response)
     {
       __real_log_event_fail (type, name, id, action);
@@ -1750,6 +1928,10 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, gmp,
+                         start_and_resume_request_results_preserve_responses);
+  add_test_with_context (suite, gmp, stop_request_results_preserve_responses);
 
   add_test_with_context (suite, gmp,
                          unsupported_performance_scanner_returns_syntax_error);

@@ -599,7 +599,7 @@ set_target_properties(
   gmp-test
   PROPERTIES
     LINK_FLAGS
-      "-Wl,-wrap,modify_permission -Wl,-wrap,acl_user_may -Wl,-wrap,find_report_export_with_permission -Wl,-wrap,load_report_export_data -Wl,-wrap,report_uuid -Wl,-wrap,report_format_uuid -Wl,-wrap,manage_delete_report_export -Wl,-wrap,init_get -Wl,-wrap,init_report_export_iterator -Wl,-wrap,create_credential -Wl,-wrap,modify_credential -Wl,-wrap,log_event_fail -Wl,-wrap,scanner_iterator_type -Wl,-wrap,openvasd_get_details_from_iterator -Wl,-wrap,osp_get_version_from_iterator -Wl,-wrap,osp_get_details_from_iterator -Wl,-wrap,get_iterator_resource -Wl,-wrap,init_system_report_type_iterator -Wl,-wrap,manage_system_report"
+      "-Wl,-wrap,modify_permission -Wl,-wrap,acl_user_may -Wl,-wrap,find_report_export_with_permission -Wl,-wrap,load_report_export_data -Wl,-wrap,report_uuid -Wl,-wrap,report_format_uuid -Wl,-wrap,manage_delete_report_export -Wl,-wrap,init_get -Wl,-wrap,init_report_export_iterator -Wl,-wrap,create_credential -Wl,-wrap,modify_credential -Wl,-wrap,log_event_fail -Wl,-wrap,scanner_iterator_type -Wl,-wrap,openvasd_get_details_from_iterator -Wl,-wrap,osp_get_version_from_iterator -Wl,-wrap,osp_get_details_from_iterator -Wl,-wrap,get_iterator_resource -Wl,-wrap,init_system_report_type_iterator -Wl,-wrap,manage_system_report -Wl,-wrap,start_task -Wl,-wrap,resume_task -Wl,-wrap,stop_task -Wl,-wrap,log_event"
 )
 if(ENABLE_AGENTS)
   set_property(
