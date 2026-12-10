@@ -60,7 +60,7 @@ int
 logout_tokens (const gchar *, const gchar *);
 
 token_rotation_result_t
-rotate_tokens (const gchar *, const gchar *, auth_token_pair_t *);
+rotate_tokens (const gchar *, const gchar *, gboolean, auth_token_pair_t *);
 
 token_session_result_t
 generate_auth_token_pair (user_t, auth_token_pair_t *);

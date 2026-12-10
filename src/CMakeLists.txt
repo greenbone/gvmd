@@ -618,6 +618,14 @@ if(ENABLE_AD_INTEGRATION)
   )
 endif()
 
+if(ENABLE_JWT_AUTH)
+  set_property(
+    TARGET gmp-test
+    APPEND_STRING
+    PROPERTY LINK_FLAGS " -Wl,-wrap,rotate_tokens"
+  )
+endif()
+
 add_unit_test(gmp-configs "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
 set_target_properties(
   gmp-configs-test

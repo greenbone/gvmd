@@ -141,6 +141,7 @@ logout_tokens (const gchar *access_token, const gchar *refresh_token)
  *
  * @param[in]  access_token   Access JWT identifying the user.
  * @param[in]  refresh_token  Raw refresh token.
+ * @param[in]  renew          Whether to extend the session deadline.
  * @param[out] pair_ret       New pair, or NULL on failure.
  *                           Free with auth_token_pair_free.
  *
@@ -148,7 +149,7 @@ logout_tokens (const gchar *access_token, const gchar *refresh_token)
  */
 token_rotation_result_t
 rotate_tokens (const gchar *access_token, const gchar *refresh_token,
-               auth_token_pair_t *pair_ret)
+               gboolean renew, auth_token_pair_t *pair_ret)
 {
   gvm_jwt_decode_secret_t secret;
   gvm_jwt_claims_t claims = NULL;
@@ -207,7 +208,7 @@ rotate_tokens (const gchar *access_token, const gchar *refresh_token,
   old_hash = hash_refresh_token (refresh_token);
   new_hash = hash_refresh_token (pair->refresh_token);
   ret = rotate_refresh_token (subject, old_hash, new_hash,
-                              get_refresh_token_duration (),
+                              get_refresh_token_duration (), renew,
                               &pair->refresh_token_expiration_time);
   g_free (old_hash);
   g_free (new_hash);
