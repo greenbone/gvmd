@@ -674,6 +674,69 @@ Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
           }
 }
 
+Ensure (manage, osp_stop_protocol_results_map_to_request_results)
+{
+  const struct
+  {
+    int protocol_result;
+    stop_task_return_t request_result;
+  } cases[] = {
+    {-1, STOP_TASK_INTERNAL_ERROR},
+    {0, STOP_TASK_OK_STOPPED},
+    {1, STOP_TASK_SEND_INTERNAL_ERROR},
+    {2, STOP_TASK_SEND_TIMEOUT},
+    {3, STOP_TASK_RECEIVE_TIMEOUT},
+    {4, STOP_TASK_DELETE_FAILED},
+    {-2, STOP_TASK_INTERNAL_ERROR},
+    {99, STOP_TASK_INTERNAL_ERROR},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    assert_that (map_stop_osp_task_rc_to_stop_task_rc (cases[i].protocol_result),
+                 is_equal_to (cases[i].request_result));
+}
+
+Ensure (manage, openvasd_stop_results_map_to_request_results)
+{
+  assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (0),
+               is_equal_to (STOP_TASK_OK_STOPPED));
+  assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (1),
+               is_equal_to (STOP_TASK_OK_STOP_REQUESTED));
+  assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (-1),
+               is_equal_to (STOP_TASK_INTERNAL_ERROR));
+  assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (4),
+               is_equal_to (STOP_TASK_INTERNAL_ERROR));
+}
+
+Ensure (manage, report_preparation_failure_remains_generic_start_failure)
+{
+  const scanner_type_t types[] = {
+    SCANNER_TYPE_OPENVASD, SCANNER_TYPE_OPENVASD_SENSOR,
+#if ENABLE_SCAN_CLUSTER
+    SCANNER_TYPE_SCAN_CLUSTER_OPENVASD,
+#endif
+  };
+  mock_scan_setup = TRUE;
+  set_use_scan_queue (TRUE);
+  g_setenv ("GVMD_ENABLE_OPENVASD", "1", TRUE);
+  g_setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", TRUE);
+  runtime_flags_init ();
+  report_setup_result = -1;
+  mocked_task_status = TASK_STATUS_NEW;
+  for (size_t i = 0; i < G_N_ELEMENTS (types); i++)
+    {
+      char *uuid = NULL;
+      mocked_scanner_type = types[i];
+      assert_that (run_openvasd_task (42, 0, &uuid),
+                   is_equal_to (RUN_TASK_INTERNAL_ERROR));
+      assert_that (uuid, is_null);
+      assert_that (mocked_task_status, is_equal_to (TASK_STATUS_NEW));
+      assert_that (queued_reports, is_equal_to (0));
+      assert_that (fork_calls, is_equal_to (0));
+      assert_that (global_current_report, is_equal_to (0));
+      assert_that (current_scanner_task, is_equal_to (0));
+    }
+}
+
 Ensure (manage, task_status_categories)
 {
   const struct
@@ -1201,6 +1264,14 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage,
+                         openvasd_stop_results_map_to_request_results);
+
+  add_test_with_context (suite, manage,
+                         osp_stop_protocol_results_map_to_request_results);
+  add_test_with_context (suite, manage,
+                         report_preparation_failure_remains_generic_start_failure);
 
   add_test_with_context (suite, manage, task_status_categories);
 
