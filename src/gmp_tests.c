@@ -35,6 +35,8 @@ static int system_report_types_result;
 static const char *mock_task_command;
 static run_task_return_t mock_task_start_result;
 static stop_task_return_t mock_task_stop_result;
+static delete_task_return_t mock_task_delete_result;
+static gboolean mock_delete_ultimate;
 static int task_request_calls, task_request_logs;
 #if ENABLE_AD_INTEGRATION
 static verify_ad_return_t mock_verify_result;
@@ -66,6 +68,8 @@ BeforeEach (gmp)
   mock_task_command = NULL;
   mock_task_start_result = RUN_TASK_OK_REQUESTED;
   mock_task_stop_result = STOP_TASK_OK_STOPPED;
+  mock_task_delete_result = DELETE_TASK_OK_DELETED;
+  mock_delete_ultimate = FALSE;
   task_request_calls = task_request_logs = 0;
 #if ENABLE_AD_INTEGRATION
   mock_search_result = GET_AD_OBJECTS_OK;
@@ -115,6 +119,7 @@ capture_client_writer (const char *message, void *data)
 run_task_return_t __real_start_task (const char *, char **);
 run_task_return_t __real_resume_task (const char *, char **);
 stop_task_return_t __real_stop_task (const char *);
+delete_task_return_t __real_request_delete_task_uuid (const char *, int);
 void __real_log_event (const char *, const char *, const char *, const char *);
 
 static run_task_return_t
@@ -156,6 +161,18 @@ __wrap_stop_task (const char *task_id)
   return mock_task_stop_result;
 }
 
+delete_task_return_t
+__wrap_request_delete_task_uuid (const char *task_id, int ultimate)
+{
+  if (!mock_task_command)
+    return __real_request_delete_task_uuid (task_id, ultimate);
+  assert_that (mock_task_command, is_equal_to_string ("delete_task"));
+  assert_that (task_id, is_equal_to_string ("request-task"));
+  assert_that (ultimate, is_equal_to (mock_delete_ultimate));
+  task_request_calls++;
+  return mock_task_delete_result;
+}
+
 void
 __wrap_log_event (const char *type, const char *name, const char *id,
                    const char *action)
@@ -176,8 +193,13 @@ assert_task_request_response (const char *command, int status, const char *text,
 {
   gmp_parser_t parser = {0};
   GError *error = NULL;
-  const gchar *names[] = {"task_id", NULL};
-  const gchar *values[] = {"request-task", NULL};
+  const gchar *names[] = {"task_id", NULL, NULL};
+  const gchar *values[] = {"request-task", NULL, NULL};
+  if (strcmp (command, "delete_task") == 0 && mock_delete_ultimate)
+    {
+      names[1] = "ultimate";
+      values[1] = "1";
+    }
   gchar *expected = with_report
     ? g_strdup_printf ("<%s_response status=\"%d\" status_text=\"%s\">"
                        "<report_id>%s</report_id></%s_response>",
@@ -273,6 +295,34 @@ Ensure (gmp, stop_request_results_preserve_responses)
                                 || cases[i].result == STOP_TASK_INTERNAL_ERROR
                                   ? 0 : 1));
     }
+}
+
+Ensure (gmp, deletion_request_results_preserve_responses)
+{
+  const struct
+  {
+    delete_task_return_t result;
+    int status;
+    const char *text;
+  } cases[] = {
+    {DELETE_TASK_OK_DELETED, 200, "OK"},
+    {DELETE_TASK_OK_REQUESTED, 202, "OK, request submitted"},
+    {DELETE_TASK_HIDDEN, 400, "Attempt to delete a hidden task"},
+    {DELETE_TASK_NOT_FOUND, 404, "Failed to find task 'request-task'"},
+    {DELETE_TASK_REPORTS_BUSY, 409,
+     "Reports database is busy. Please try again later."},
+    {DELETE_TASK_PERMISSION_DENIED, 400, "Permission denied"},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    for (int ultimate = 0; ultimate <= 1; ultimate++)
+      {
+        mock_delete_ultimate = ultimate;
+        mock_task_delete_result = cases[i].result;
+        assert_task_request_response ("delete_task", cases[i].status,
+                                       cases[i].text, FALSE);
+        assert_that (task_request_logs,
+                     is_equal_to (cases[i].result == DELETE_TASK_NOT_FOUND ? 0 : 1));
+      }
 }
 
 int __real_scanner_iterator_type (iterator_t *);
@@ -1928,6 +1978,8 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, gmp, deletion_request_results_preserve_responses);
 
   add_test_with_context (suite, gmp,
                          start_and_resume_request_results_preserve_responses);

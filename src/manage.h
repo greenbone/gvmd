@@ -195,6 +195,22 @@ typedef enum {
   STOP_TASK_INTERNAL_ERROR = -1
 } stop_task_return_t;
 
+/**
+ * @brief Public task deletion request results, preserving GMP numeric values.
+ *
+ * Private CREATE_TASK cleanup helpers have different busy/hidden results.
+ */
+typedef enum
+{
+  DELETE_TASK_OK_DELETED = 0,
+  DELETE_TASK_OK_REQUESTED = 1,
+  DELETE_TASK_HIDDEN = 2,
+  DELETE_TASK_NOT_FOUND = 3,
+  DELETE_TASK_REPORTS_BUSY = 4,
+  DELETE_TASK_PERMISSION_DENIED = 99,
+  DELETE_TASK_INTERNAL_ERROR = -1,
+} delete_task_return_t;
+
 #if ENABLE_CONTAINER_SCANNING
 /* Scanner declarations depend on the request result types above. */
 #include "manage_container_image_scanner.h"
@@ -912,7 +928,7 @@ task_observers (task_t);
 int
 set_task_observers (task_t, const gchar *);
 
-int
+delete_task_return_t
 request_delete_task_uuid (const char *, int);
 
 int
