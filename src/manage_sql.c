@@ -14487,6 +14487,7 @@ delete_report_internal (report_t report)
   if (sql_int ("SELECT count(*) FROM reports WHERE id = %llu"
                " AND (scan_run_status = %u OR scan_run_status = %u"
                " OR scan_run_status = %u OR scan_run_status = %u"
+               " OR scan_run_status = %u OR scan_run_status = %u"
                " OR scan_run_status = %u);",
                report,
                TASK_STATUS_RUNNING,

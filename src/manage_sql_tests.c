@@ -6,10 +6,74 @@
 #include "manage_sql.c"
 
 #include <cgreen/cgreen.h>
+#include <stdarg.h>
+
+static task_status_t report_status;
+static int task_lookup_count;
+
+int
+__wrap_sql_int (const char *format, ...)
+{
+  va_list args;
+  gchar *query, *condition;
+  int matches;
+
+  va_start (args, format);
+  query = g_strdup_vprintf (format, args);
+  va_end (args);
+  condition = g_strdup_printf ("scan_run_status = %u", report_status);
+  const gchar *match = strstr (query, condition);
+  matches = match && !g_ascii_isdigit (match[strlen (condition)]);
+  g_free (condition);
+  g_free (query);
+  return matches;
+}
+
+int
+__wrap_sql_int64 (long long int *result, const char *format, ...)
+{
+  (void) result;
+  (void) format;
+  task_lookup_count++;
+  /* Stop at the first query after the in-use guard. */
+  return -1;
+}
 
 Describe (manage_sql);
 BeforeEach (manage_sql) {}
 AfterEach (manage_sql) {}
+
+Ensure (manage_sql, active_reports_are_in_use)
+{
+  task_status_t statuses[] = {
+    TASK_STATUS_RUNNING, TASK_STATUS_QUEUED, TASK_STATUS_REQUESTED,
+    TASK_STATUS_DELETE_REQUESTED, TASK_STATUS_DELETE_ULTIMATE_REQUESTED,
+    TASK_STATUS_STOP_REQUESTED, TASK_STATUS_STOP_WAITING
+  };
+
+  for (unsigned int i = 0; i < G_N_ELEMENTS (statuses); i++)
+    {
+      report_status = statuses[i];
+      task_lookup_count = 0;
+      assert_that (delete_report_internal (42), is_equal_to (2));
+      assert_that (task_lookup_count, is_equal_to (0));
+    }
+}
+
+Ensure (manage_sql, inactive_reports_pass_in_use_guard)
+{
+  task_status_t statuses[] = {
+    TASK_STATUS_DONE, TASK_STATUS_STOPPED, TASK_STATUS_INTERRUPTED
+  };
+
+  for (unsigned int i = 0; i < G_N_ELEMENTS (statuses); i++)
+    {
+      report_status = statuses[i];
+      task_lookup_count = 0;
+      assert_that (delete_report_internal (42), is_equal_to (-1));
+      assert_that (task_lookup_count, is_equal_to (1));
+    }
+}
 
 /* truncate_text */
 
@@ -150,6 +214,9 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage_sql, active_reports_are_in_use);
+  add_test_with_context (suite, manage_sql, inactive_reports_pass_in_use_guard);
 
   add_test_with_context (suite, manage_sql, validate_results_port_validates);
   add_test_with_context (suite, manage_sql,
