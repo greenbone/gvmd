@@ -866,7 +866,7 @@ scanner_type_creatable (scanner_type_t scanner_type)
  * @return 1 if modification is allowed for this type, else 0.
  */
 int
-scanner_type_modifyable (scanner_type_t scanner_type)
+scanner_type_modifiable (scanner_type_t scanner_type)
 {
   return scanner_type_creatable (scanner_type);
 }

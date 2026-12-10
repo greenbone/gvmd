@@ -4587,7 +4587,7 @@ gvmd (int argc, char** argv, char *env[])
           else
             type = atoi (scanner_type);
 
-          if (!scanner_type_modifyable (type))
+          if (!scanner_type_modifiable (type))
             {
               fprintf (stderr, "Invalid scanner type value.\n");
               return EXIT_FAILURE;
