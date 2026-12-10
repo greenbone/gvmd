@@ -173,7 +173,7 @@ __wrap_http_scanner_stop_scan (http_scanner_connector_t connector)
 {
   assert_that (connector, is_not_null);
   assert_that (transaction_open, is_false);
-  assert_that (scan_cluster_openvasd_deleting (task_status), is_true);
+  assert_that (task_status_deleting (task_status), is_true);
   remote_stops++;
   http_scanner_resp_t response = g_malloc0 (sizeof (*response));
   response->code = remote_stop_code;
@@ -187,7 +187,7 @@ __wrap_delete_http_scanner_scan_with_retry (http_scanner_connector_t connector,
   assert_that (connector, is_not_null);
   assert_that (scan_id, is_equal_to_string (TEST_SCAN_ID));
   assert_that (transaction_open, is_false);
-  assert_that (scan_cluster_openvasd_deleting (task_status), is_true);
+  assert_that (task_status_deleting (task_status), is_true);
   /* The existing delete retry helper reports HTTP 404 as failure. */
   return remote_stop_code == 404 ? -1 : remote_delete_result;
 }

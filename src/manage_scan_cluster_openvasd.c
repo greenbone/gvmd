@@ -42,22 +42,6 @@ finish_scan_cluster_openvasd_scan (task_t task, report_t report,
 }
 
 /**
- * @brief Check whether a task status requests deletion.
- *
- * @param[in]  status  Task status.
- *
- * @return TRUE for normal or ultimate deletion requested/waiting.
- */
-static gboolean
-scan_cluster_openvasd_deleting (task_status_t status)
-{
-  return status == TASK_STATUS_DELETE_REQUESTED
-         || status == TASK_STATUS_DELETE_WAITING
-         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
-}
-
-/**
  * @brief Check lifecycle state before advancing a scan.
  *
  * @param[in]  task    Task to check.
@@ -76,7 +60,7 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
 
   task_status_t task_status = task_run_status (task), report_status;
 
-  if (scan_cluster_openvasd_deleting (task_status))
+  if (task_status_deleting (task_status))
     return handle_pending_openvasd_task_deletion (task, report);
 
   if (!resource_with_id_exists ("report", report))
@@ -87,10 +71,7 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
 
   if (report_status == TASK_STATUS_STOPPED)
     return -2;
-  if (task_status == TASK_STATUS_STOP_REQUESTED
-      || task_status == TASK_STATUS_STOP_WAITING
-      || report_status == TASK_STATUS_STOP_REQUESTED
-      || report_status == TASK_STATUS_STOP_WAITING)
+  if (task_status_stopping (task_status) || task_status_stopping (report_status))
     {
       finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_STOPPED);
       return -2;

@@ -674,6 +674,44 @@ Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
           }
 }
 
+Ensure (manage, task_status_categories)
+{
+  const struct
+  {
+    task_status_t status;
+    gboolean stopping, terminal, active, deleting;
+  } cases[] = {
+    {TASK_STATUS_NEW, FALSE, FALSE, FALSE, FALSE},
+    {TASK_STATUS_REQUESTED, FALSE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_QUEUED, FALSE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_RUNNING, FALSE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_PROCESSING, FALSE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_STOP_REQUESTED, TRUE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_STOP_WAITING, TRUE, FALSE, TRUE, FALSE},
+    {TASK_STATUS_DONE, FALSE, TRUE, FALSE, FALSE},
+    {TASK_STATUS_STOPPED, FALSE, TRUE, FALSE, FALSE},
+    {TASK_STATUS_INTERRUPTED, FALSE, TRUE, FALSE, FALSE},
+    {TASK_STATUS_DELETE_REQUESTED, FALSE, FALSE, FALSE, TRUE},
+    {TASK_STATUS_DELETE_WAITING, FALSE, FALSE, FALSE, TRUE},
+    {TASK_STATUS_DELETE_ULTIMATE_REQUESTED, FALSE, FALSE, FALSE, TRUE},
+    {TASK_STATUS_DELETE_ULTIMATE_WAITING, FALSE, FALSE, FALSE, TRUE},
+    {(task_status_t) -1, FALSE, FALSE, FALSE, FALSE},
+    {(task_status_t) 15, FALSE, FALSE, FALSE, FALSE},
+  };
+
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      assert_that (task_status_stopping (cases[i].status),
+                   is_equal_to (cases[i].stopping));
+      assert_that (task_status_terminal (cases[i].status),
+                   is_equal_to (cases[i].terminal));
+      assert_that (task_status_active (cases[i].status),
+                   is_equal_to (cases[i].active));
+      assert_that (task_status_deleting (cases[i].status),
+                   is_equal_to (cases[i].deleting));
+    }
+}
+
 #if ENABLE_SCAN_CLUSTER
 Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
 {
@@ -1163,6 +1201,8 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage, task_status_categories);
 
   add_test_with_context (suite, manage,
                          direct_fork_returns_report_and_releases_parent_context);

@@ -1049,28 +1049,17 @@ delete_user (const char *user_id_arg, const char *name_arg,
                                          user);
   init_user_task_iterator (&tasks, 0, 1);
   while (next (&tasks))
-    switch (task_iterator_run_status (&tasks))
-      {
-        case TASK_STATUS_DELETE_REQUESTED:
-        case TASK_STATUS_DELETE_ULTIMATE_REQUESTED:
-        case TASK_STATUS_DELETE_ULTIMATE_WAITING:
-        case TASK_STATUS_DELETE_WAITING:
-        case TASK_STATUS_REQUESTED:
-        case TASK_STATUS_RUNNING:
-        case TASK_STATUS_QUEUED:
-        case TASK_STATUS_STOP_REQUESTED:
-        case TASK_STATUS_STOP_WAITING:
-        case TASK_STATUS_PROCESSING:
-          {
-            cleanup_iterator (&tasks);
-            free (current_credentials.uuid);
-            current_credentials.uuid = current_uuid;
-            sql_rollback ();
-            return 4;
-          }
-        default:
-          break;
-      }
+    {
+      task_status_t status = task_iterator_run_status (&tasks);
+      if (task_status_active (status) || task_status_deleting (status))
+        {
+          cleanup_iterator (&tasks);
+          free (current_credentials.uuid);
+          current_credentials.uuid = current_uuid;
+          sql_rollback ();
+          return 4;
+        }
+    }
   cleanup_iterator (&tasks);
   free (current_credentials.uuid);
   current_credentials.uuid = current_uuid;
