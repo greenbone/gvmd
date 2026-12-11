@@ -235,6 +235,10 @@ Ensure (gmp, start_and_resume_request_results_preserve_responses)
   } cases[] = {
     {RUN_TASK_OK_REQUESTED, 202, "OK, request submitted", FALSE, FALSE},
     {RUN_TASK_ACTIVE, 400, "Task is active already", FALSE, FALSE},
+    {RUN_TASK_FEATURE_DISABLED, 400,
+     "Required scanner feature is disabled.", FALSE, FALSE},
+    {RUN_TASK_DELETION_IN_PROGRESS, 400,
+     "Task deletion is in progress.", FALSE, FALSE},
     {RUN_TASK_NOT_FOUND, 404, "Failed to find task 'request-task'", FALSE, FALSE},
     {RUN_TASK_RESUME_UNSUPPORTED, 400, "Resuming not supported", FALSE, TRUE},
     {RUN_TASK_INVALID_RESUME_STATE, 400,
@@ -283,6 +287,7 @@ Ensure (gmp, stop_request_results_preserve_responses)
     {STOP_TASK_RECEIVE_TIMEOUT, 400, "Reading command response timed out"},
     {STOP_TASK_DELETE_FAILED, 400, "Problem deleting scan from scanner"},
     {STOP_TASK_PERMISSION_DENIED, 400, "Permission denied"},
+    {STOP_TASK_FEATURE_DISABLED, 400, "Required scanner feature is disabled."},
     {STOP_TASK_INTERNAL_ERROR, 400, "Internal error stopping task"},
   };
   for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
