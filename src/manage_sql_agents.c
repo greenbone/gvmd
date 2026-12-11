@@ -45,7 +45,7 @@ delete_existing_agent_ips (const gchar *agent_id)
 /**
  * @brief Check if a value exists in a given column of the agents table.
  *
- * @param[in] column_name Column to search (e.g., "agent_id" or "uuid").
+ * @param[in] column_name Column to search ("agent_id" or "uuid").
  * @param[in] value       Value to match against.
  * @return 1 if exists, 0 if not, -1 on error.
  */
@@ -58,11 +58,18 @@ agent_column_exists (const gchar *column_name, const gchar *value)
       return -1;
     }
 
-  gchar *query = g_strdup_printf ("SELECT COUNT(*) FROM agents WHERE %s = $1;",
-                                  column_name);
+  const gchar *query;
+  if (g_str_equal (column_name, "uuid"))
+    query = "SELECT COUNT(*) FROM agents WHERE uuid = $1;";
+  else if (g_str_equal (column_name, "agent_id"))
+    query = "SELECT COUNT(*) FROM agents WHERE agent_id = $1;";
+  else
+    {
+      g_warning ("%s: unsupported column %s", __func__, column_name);
+      return -1;
+    }
 
   int result = sql_int_ps (query, SQL_STR_PARAM (value), NULL);
-  g_free (query);
 
   if (result < 0)
     g_warning ("%s: SQL execution failed for column %s", __func__, column_name);
