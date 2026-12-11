@@ -7510,10 +7510,9 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
  * @param[in]  task  Task to start.
  * @param[in]  from  Start or resume mode.
  *
- * @return \ref run_task_return_t prerequisite decision; RUN_TASK_OK_REQUESTED
- *         means eligible to dispatch, not yet accepted.
+ * @return \ref scan_pre_run_result_t prerequisite decision.
  */
-static int
+static scan_pre_run_result_t
 pre_run_direct_openvasd_scan (task_t task, int from)
 {
   (void) task;
@@ -7521,9 +7520,9 @@ pre_run_direct_openvasd_scan (task_t task, int from)
   if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
-      return RUN_TASK_FEATURE_DISABLED;
+      return SCAN_PRE_RUN_FEATURE_DISABLED;
     }
-  return RUN_TASK_OK_REQUESTED;
+  return SCAN_PRE_RUN_OK;
 }
 
 #if ENABLE_SCAN_CLUSTER
@@ -7533,33 +7532,59 @@ pre_run_direct_openvasd_scan (task_t task, int from)
  * @param[in]  task  Task to start.
  * @param[in]  from  0 for a new scan; resuming is unsupported.
  *
- * @return \ref run_task_return_t prerequisite decision; RUN_TASK_OK_REQUESTED
- *         means eligible to dispatch, not yet accepted.
+ * @return \ref scan_pre_run_result_t prerequisite decision.
  */
-static int
+static scan_pre_run_result_t
 pre_run_scan_cluster_openvasd_scan (task_t task, int from)
 {
   if (from)
-    return RUN_TASK_RESUME_UNSUPPORTED;
+    return SCAN_PRE_RUN_RESUME_UNSUPPORTED;
   if (check_scanner_feature (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
       != SCANNER_FEATURE_OK)
     {
       g_warning ("%s: scan cluster or openvasd runtime flag is disabled", __func__);
-      return RUN_TASK_FEATURE_DISABLED;
+      return SCAN_PRE_RUN_FEATURE_DISABLED;
     }
   /* TODO: Replace this provisional guard with shared atomic acceptance.
    * Concurrent starts can still race this status check. */
   task_status_t status = task_run_status (task);
   if (task_status_active (status))
-    return RUN_TASK_ACTIVE;
+    return SCAN_PRE_RUN_ACTIVE;
   if (task_status_deleting (status))
-    return RUN_TASK_DELETION_IN_PROGRESS;
+    return SCAN_PRE_RUN_DELETION_IN_PROGRESS;
   /* TODO: Check configuration readiness when its management/GMP error mapping
    * is added. The intermediate dummy backend needs no node-manager settings. */
-  return RUN_TASK_OK_REQUESTED;
+  return SCAN_PRE_RUN_OK;
 }
 #endif /* ENABLE_SCAN_CLUSTER */
 
+/**
+ * @brief Map a pre-run decision to its corresponding run request result.
+ *
+ * @param[in]  result  Prerequisite decision before dispatch.
+ *
+ * @return \ref run_task_return_t result. SCAN_PRE_RUN_OK allows dispatch,
+ *         not acceptance; unknown values map to RUN_TASK_INTERNAL_ERROR.
+ */
+static run_task_return_t
+map_scan_pre_run_result_to_run_task_result (scan_pre_run_result_t result)
+{
+  switch (result)
+    {
+      case SCAN_PRE_RUN_OK: return RUN_TASK_OK_REQUESTED;
+      case SCAN_PRE_RUN_ACTIVE: return RUN_TASK_ACTIVE;
+      case SCAN_PRE_RUN_RESUME_UNSUPPORTED: return RUN_TASK_RESUME_UNSUPPORTED;
+      case SCAN_PRE_RUN_NOT_CONFIGURED:
+        return RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED;
+      case SCAN_PRE_RUN_FEATURE_DISABLED:
+        return RUN_TASK_FEATURE_DISABLED;
+      case SCAN_PRE_RUN_DELETION_IN_PROGRESS:
+        return RUN_TASK_DELETION_IN_PROGRESS;
+      case SCAN_PRE_RUN_ERROR:
+      default:
+        return RUN_TASK_INTERNAL_ERROR;
+    }
+}
 
 /**
  * @brief Start a task on a direct or scan cluster openvasd scanner.
@@ -7575,28 +7600,16 @@ pre_run_scan_cluster_openvasd_scan (task_t task, int from)
 static run_task_return_t
 run_openvasd_task (task_t task, int from, char **report_id)
 {
-  int (*pre_run_scan) (task_t, int) = pre_run_direct_openvasd_scan;
+  scan_pre_run_result_t (*pre_run_scan) (task_t, int)
+    = pre_run_direct_openvasd_scan;
 #if ENABLE_SCAN_CLUSTER
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
     pre_run_scan = pre_run_scan_cluster_openvasd_scan;
 #endif
-  switch (pre_run_scan (task, from))
-    {
-      case RUN_TASK_OK_REQUESTED:
-        break;
-      case RUN_TASK_ACTIVE:
-        return RUN_TASK_ACTIVE;
-      case RUN_TASK_RESUME_UNSUPPORTED:
-        return RUN_TASK_RESUME_UNSUPPORTED;
-      case RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED:
-        return RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED;
-      case RUN_TASK_FEATURE_DISABLED:
-        return RUN_TASK_FEATURE_DISABLED;
-      case RUN_TASK_DELETION_IN_PROGRESS:
-        return RUN_TASK_DELETION_IN_PROGRESS;
-      default:
-        return RUN_TASK_INTERNAL_ERROR;
-    }
+  run_task_return_t result =
+    map_scan_pre_run_result_to_run_task_result (pre_run_scan (task, from));
+  if (result != RUN_TASK_OK_REQUESTED)
+    return result;
 
   target_t target;
 

@@ -203,6 +203,29 @@ typedef enum
   RUN_TASK_DELETION_IN_PROGRESS = -13,
 } run_task_return_t;
 
+/**
+ * @brief Prerequisite decisions before accepting an openvasd scan run.
+ *
+ * These are distinct from request acceptance and scan lifecycle outcomes.
+ * Configuration rejection is reserved until readiness checks are integrated.
+ */
+typedef enum
+{
+  /** Prerequisites allow dispatch; request is not yet accepted. */
+  SCAN_PRE_RUN_OK = 0,
+  /** Task already has an active scan. */
+  SCAN_PRE_RUN_ACTIVE = 1,
+  /** Scanner type does not support resuming. */
+  SCAN_PRE_RUN_RESUME_UNSUPPORTED = 4,
+  /** Generic prerequisite failure. */
+  SCAN_PRE_RUN_ERROR = -1,
+  /** Reserved for scan cluster configuration rejection. */
+  SCAN_PRE_RUN_NOT_CONFIGURED = -11,
+  /** A required scanner feature is disabled. */
+  SCAN_PRE_RUN_FEATURE_DISABLED = -12,
+  /** Task deletion is in progress. */
+  SCAN_PRE_RUN_DELETION_IN_PROGRESS = -13,
+} scan_pre_run_result_t;
 
 /** @brief Stop request results, distinct from backend protocol results. */
 typedef enum {
