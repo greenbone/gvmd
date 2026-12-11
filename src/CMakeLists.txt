@@ -578,11 +578,15 @@ if(ENABLE_CREDENTIAL_STORES)
   list(REMOVE_ITEM EXTRA_SRC gmp_credential_stores.c)
   add_unit_test(gmp-credential-stores "${ALL_OBJECTS}" "${EXTRA_SRC}")
   # Add linker wrap flag for acl_user_may to avoid multiple definition error
-  set_target_properties(
+  target_link_options(
     gmp-credential-stores-test
-    PROPERTIES
-      LINK_FLAGS
-        "-Wl,-wrap,acl_user_may,-wrap,find_resource_with_permission,-wrap,sql_begin_immediate,-wrap,sql_rollback,-wrap,find_resource_with_permission,-wrap,sql_string"
+    PRIVATE
+      "-Wl,--wrap=acl_user_may"
+      "-Wl,--wrap=find_resource_with_permission"
+      "-Wl,--wrap=find_resource_with_permission"
+      "-Wl,--wrap=sql_begin_immediate"
+      "-Wl,--wrap=sql_rollback"
+      "-Wl,--wrap=sql_string"
   )
 endif()
 
@@ -595,26 +599,47 @@ set(
 )
 add_unit_test(gmp-tickets "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
 add_unit_test(gmp "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
-set_target_properties(
+target_link_options(
   gmp-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,modify_permission -Wl,-wrap,acl_user_may -Wl,-wrap,find_report_export_with_permission -Wl,-wrap,load_report_export_data -Wl,-wrap,report_uuid -Wl,-wrap,report_format_uuid -Wl,-wrap,manage_delete_report_export -Wl,-wrap,init_get -Wl,-wrap,init_report_export_iterator -Wl,-wrap,create_credential -Wl,-wrap,modify_credential -Wl,-wrap,log_event_fail -Wl,-wrap,scanner_iterator_type -Wl,-wrap,openvasd_get_details_from_iterator -Wl,-wrap,osp_get_version_from_iterator -Wl,-wrap,osp_get_details_from_iterator -Wl,-wrap,get_iterator_resource -Wl,-wrap,init_system_report_type_iterator -Wl,-wrap,manage_system_report -Wl,-wrap,start_task -Wl,-wrap,resume_task -Wl,-wrap,stop_task -Wl,-wrap,log_event -Wl,-wrap,request_delete_task_uuid"
+  PRIVATE
+    "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=create_credential"
+    "-Wl,--wrap=find_report_export_with_permission"
+    "-Wl,--wrap=get_iterator_resource"
+    "-Wl,--wrap=init_get"
+    "-Wl,--wrap=init_report_export_iterator"
+    "-Wl,--wrap=init_system_report_type_iterator"
+    "-Wl,--wrap=load_report_export_data"
+    "-Wl,--wrap=log_event"
+    "-Wl,--wrap=log_event_fail"
+    "-Wl,--wrap=manage_delete_report_export"
+    "-Wl,--wrap=manage_system_report"
+    "-Wl,--wrap=modify_credential"
+    "-Wl,--wrap=modify_permission"
+    "-Wl,--wrap=openvasd_get_details_from_iterator"
+    "-Wl,--wrap=osp_get_details_from_iterator"
+    "-Wl,--wrap=osp_get_version_from_iterator"
+    "-Wl,--wrap=report_format_uuid"
+    "-Wl,--wrap=report_uuid"
+    "-Wl,--wrap=request_delete_task_uuid"
+    "-Wl,--wrap=resume_task"
+    "-Wl,--wrap=scanner_iterator_type"
+    "-Wl,--wrap=start_task"
+    "-Wl,--wrap=stop_task"
 )
 if(ENABLE_AGENTS)
-  set_property(
-    TARGET gmp-test
-    APPEND_STRING
-    PROPERTY LINK_FLAGS " -Wl,-wrap,verify_agent_controller_connection"
+  target_link_options(
+    gmp-test
+    PRIVATE "-Wl,--wrap=verify_agent_controller_connection"
   )
 endif()
 if(ENABLE_AD_INTEGRATION)
-  set_property(
-    TARGET gmp-test
-    APPEND_STRING
-    PROPERTY
-      LINK_FLAGS
-        " -Wl,-wrap,verify_active_directory_credential,-wrap,get_active_directory_objects,-wrap,active_directory_max_results_limit"
+  target_link_options(
+    gmp-test
+    PRIVATE
+      "-Wl,--wrap=active_directory_max_results_limit"
+      "-Wl,--wrap=get_active_directory_objects"
+      "-Wl,--wrap=verify_active_directory_credential"
   )
 endif()
 
@@ -627,9 +652,9 @@ if(ENABLE_JWT_AUTH)
 endif()
 
 add_unit_test(gmp-configs "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
-set_target_properties(
+target_link_options(
   gmp-configs-test
-  PROPERTIES LINK_FLAGS "-Wl,-wrap,get_nvt_preference_by_id"
+  PRIVATE "-Wl,--wrap=get_nvt_preference_by_id"
 )
 
 set(
@@ -649,65 +674,107 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
-set_target_properties(
+target_link_options(
   manage-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,run_osp_scan_get_report,-wrap,find_resource_no_acl,-wrap,scan_queue_add,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,task_running_report,-wrap,task_target,-wrap,fork,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,report_uuid,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free,-wrap,init_sentry,-wrap,gvm_close_sentry,-wrap,reinit_manage_process,-wrap,manage_session_init,-wrap,exit,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,handle_openvasd_scan_end,-wrap,make_result,-wrap,report_add_result,-wrap,resource_with_id_exists"
+  PRIVATE
+    "-Wl,--wrap=delete_http_scanner_scan_with_retry"
+    "-Wl,--wrap=exit"
+    "-Wl,--wrap=find_resource_no_acl"
+    "-Wl,--wrap=fork"
+    "-Wl,--wrap=gvm_close_sentry"
+    "-Wl,--wrap=handle_openvasd_scan"
+    "-Wl,--wrap=handle_openvasd_scan_end"
+    "-Wl,--wrap=handle_openvasd_scan_start"
+    "-Wl,--wrap=http_scanner_connect"
+    "-Wl,--wrap=http_scanner_connector_free"
+    "-Wl,--wrap=http_scanner_stop_scan"
+    "-Wl,--wrap=init_sentry"
+    "-Wl,--wrap=make_result"
+    "-Wl,--wrap=manage_session_init"
+    "-Wl,--wrap=reinit_manage_process"
+    "-Wl,--wrap=report_add_result"
+    "-Wl,--wrap=report_uuid"
+    "-Wl,--wrap=resource_with_id_exists"
+    "-Wl,--wrap=run_osp_scan_get_report"
+    "-Wl,--wrap=scan_queue_add"
+    "-Wl,--wrap=scanner_type"
+    "-Wl,--wrap=set_report_scan_run_status"
+    "-Wl,--wrap=set_scan_end_time_epoch"
+    "-Wl,--wrap=set_task_end_time_epoch"
+    "-Wl,--wrap=set_task_run_status"
+    "-Wl,--wrap=task_run_status"
+    "-Wl,--wrap=task_running_report"
+    "-Wl,--wrap=task_scanner"
+    "-Wl,--wrap=task_target"
 )
 if(ENABLE_SCAN_CLUSTER)
-  set_property(
-    TARGET manage-test
-    APPEND_STRING
-    PROPERTY
-      LINK_FLAGS
-        " -Wl,-wrap,handle_scan_cluster_openvasd_scan_start,-wrap,handle_scan_cluster_openvasd_scan,-wrap,handle_scan_cluster_openvasd_scan_end"
+  target_link_options(
+    manage-test
+    PRIVATE
+      "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
+      "-Wl,--wrap=handle_scan_cluster_openvasd_scan_end"
+      "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
   )
 endif()
 add_unit_test(manage-openvasd "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 target_link_options(
   manage-openvasd-test
   PRIVATE
-    "-Wl,--wrap=handle_pending_openvasd_task_deletion"
-    "-Wl,--wrap=task_config"
-    "-Wl,--wrap=task_scanner"
-    "-Wl,--wrap=http_scanner_connect"
-    "-Wl,--wrap=http_scanner_connector_free"
-    "-Wl,--wrap=prepare_http_scanner_scan_for_resume"
-    "-Wl,--wrap=task_run_status"
-    "-Wl,--wrap=scan_semaphore_update_start"
-    "-Wl,--wrap=scan_semaphore_update_end"
-    "-Wl,--wrap=update_http_scanner_scan"
-    "-Wl,--wrap=update_report_modification_time"
-    "-Wl,--wrap=http_scanner_delete_scan"
-    "-Wl,--wrap=set_task_run_status"
-    "-Wl,--wrap=set_report_scan_run_status"
-    "-Wl,--wrap=set_task_end_time_epoch"
-    "-Wl,--wrap=set_scan_end_time_epoch"
-    "-Wl,--wrap=make_osp_result"
-    "-Wl,--wrap=report_add_result"
-    "-Wl,--wrap=hosts_set_identifiers"
-    "-Wl,--wrap=hosts_set_max_severity"
-    "-Wl,--wrap=hosts_set_details"
     "-Wl,--wrap=asset_snapshots_target"
     "-Wl,--wrap=feature_enabled"
     "-Wl,--wrap=get_max_active_scan_handlers"
+    "-Wl,--wrap=handle_pending_openvasd_task_deletion"
+    "-Wl,--wrap=hosts_set_details"
+    "-Wl,--wrap=hosts_set_identifiers"
+    "-Wl,--wrap=hosts_set_max_severity"
+    "-Wl,--wrap=http_scanner_connect"
+    "-Wl,--wrap=http_scanner_connector_free"
+    "-Wl,--wrap=http_scanner_delete_scan"
+    "-Wl,--wrap=make_osp_result"
+    "-Wl,--wrap=prepare_http_scanner_scan_for_resume"
+    "-Wl,--wrap=report_add_result"
     "-Wl,--wrap=scan_queue_length"
+    "-Wl,--wrap=scan_semaphore_update_end"
+    "-Wl,--wrap=scan_semaphore_update_start"
+    "-Wl,--wrap=set_report_scan_run_status"
+    "-Wl,--wrap=set_scan_end_time_epoch"
+    "-Wl,--wrap=set_task_end_time_epoch"
+    "-Wl,--wrap=set_task_run_status"
+    "-Wl,--wrap=task_config"
+    "-Wl,--wrap=task_run_status"
+    "-Wl,--wrap=task_scanner"
+    "-Wl,--wrap=update_http_scanner_scan"
+    "-Wl,--wrap=update_report_modification_time"
 )
 add_unit_test(manage-scan-handler "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
-set_target_properties(
+target_link_options(
   manage-scan-handler-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,user_uuid,-wrap,user_name,-wrap,manage_session_init,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,task_target,-wrap,get_scan_handler_active_time,-wrap,target_alive_tests,-wrap,handle_osp_scan_start,-wrap,handle_osp_scan,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,report_set_discovery,-wrap,scan_queue_remove,-wrap,scan_queue_move_to_end,-wrap,task_preference_value,-wrap,report_set_processing_required"
+  PRIVATE
+    "-Wl,--wrap=get_scan_handler_active_time"
+    "-Wl,--wrap=handle_openvasd_scan"
+    "-Wl,--wrap=handle_openvasd_scan_start"
+    "-Wl,--wrap=handle_osp_scan"
+    "-Wl,--wrap=handle_osp_scan_start"
+    "-Wl,--wrap=manage_session_init"
+    "-Wl,--wrap=report_set_discovery"
+    "-Wl,--wrap=report_set_processing_required"
+    "-Wl,--wrap=scan_queue_move_to_end"
+    "-Wl,--wrap=scan_queue_remove"
+    "-Wl,--wrap=scanner_type"
+    "-Wl,--wrap=target_alive_tests"
+    "-Wl,--wrap=task_preference_value"
+    "-Wl,--wrap=task_run_status"
+    "-Wl,--wrap=task_scanner"
+    "-Wl,--wrap=task_target"
+    "-Wl,--wrap=user_name"
+    "-Wl,--wrap=user_uuid"
 )
 if(ENABLE_SCAN_CLUSTER)
-  set_property(
-    TARGET manage-scan-handler-test
-    APPEND_STRING
-    PROPERTY
-      LINK_FLAGS
-        " -Wl,-wrap,handle_scan_cluster_openvasd_scan_start,-wrap,handle_scan_cluster_openvasd_scan"
+  target_link_options(
+    manage-scan-handler-test
+    PRIVATE
+      "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
+      "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
   )
 endif()
 
@@ -733,15 +800,15 @@ add_unit_test(manage-cve-scan "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 target_link_options(
   manage-cve-scan-test
   PRIVATE
-    "-Wl,--wrap=init_host_details_cpe_iterator"
+    "-Wl,--wrap=cleanup_iterator"
     "-Wl,--wrap=host_details_cpe_iterator_cpe"
+    "-Wl,--wrap=init_host_details_cpe_iterator"
     "-Wl,--wrap=init_iterator"
-    "-Wl,--wrap=iterator_string"
     "-Wl,--wrap=iterator_int"
     "-Wl,--wrap=iterator_int64"
     "-Wl,--wrap=iterator_null"
+    "-Wl,--wrap=iterator_string"
     "-Wl,--wrap=next"
-    "-Wl,--wrap=cleanup_iterator"
 )
 
 if(ENABLE_CONTAINER_SCANNING)
@@ -778,23 +845,48 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
-set_target_properties(
+target_link_options(
   manage-sql-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,acl_user_may,-wrap,sql_begin_immediate,-wrap,sql_rollback,-wrap,sql_quote,-wrap,sql_int,-wrap,sql_string,-wrap,sql_int64,-wrap,sql,-wrap,find_resource_no_acl,-wrap,find_resource_with_permission,-wrap,sql_commit,-wrap,sql_table_lock_wait,-wrap,stop_task_internal,-wrap,acl_user_owns_uuid,-wrap,delete_reports,-wrap,event,-wrap,permissions_set_locations,-wrap,tags_set_locations,-wrap,permissions_set_orphans,-wrap,tags_remove_resource,-wrap,tickets_trash_task,-wrap,tickets_remove_task,-wrap,delete_permissions_cache_for_resource"
+  PRIVATE
+    "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=acl_user_owns_uuid"
+    "-Wl,--wrap=delete_permissions_cache_for_resource"
+    "-Wl,--wrap=delete_reports"
+    "-Wl,--wrap=event"
+    "-Wl,--wrap=find_resource_no_acl"
+    "-Wl,--wrap=find_resource_with_permission"
+    "-Wl,--wrap=permissions_set_locations"
+    "-Wl,--wrap=permissions_set_orphans"
+    "-Wl,--wrap=sql"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_int"
+    "-Wl,--wrap=sql_int64"
+    "-Wl,--wrap=sql_quote"
+    "-Wl,--wrap=sql_rollback"
+    "-Wl,--wrap=sql_string"
+    "-Wl,--wrap=sql_table_lock_wait"
+    "-Wl,--wrap=stop_task_internal"
+    "-Wl,--wrap=tags_remove_resource"
+    "-Wl,--wrap=tags_set_locations"
+    "-Wl,--wrap=tickets_remove_task"
+    "-Wl,--wrap=tickets_trash_task"
 )
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
-set_target_properties(
+target_link_options(
   manage-sql-port-lists-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,acl_user_may,-wrap,sql_begin_immediate,-wrap,sql_quote,-wrap,sql_int,-wrap,sql_int64_ps,-wrap,sql_rollback"
+  PRIVATE
+    "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_int"
+    "-Wl,--wrap=sql_int64_ps"
+    "-Wl,--wrap=sql_quote"
+    "-Wl,--wrap=sql_rollback"
 )
 add_unit_test(manage-sql-secinfo "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
-set_target_properties(
+target_link_options(
   manage-sql-secinfo-test
-  PROPERTIES LINK_FLAGS "-Wl,-wrap,sql_int64_0,-wrap,sql"
+  PRIVATE "-Wl,--wrap=sql" "-Wl,--wrap=sql_int64_0"
 )
 
 set(
@@ -839,11 +931,42 @@ add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
   add_unit_test(manage-scan-cluster-openvasd "${ALL_OBJECTS}" "${EXTRA_SRC}")
-  set_target_properties(
+  target_link_options(
     manage-scan-cluster-openvasd-test
-    PROPERTIES
-      LINK_FLAGS
-        "-Wl,-wrap,resource_with_id_exists,-wrap,task_run_status,-wrap,report_scan_run_status,-wrap,task_running_report,-wrap,set_task_run_status,-wrap,set_report_scan_run_status,-wrap,set_task_start_time_epoch,-wrap,set_scan_start_time_epoch,-wrap,set_task_end_time,-wrap,set_task_end_time_epoch,-wrap,set_scan_end_time_epoch,-wrap,set_report_slave_progress,-wrap,update_report_modification_time,-wrap,report_progress,-wrap,gvm_sleep,-wrap,scan_queue_length,-wrap,get_max_active_scan_handlers,-wrap,handle_openvasd_scan_end,-wrap,sql_begin_immediate,-wrap,sql_commit,-wrap,sql_rollback,-wrap,sql,-wrap,sql_int,-wrap,sql_table_lock_wait,-wrap,report_task,-wrap,delete_task,-wrap,task_scanner,-wrap,scanner_type,-wrap,report_uuid,-wrap,http_scanner_connect,-wrap,http_scanner_stop_scan,-wrap,delete_http_scanner_scan_with_retry,-wrap,http_scanner_connector_free"
+    PRIVATE
+      "-Wl,--wrap=delete_http_scanner_scan_with_retry"
+      "-Wl,--wrap=delete_task"
+      "-Wl,--wrap=get_max_active_scan_handlers"
+      "-Wl,--wrap=gvm_sleep"
+      "-Wl,--wrap=handle_openvasd_scan_end"
+      "-Wl,--wrap=http_scanner_connect"
+      "-Wl,--wrap=http_scanner_connector_free"
+      "-Wl,--wrap=http_scanner_stop_scan"
+      "-Wl,--wrap=report_progress"
+      "-Wl,--wrap=report_scan_run_status"
+      "-Wl,--wrap=report_task"
+      "-Wl,--wrap=report_uuid"
+      "-Wl,--wrap=resource_with_id_exists"
+      "-Wl,--wrap=scan_queue_length"
+      "-Wl,--wrap=scanner_type"
+      "-Wl,--wrap=set_report_scan_run_status"
+      "-Wl,--wrap=set_report_slave_progress"
+      "-Wl,--wrap=set_scan_end_time_epoch"
+      "-Wl,--wrap=set_scan_start_time_epoch"
+      "-Wl,--wrap=set_task_end_time"
+      "-Wl,--wrap=set_task_end_time_epoch"
+      "-Wl,--wrap=set_task_run_status"
+      "-Wl,--wrap=set_task_start_time_epoch"
+      "-Wl,--wrap=sql"
+      "-Wl,--wrap=sql_begin_immediate"
+      "-Wl,--wrap=sql_commit"
+      "-Wl,--wrap=sql_int"
+      "-Wl,--wrap=sql_rollback"
+      "-Wl,--wrap=sql_table_lock_wait"
+      "-Wl,--wrap=task_run_status"
+      "-Wl,--wrap=task_running_report"
+      "-Wl,--wrap=task_scanner"
+      "-Wl,--wrap=update_report_modification_time"
   )
 endif()
 
@@ -885,11 +1008,32 @@ set(
 
 add_unit_test(manage-credentials "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 
-set_target_properties(
+target_link_options(
   manage-credentials-test
-  PROPERTIES
-    LINK_FLAGS
-      "-Wl,-wrap,insert_credential_base,-wrap,set_credential_data,-wrap,update_credential_modification_time,-wrap,init_credential_iterator_one,-wrap,next,-wrap,cleanup_iterator,-wrap,copy_credential_rows,-wrap,sql_begin_immediate,-wrap,sql_commit,-wrap,sql_rollback,-wrap,check_private_key,-wrap,gvm_ssh_public_from_private,-wrap,feature_enabled,-wrap,gpgme_new,-wrap,credential_value,-wrap,acl_user_may,-wrap,find_credential_with_permission,-wrap,credential_type,-wrap,resource_with_name_exists,-wrap,set_credential_name,-wrap,set_credential_comment,-wrap,set_credential_allow_insecure,-wrap,ad_connector_new"
+  PRIVATE
+    "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=ad_connector_new"
+    "-Wl,--wrap=check_private_key"
+    "-Wl,--wrap=cleanup_iterator"
+    "-Wl,--wrap=copy_credential_rows"
+    "-Wl,--wrap=credential_type"
+    "-Wl,--wrap=credential_value"
+    "-Wl,--wrap=feature_enabled"
+    "-Wl,--wrap=find_credential_with_permission"
+    "-Wl,--wrap=gpgme_new"
+    "-Wl,--wrap=gvm_ssh_public_from_private"
+    "-Wl,--wrap=init_credential_iterator_one"
+    "-Wl,--wrap=insert_credential_base"
+    "-Wl,--wrap=next"
+    "-Wl,--wrap=resource_with_name_exists"
+    "-Wl,--wrap=set_credential_allow_insecure"
+    "-Wl,--wrap=set_credential_comment"
+    "-Wl,--wrap=set_credential_data"
+    "-Wl,--wrap=set_credential_name"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_rollback"
+    "-Wl,--wrap=update_credential_modification_time"
 )
 
 if(ENABLE_AD_INTEGRATION)
@@ -901,11 +1045,38 @@ if(ENABLE_AD_INTEGRATION)
     $<TARGET_OBJECTS:all-sql-obj>
   )
   add_unit_test(manage-active-directory "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
-  set_target_properties(
+  target_link_options(
     manage-active-directory-test
-    PROPERTIES
-      LINK_FLAGS
-        "-Wl,-wrap,feature_enabled,-wrap,acl_user_may,-wrap,find_credential_with_permission,-wrap,credential_type,-wrap,credential_value,-wrap,credential_encrypted_value,-wrap,ad_connector_new,-wrap,ad_connector_free,-wrap,ad_connector_builder,-wrap,ad_connector_connect,-wrap,ad_connector_search_objects,-wrap,ad_search_config_builder,-wrap,init_target_task_details_iterator,-wrap,next,-wrap,cleanup_iterator,-wrap,target_task_details_iterator_name,-wrap,target_task_details_iterator_uuid,-wrap,target_task_details_iterator_readable,-wrap,target_task_details_iterator_target_in_trash,-wrap,target_task_details_iterator_config_in_trash,-wrap,target_task_details_iterator_config_uuid,-wrap,target_task_details_iterator_config_name,-wrap,find_config_with_permission,-wrap,init_ad_target_candidate_iterator_by_hostname,-wrap,get_iterator_resource,-wrap,get_iterator_uuid,-wrap,get_iterator_name,-wrap,target_iterator_hosts,-wrap,target_iterator_exclude_hosts"
+    PRIVATE
+      "-Wl,--wrap=acl_user_may"
+      "-Wl,--wrap=ad_connector_builder"
+      "-Wl,--wrap=ad_connector_connect"
+      "-Wl,--wrap=ad_connector_free"
+      "-Wl,--wrap=ad_connector_new"
+      "-Wl,--wrap=ad_connector_search_objects"
+      "-Wl,--wrap=ad_search_config_builder"
+      "-Wl,--wrap=cleanup_iterator"
+      "-Wl,--wrap=credential_encrypted_value"
+      "-Wl,--wrap=credential_type"
+      "-Wl,--wrap=credential_value"
+      "-Wl,--wrap=feature_enabled"
+      "-Wl,--wrap=find_config_with_permission"
+      "-Wl,--wrap=find_credential_with_permission"
+      "-Wl,--wrap=get_iterator_name"
+      "-Wl,--wrap=get_iterator_resource"
+      "-Wl,--wrap=get_iterator_uuid"
+      "-Wl,--wrap=init_ad_target_candidate_iterator_by_hostname"
+      "-Wl,--wrap=init_target_task_details_iterator"
+      "-Wl,--wrap=next"
+      "-Wl,--wrap=target_iterator_exclude_hosts"
+      "-Wl,--wrap=target_iterator_hosts"
+      "-Wl,--wrap=target_task_details_iterator_config_in_trash"
+      "-Wl,--wrap=target_task_details_iterator_config_name"
+      "-Wl,--wrap=target_task_details_iterator_config_uuid"
+      "-Wl,--wrap=target_task_details_iterator_name"
+      "-Wl,--wrap=target_task_details_iterator_readable"
+      "-Wl,--wrap=target_task_details_iterator_target_in_trash"
+      "-Wl,--wrap=target_task_details_iterator_uuid"
   )
 endif()
 
