@@ -29270,6 +29270,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   log_event_fail ("task", "Task", start_task_data->task_id,
                                   "started");
                   break;
+                case RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_UNAVAILABLE
+                     ("start_task", "Scan cluster is not configured correctly."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
                 case RUN_TASK_DELETION_IN_PROGRESS:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task", "Task deletion is in progress."));

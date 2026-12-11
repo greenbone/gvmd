@@ -109,6 +109,11 @@ actions requiring a scan cluster connection fail when no usable configuration
 is available. Actions that require no connection remain available, subject to
 their usual validation and permissions.
 
+Starting a scan with the scan cluster scanner requires valid connection settings.
+Missing or invalid settings reject the start before report creation with GMP
+status `503`, `Scan cluster is not configured correctly.` Check the startup logs
+for configuration diagnostics. This check does not contact the node manager.
+
 See [Scan Cluster Connection Configuration](../INSTALL.md#scan-cluster-connection-configuration)
 for the connection options. Restart gvmd after changing flags or settings.
 

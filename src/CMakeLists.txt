@@ -718,6 +718,7 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_end"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
+      "-Wl,--wrap=scan_cluster_config_ready"
   )
 endif()
 add_unit_test(manage-openvasd "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")

@@ -27,6 +27,10 @@ static int handler_exit_status;
 static scan_lifecycle_result_t start_result, poll_result, finalizer_result;
 static int start_calls, poll_calls, finalizer_calls, reinit_calls, session_calls;
 static int sentry_closes;
+#if ENABLE_SCAN_CLUSTER
+static gboolean mocked_cluster_config_ready;
+static int cluster_readiness_checks;
+#endif
 
 Describe (manage);
 BeforeEach (manage)
@@ -50,6 +54,10 @@ BeforeEach (manage)
   poll_result = finalizer_result = SCAN_LIFECYCLE_FINISHED;
   start_calls = poll_calls = finalizer_calls = reinit_calls = session_calls = 0;
   sentry_closes = 0;
+#if ENABLE_SCAN_CLUSTER
+  mocked_cluster_config_ready = TRUE;
+  cluster_readiness_checks = 0;
+#endif
   saved_openvasd_feature_env = g_strdup (g_getenv ("GVMD_ENABLE_OPENVASD"));
   saved_scan_cluster_feature_env = g_strdup (g_getenv ("GVMD_ENABLE_SCAN_CLUSTER"));
   saved_use_scan_queue = get_use_scan_queue ();
@@ -113,6 +121,18 @@ __real_handle_openvasd_scan (task_t, report_t, const char *, time_t);
 scan_lifecycle_result_t
 __real_handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 #if ENABLE_SCAN_CLUSTER
+gboolean
+__real_scan_cluster_config_ready (void);
+
+gboolean
+__wrap_scan_cluster_config_ready (void)
+{
+  if (!mock_scan_setup)
+    return __real_scan_cluster_config_ready ();
+  cluster_readiness_checks++;
+  return mocked_cluster_config_ready;
+}
+
 scan_lifecycle_result_t
 __real_handle_scan_cluster_openvasd_scan_start (task_t, target_t, const char *,
                                                 int, gboolean, gboolean *);
@@ -926,6 +946,68 @@ Ensure (manage, task_status_categories)
 }
 
 #if ENABLE_SCAN_CLUSTER
+Ensure (manage, cluster_configuration_checked_before_report_setup)
+{
+  const scanner_type_t types[] = {SCANNER_TYPE_OPENVASD,
+                                  SCANNER_TYPE_OPENVASD_SENSOR,
+                                  SCANNER_TYPE_SCAN_CLUSTER_OPENVASD};
+  mock_scan_setup = TRUE;
+  g_setenv ("GVMD_ENABLE_OPENVASD", "1", TRUE);
+  g_setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", TRUE);
+  runtime_flags_init ();
+  for (size_t type = 0; type < G_N_ELEMENTS (types); type++)
+    for (int ready = 0; ready <= 1; ready++)
+      for (int use_queue = 0; use_queue <= 1; use_queue++)
+        {
+          char *uuid = NULL;
+          mocked_scanner_type = types[type];
+          mocked_cluster_config_ready = ready;
+          set_use_scan_queue (use_queue);
+          mocked_task_status = last_report_status = TASK_STATUS_NEW;
+          current_scanner_task = global_current_report = 0;
+          report_setup_calls = queued_reports = fork_calls = 0;
+          cluster_readiness_checks = 0;
+          run_task_return_t expected =
+            !ready && types[type] == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+              ? RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED
+              : RUN_TASK_OK_REQUESTED;
+          /* Successful dispatch uses the queue fixture. Rejected starts must
+           * also precede target/report setup on the fork path. */
+          if (expected == RUN_TASK_OK_REQUESTED && !use_queue)
+            continue;
+          assert_that (run_openvasd_task (42, 0, &uuid),
+                       is_equal_to (expected));
+          assert_that (uuid != NULL,
+                       is_equal_to (expected == RUN_TASK_OK_REQUESTED));
+          assert_that (report_setup_calls,
+                       is_equal_to (expected == RUN_TASK_OK_REQUESTED));
+          assert_that (queued_reports,
+                       is_equal_to (expected == RUN_TASK_OK_REQUESTED));
+          assert_that (fork_calls, is_equal_to (0));
+          assert_that (
+            cluster_readiness_checks,
+            is_equal_to (types[type] == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD));
+          assert_that (mocked_task_status,
+                       is_equal_to (expected == RUN_TASK_OK_REQUESTED
+                                      ? TASK_STATUS_REQUESTED
+                                      : TASK_STATUS_NEW));
+          assert_that (last_report_status, is_equal_to (mocked_task_status));
+          assert_that (current_scanner_task, is_equal_to (0));
+          assert_that (global_current_report, is_equal_to (0));
+          g_free (uuid);
+        }
+
+  mocked_cluster_config_ready = FALSE;
+  cluster_readiness_checks = 0;
+  assert_that (pre_run_scan_cluster_openvasd_scan (42, 1),
+               is_equal_to (SCAN_PRE_RUN_RESUME_UNSUPPORTED));
+  g_setenv ("GVMD_ENABLE_OPENVASD", "0", TRUE);
+  runtime_flags_init ();
+  assert_that (pre_run_scan_cluster_openvasd_scan (42, 0),
+               is_equal_to (SCAN_PRE_RUN_FEATURE_DISABLED));
+  assert_that (cluster_readiness_checks, is_equal_to (0));
+}
+
 Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
 {
   const struct
@@ -949,6 +1031,7 @@ Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
   };
   mock_scan_setup = TRUE;
   mocked_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+  mocked_cluster_config_ready = FALSE;
   g_setenv ("GVMD_ENABLE_OPENVASD", "1", TRUE);
   g_setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", TRUE);
   runtime_flags_init ();
@@ -972,6 +1055,8 @@ Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
         assert_that (current_scanner_task, is_equal_to (7));
         assert_that (global_current_report, is_equal_to (8));
       }
+  assert_that (cluster_readiness_checks, is_equal_to (0));
+  mocked_cluster_config_ready = TRUE;
   for (size_t i = 0; i < G_N_ELEMENTS (inactive); i++)
     {
       mocked_task_status = inactive[i];
@@ -1484,6 +1569,8 @@ main (int argc, char **argv, char **env)
   add_test_with_context (suite, manage,
                          queue_report_setup_releases_parent_report);
 #if ENABLE_SCAN_CLUSTER
+  add_test_with_context (suite, manage,
+                         cluster_configuration_checked_before_report_setup);
   add_test_with_context (suite, manage,
                          cluster_pre_run_rejects_active_and_deleting_tasks);
   add_test_with_context (suite, manage,

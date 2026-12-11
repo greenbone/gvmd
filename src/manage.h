@@ -159,7 +159,7 @@ typedef enum {
  * @brief Start/resume request results, preserving management/GMP numeric values.
  *
  * Acceptance is distinct from scanner execution. Some values are retained for
- * legacy mappings; configuration rejection is reserved for later integration.
+ * legacy mappings.
  */
 typedef enum
 {
@@ -195,7 +195,7 @@ typedef enum
   RUN_TASK_FORK_FAILED = -9,
   /** OSP target requests unsupported IPv6 discovery. */
   RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED = -10,
-  /** Reserved for scan cluster configuration rejection. */
+  /** Scan cluster connection configuration is missing or invalid. */
   RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED = -11,
   /** A required scanner feature is disabled. */
   RUN_TASK_FEATURE_DISABLED = -12,
@@ -207,7 +207,6 @@ typedef enum
  * @brief Prerequisite decisions before accepting an openvasd scan run.
  *
  * These are distinct from request acceptance and scan lifecycle outcomes.
- * Configuration rejection is reserved until readiness checks are integrated.
  */
 typedef enum
 {
@@ -219,7 +218,7 @@ typedef enum
   SCAN_PRE_RUN_RESUME_UNSUPPORTED = 4,
   /** Generic prerequisite failure. */
   SCAN_PRE_RUN_ERROR = -1,
-  /** Reserved for scan cluster configuration rejection. */
+  /** Scan cluster connection configuration is missing or invalid. */
   SCAN_PRE_RUN_NOT_CONFIGURED = -11,
   /** A required scanner feature is disabled. */
   SCAN_PRE_RUN_FEATURE_DISABLED = -12,
