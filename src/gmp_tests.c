@@ -204,7 +204,7 @@ assert_task_request_response (const char *command, int status, const char *text,
     ? g_strdup_printf ("<%s_response status=\"%d\" status_text=\"%s\">"
                        "<report_id>%s</report_id></%s_response>",
                        command, status, text, report_uuid_value, command)
-    : status == 503
+    : status == 503 && strcmp (text, "Service temporarily down") == 0
     ? g_strdup_printf ("<%s_response status='%d' status_text='%s'/>",
                        command, status, text)
     : g_strdup_printf ("<%s_response status=\"%d\" status_text=\"%s\"/>",
@@ -248,6 +248,8 @@ Ensure (gmp, start_and_resume_request_results_preserve_responses)
     {RUN_TASK_MISSING_TARGET, 400, "Task must have a target", TRUE, FALSE},
     {RUN_TASK_REPORT_FAILED, 500, "Internal error", FALSE, FALSE},
     {RUN_TASK_SCANNER_DOWN, 503, "Service temporarily down", FALSE, FALSE},
+    {RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED, 503,
+     "Scan cluster is not configured correctly.", TRUE, FALSE},
     {RUN_TASK_PROCESS_BUSY, 400,
      "There is already a task running in this process", FALSE, FALSE},
     {RUN_TASK_NO_CA_CERTIFICATE, 400, "No CA certificate", FALSE, FALSE},
