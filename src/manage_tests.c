@@ -23,7 +23,8 @@ static int end_time_updates;
 static gboolean connection_fails, missing_stop_response;
 static jmp_buf handler_exit;
 static gboolean capture_handler_exit, backend_discovery;
-static int handler_exit_status, start_result, poll_result;
+static int handler_exit_status;
+static scan_lifecycle_result_t start_result, poll_result, finalizer_result;
 static int start_calls, poll_calls, finalizer_calls, reinit_calls, session_calls;
 static int sentry_closes;
 
@@ -44,7 +45,9 @@ BeforeEach (manage)
   mocked_delete_result = stop_calls = delete_calls = end_time_updates = 0;
   connection_fails = missing_stop_response = FALSE;
   capture_handler_exit = backend_discovery = FALSE;
-  handler_exit_status = start_result = poll_result = 0;
+  handler_exit_status = 0;
+  start_result = SCAN_LIFECYCLE_STARTED;
+  poll_result = finalizer_result = SCAN_LIFECYCLE_FINISHED;
   start_calls = poll_calls = finalizer_calls = reinit_calls = session_calls = 0;
   sentry_closes = 0;
   saved_openvasd_feature_env = g_strdup (g_getenv ("GVMD_ENABLE_OPENVASD"));
@@ -102,17 +105,23 @@ void __real_gvm_close_sentry (void);
 void __real_reinit_manage_process (void);
 void __real_manage_session_init (const char *);
 void __real_exit (int) __attribute__ ((noreturn));
-int __real_handle_openvasd_scan_start (task_t, target_t, const char *, int,
-                                      gboolean, gboolean *);
-int __real_handle_openvasd_scan (task_t, report_t, const char *, time_t);
-int __real_handle_openvasd_scan_end (task_t, int, gboolean);
+scan_lifecycle_result_t
+__real_handle_openvasd_scan_start (task_t, target_t, const char *, int,
+                                   gboolean, gboolean *);
+scan_lifecycle_result_t
+__real_handle_openvasd_scan (task_t, report_t, const char *, time_t);
+scan_lifecycle_result_t
+__real_handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 #if ENABLE_SCAN_CLUSTER
-int __real_handle_scan_cluster_openvasd_scan_start (task_t, target_t,
-                                                    const char *, int,
-                                                    gboolean, gboolean *);
-int __real_handle_scan_cluster_openvasd_scan (task_t, report_t, const char *,
-                                             time_t);
-int __real_handle_scan_cluster_openvasd_scan_end (task_t, int, gboolean);
+scan_lifecycle_result_t
+__real_handle_scan_cluster_openvasd_scan_start (task_t, target_t, const char *,
+                                                int, gboolean, gboolean *);
+scan_lifecycle_result_t
+__real_handle_scan_cluster_openvasd_scan (task_t, report_t, const char *,
+                                          time_t);
+scan_lifecycle_result_t
+__real_handle_scan_cluster_openvasd_scan_end (task_t, scan_lifecycle_result_t,
+                                                gboolean);
 #endif
 
 int
@@ -380,9 +389,9 @@ __wrap_exit (int status)
   longjmp (handler_exit, 1);
 }
 
-static int
+static scan_lifecycle_result_t
 mock_scan_start (task_t task, target_t target, const char *scan_id, int from,
-                  gboolean wait_until_active, gboolean *discovery)
+                 gboolean wait_until_active, gboolean *discovery)
 {
   assert_that (task, is_equal_to (42));
   assert_that (target, is_equal_to (77));
@@ -397,9 +406,9 @@ mock_scan_start (task_t task, target_t target, const char *scan_id, int from,
   return start_result;
 }
 
-static int
+static scan_lifecycle_result_t
 mock_scan_poll (task_t task, report_t report, const char *scan_id,
-                 time_t yield_time)
+                time_t yield_time)
 {
   assert_that (task, is_equal_to (42));
   assert_that (report, is_equal_to (84));
@@ -409,11 +418,11 @@ mock_scan_poll (task_t task, report_t report, const char *scan_id,
   return poll_result;
 }
 
-int
+scan_lifecycle_result_t
 __wrap_handle_openvasd_scan_start (task_t task, target_t target,
-                                  const char *scan_id, int from,
-                                  gboolean wait_until_active,
-                                  gboolean *discovery)
+                                   const char *scan_id, int from,
+                                   gboolean wait_until_active,
+                                   gboolean *discovery)
 {
   if (!mock_scan_setup)
     return __real_handle_openvasd_scan_start (task, target, scan_id, from,
@@ -423,9 +432,9 @@ __wrap_handle_openvasd_scan_start (task_t task, target_t target,
   return mock_scan_start (task, target, scan_id, from, wait_until_active, discovery);
 }
 
-int
+scan_lifecycle_result_t
 __wrap_handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
-                            time_t yield_time)
+                             time_t yield_time)
 {
   if (!mock_scan_setup)
     return __real_handle_openvasd_scan (task, report, scan_id, yield_time);
@@ -434,30 +443,31 @@ __wrap_handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
   return mock_scan_poll (task, report, scan_id, yield_time);
 }
 
-static int
-mock_scan_end (task_t task, int rc, gboolean discovery)
+static scan_lifecycle_result_t
+mock_scan_end (task_t task, scan_lifecycle_result_t rc, gboolean discovery)
 {
   assert_that (task, is_equal_to (42));
   assert_that (global_current_report, is_equal_to (84));
   assert_that (rc, is_equal_to (poll_result));
   assert_that (discovery, is_equal_to (backend_discovery));
   finalizer_calls++;
-  return rc;
+  return finalizer_result;
 }
 
 static void
-check_stop_end (task_t task, int rc, gboolean discovery)
+check_stop_end (task_t task, scan_lifecycle_result_t rc, gboolean discovery)
 {
   assert_that (task, is_equal_to (42));
   assert_that (current_scanner_task, is_equal_to (42));
   assert_that (global_current_report, is_equal_to (84));
-  assert_that (rc, is_equal_to (-2));
+  assert_that (rc, is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (discovery, is_false);
   finalizer_calls++;
 }
 
-int
-__wrap_handle_openvasd_scan_end (task_t task, int rc, gboolean discovery)
+scan_lifecycle_result_t
+__wrap_handle_openvasd_scan_end (task_t task, scan_lifecycle_result_t rc,
+                                 gboolean discovery)
 {
   if (!mock_scan_setup)
     return __real_handle_openvasd_scan_end (task, rc, discovery);
@@ -472,11 +482,11 @@ __wrap_handle_openvasd_scan_end (task_t task, int rc, gboolean discovery)
 }
 
 #if ENABLE_SCAN_CLUSTER
-int
+scan_lifecycle_result_t
 __wrap_handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
-                                               const char *scan_id, int from,
-                                               gboolean wait_until_active,
-                                               gboolean *discovery)
+                                                const char *scan_id, int from,
+                                                gboolean wait_until_active,
+                                                gboolean *discovery)
 {
   if (!mock_scan_setup)
     return __real_handle_scan_cluster_openvasd_scan_start (
@@ -486,9 +496,10 @@ __wrap_handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
   return mock_scan_start (task, target, scan_id, from, wait_until_active, discovery);
 }
 
-int
+scan_lifecycle_result_t
 __wrap_handle_scan_cluster_openvasd_scan (task_t task, report_t report,
-                                         const char *scan_id, time_t yield_time)
+                                          const char *scan_id,
+                                          time_t yield_time)
 {
   if (!mock_scan_setup)
     return __real_handle_scan_cluster_openvasd_scan (task, report, scan_id,
@@ -498,9 +509,10 @@ __wrap_handle_scan_cluster_openvasd_scan (task_t task, report_t report,
   return mock_scan_poll (task, report, scan_id, yield_time);
 }
 
-int
-__wrap_handle_scan_cluster_openvasd_scan_end (task_t task, int rc,
-                                             gboolean discovery)
+scan_lifecycle_result_t
+__wrap_handle_scan_cluster_openvasd_scan_end (task_t task,
+                                              scan_lifecycle_result_t rc,
+                                              gboolean discovery)
 {
   if (!mock_scan_setup)
     return __real_handle_scan_cluster_openvasd_scan_end (task, rc, discovery);
@@ -592,36 +604,78 @@ run_mock_scan_child (void)
 Ensure (manage, forked_handler_selects_backend_and_finalization)
 {
   const scanner_type_t types[] = {
-    SCANNER_TYPE_OPENVASD, SCANNER_TYPE_OPENVASD_SENSOR,
+    SCANNER_TYPE_OPENVASD,
+    SCANNER_TYPE_OPENVASD_SENSOR,
 #if ENABLE_SCAN_CLUSTER
     SCANNER_TYPE_SCAN_CLUSTER_OPENVASD,
 #endif
   };
-  const int outcomes[] = {0, 0, -2, -3};
+  const struct
+  {
+    scan_lifecycle_result_t start, poll, end;
+    int exit_code;
+  } cases[] = {
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED,
+     0},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_STOPPED, SCAN_LIFECYCLE_STOPPED,
+     -2},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_DELETED, SCAN_LIFECYCLE_DELETED,
+     -2},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_INTERRUPTED,
+     SCAN_LIFECYCLE_INTERRUPTED, -3},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_DELETION_FAILED,
+     SCAN_LIFECYCLE_DELETION_FAILED, -3},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_INVALID_CONTEXT,
+     SCAN_LIFECYCLE_INVALID_CONTEXT, -3},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_POLL_FAILED,
+     SCAN_LIFECYCLE_POLL_FAILED, -1},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_LOCAL_STOP,
+     SCAN_LIFECYCLE_LOCAL_STOP, -4},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_RETRY, SCAN_LIFECYCLE_RETRY, 1},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_ACTIVE, SCAN_LIFECYCLE_ACTIVE, 2},
+    {SCAN_LIFECYCLE_START_FAILED, SCAN_LIFECYCLE_FINISHED,
+     SCAN_LIFECYCLE_FINISHED, -1},
+    {SCAN_LIFECYCLE_STOPPED, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED,
+     -1},
+    {SCAN_LIFECYCLE_DELETED, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED,
+     -1},
+    {SCAN_LIFECYCLE_DELETION_FAILED, SCAN_LIFECYCLE_FINISHED,
+     SCAN_LIFECYCLE_FINISHED, -1},
+    {SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED,
+     -1},
+    {SCAN_LIFECYCLE_ACTIVE, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_FINISHED,
+     -1},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_FINISHED, SCAN_LIFECYCLE_DELETED,
+     -2},
+    {SCAN_LIFECYCLE_STARTED, SCAN_LIFECYCLE_FINISHED,
+     SCAN_LIFECYCLE_DELETION_FAILED, -3},
+  };
   mock_scan_setup = TRUE;
   mocked_fork_result = 0;
   for (size_t type = 0; type < G_N_ELEMENTS (types); type++)
-    for (size_t outcome = 0; outcome < G_N_ELEMENTS (outcomes); outcome++)
+    for (size_t outcome = 0; outcome < G_N_ELEMENTS (cases); outcome++)
       for (int discovery = 0; discovery <= 1; discovery++)
         {
           gboolean cluster = types[type] == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
           mocked_scanner_type = types[type];
           backend_discovery = discovery;
           expected_start_from = cluster ? 0 : 1;
-          start_result = outcome == 1 ? -2 : 0;
-          poll_result = outcomes[outcome];
+          start_result = cases[outcome].start;
+          poll_result = cases[outcome].poll;
+          finalizer_result = cases[outcome].end;
           current_scanner_task = 0;
           global_current_report = 0;
           start_calls = poll_calls = finalizer_calls = 0;
           reinit_calls = session_calls = sentry_closes = fork_calls = 0;
           handler_exit_status = -99;
           run_mock_scan_child ();
-          int expected_exit = start_result ? -1 : poll_result;
-          assert_that (handler_exit_status, is_equal_to (expected_exit));
+          assert_that (handler_exit_status,
+                       is_equal_to (cases[outcome].exit_code));
           assert_that (start_calls, is_equal_to (1));
-          assert_that (poll_calls, is_equal_to (start_result == 0));
+          assert_that (poll_calls,
+                       is_equal_to (start_result == SCAN_LIFECYCLE_STARTED));
           assert_that (finalizer_calls,
-                       is_equal_to (start_result == 0));
+                       is_equal_to (start_result == SCAN_LIFECYCLE_STARTED));
           assert_that (reinit_calls, is_equal_to (1));
           assert_that (session_calls, is_equal_to (1));
           assert_that (sentry_closes, is_equal_to (1));

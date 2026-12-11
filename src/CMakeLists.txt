@@ -664,12 +664,42 @@ if(ENABLE_SCAN_CLUSTER)
         " -Wl,-wrap,handle_scan_cluster_openvasd_scan_start,-wrap,handle_scan_cluster_openvasd_scan,-wrap,handle_scan_cluster_openvasd_scan_end"
   )
 endif()
+add_unit_test(manage-openvasd "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+target_link_options(
+  manage-openvasd-test
+  PRIVATE
+    "-Wl,--wrap=handle_pending_openvasd_task_deletion"
+    "-Wl,--wrap=task_config"
+    "-Wl,--wrap=task_scanner"
+    "-Wl,--wrap=http_scanner_connect"
+    "-Wl,--wrap=http_scanner_connector_free"
+    "-Wl,--wrap=prepare_http_scanner_scan_for_resume"
+    "-Wl,--wrap=task_run_status"
+    "-Wl,--wrap=scan_semaphore_update_start"
+    "-Wl,--wrap=scan_semaphore_update_end"
+    "-Wl,--wrap=update_http_scanner_scan"
+    "-Wl,--wrap=update_report_modification_time"
+    "-Wl,--wrap=http_scanner_delete_scan"
+    "-Wl,--wrap=set_task_run_status"
+    "-Wl,--wrap=set_report_scan_run_status"
+    "-Wl,--wrap=set_task_end_time_epoch"
+    "-Wl,--wrap=set_scan_end_time_epoch"
+    "-Wl,--wrap=make_osp_result"
+    "-Wl,--wrap=report_add_result"
+    "-Wl,--wrap=hosts_set_identifiers"
+    "-Wl,--wrap=hosts_set_max_severity"
+    "-Wl,--wrap=hosts_set_details"
+    "-Wl,--wrap=asset_snapshots_target"
+    "-Wl,--wrap=feature_enabled"
+    "-Wl,--wrap=get_max_active_scan_handlers"
+    "-Wl,--wrap=scan_queue_length"
+)
 add_unit_test(manage-scan-handler "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 set_target_properties(
   manage-scan-handler-test
   PROPERTIES
     LINK_FLAGS
-      "-Wl,-wrap,user_uuid,-wrap,user_name,-wrap,manage_session_init,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,task_target,-wrap,get_scan_handler_active_time,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,report_set_discovery,-wrap,scan_queue_remove,-wrap,scan_queue_move_to_end,-wrap,task_preference_value,-wrap,report_set_processing_required"
+      "-Wl,-wrap,user_uuid,-wrap,user_name,-wrap,manage_session_init,-wrap,task_scanner,-wrap,scanner_type,-wrap,task_run_status,-wrap,task_target,-wrap,get_scan_handler_active_time,-wrap,target_alive_tests,-wrap,handle_osp_scan_start,-wrap,handle_osp_scan,-wrap,handle_openvasd_scan_start,-wrap,handle_openvasd_scan,-wrap,report_set_discovery,-wrap,scan_queue_remove,-wrap,scan_queue_move_to_end,-wrap,task_preference_value,-wrap,report_set_processing_required"
 )
 if(ENABLE_SCAN_CLUSTER)
   set_property(
