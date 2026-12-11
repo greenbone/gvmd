@@ -629,6 +629,26 @@ Ensure (manage, forked_handler_selects_backend_and_finalization)
         }
 }
 
+Ensure (manage, pre_run_decisions_map_to_run_request_results)
+{
+  const struct
+  {
+    scan_pre_run_result_t pre_run;
+    run_task_return_t request;
+  } cases[] = {
+    {SCAN_PRE_RUN_OK, RUN_TASK_OK_REQUESTED},
+    {SCAN_PRE_RUN_ACTIVE, RUN_TASK_ACTIVE},
+    {SCAN_PRE_RUN_RESUME_UNSUPPORTED, RUN_TASK_RESUME_UNSUPPORTED},
+    {SCAN_PRE_RUN_ERROR, RUN_TASK_INTERNAL_ERROR},
+    {SCAN_PRE_RUN_NOT_CONFIGURED, RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED},
+    {SCAN_PRE_RUN_FEATURE_DISABLED, RUN_TASK_FEATURE_DISABLED},
+    {SCAN_PRE_RUN_DELETION_IN_PROGRESS, RUN_TASK_DELETION_IN_PROGRESS},
+    {(scan_pre_run_result_t) 42, RUN_TASK_INTERNAL_ERROR},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    assert_that (map_scan_pre_run_result_to_run_task_result (cases[i].pre_run),
+                 is_equal_to (cases[i].request));
+}
 
 Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
 {
@@ -902,7 +922,7 @@ Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
     {
       mocked_task_status = inactive[i];
       assert_that (pre_run_scan_cluster_openvasd_scan (42, 0),
-                   is_equal_to (RUN_TASK_OK_REQUESTED));
+                   is_equal_to (SCAN_PRE_RUN_OK));
       assert_that (mocked_task_status, is_equal_to (inactive[i]));
     }
 }
@@ -1383,6 +1403,8 @@ main (int argc, char **argv, char **env)
                          optional_scanner_requests_report_disabled_features);
 #endif
 
+  add_test_with_context (suite, manage,
+                         pre_run_decisions_map_to_run_request_results);
 
   add_test_with_context (suite, manage,
                          openvasd_stop_results_map_to_request_results);
