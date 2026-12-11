@@ -841,10 +841,7 @@ task_schedule_iterator_start_due (iterator_t* iterator)
   run_status = task_run_status (task_schedule_iterator_task (iterator));
   start_time = task_schedule_iterator_next_time (iterator);
 
-  if ((run_status == TASK_STATUS_DONE
-       || run_status == TASK_STATUS_INTERRUPTED
-       || run_status == TASK_STATUS_NEW
-       || run_status == TASK_STATUS_STOPPED)
+  if ((task_status_terminal (run_status) || run_status == TASK_STATUS_NEW)
       && (start_time > 0)
       && (start_time <= time (NULL)))
     return TRUE;
@@ -977,10 +974,7 @@ task_schedule_is_timed_out_common (task_status_t run_status,
   else
     timeout_time = start_time + schedule_timeout_secs;
 
-  if ((run_status == TASK_STATUS_DONE
-       || run_status == TASK_STATUS_INTERRUPTED
-       || run_status == TASK_STATUS_NEW
-       || run_status == TASK_STATUS_STOPPED)
+  if ((task_status_terminal (run_status) || run_status == TASK_STATUS_NEW)
       && (timeout_time <= time (NULL)))
     return TRUE;
 

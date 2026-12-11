@@ -71,6 +71,7 @@
 #include "manage_acl.h"
 #include "manage_commands.h"
 #include "manage_authentication.h"
+#include "manage_auth_tokens.h"
 #include "manage_oci_image_targets.h"
 #include "manage_users.h"
 #include "lsc_user.h"
@@ -208,9 +209,6 @@ manage_attach_databases ();
 extern int authenticate_allow_all;
 
 int delete_reports (task_t);
-
-int
-stop_task_internal (task_t);
 
 
 /* Static headers. */
@@ -3131,16 +3129,8 @@ task_in_use (task_t task)
 {
   task_status_t status;
   status = task_run_status (task);
-  return status == TASK_STATUS_DELETE_REQUESTED
-         || status == TASK_STATUS_DELETE_WAITING
-         || status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
-         || status == TASK_STATUS_DELETE_ULTIMATE_WAITING
-         || status == TASK_STATUS_REQUESTED
-         || status == TASK_STATUS_RUNNING
-         || status == TASK_STATUS_QUEUED
-         || status == TASK_STATUS_STOP_REQUESTED
-         || status == TASK_STATUS_STOP_WAITING
-         || status == TASK_STATUS_PROCESSING;
+  return task_status_deleting (status)
+         || task_status_active (status);
 }
 
 /**
@@ -3452,7 +3442,7 @@ manage_update_nvti_cache ()
 }
 
 /**
- * @brief Ensure the predefined scanner exists.
+ * @brief Ensure the predefined scanners exist.
  *
  * @return 0 if success, -1 if error.
  */
@@ -3544,6 +3534,18 @@ check_db_scanners ()
          " VALUES ('" SCANNER_UUID_CVE "', NULL, 'CVE',"
          " '', 0, %d, NULL, NULL, m_now (), m_now ());",
          SCANNER_TYPE_CVE);
+
+#if ENABLE_SCAN_CLUSTER
+  if (sql_int ("SELECT count(*) FROM scanners WHERE uuid = '%s';",
+               SCANNER_UUID_SCAN_CLUSTER_OPENVASD) == 0)
+    sql ("INSERT INTO scanners"
+         " (uuid, owner, name, host, port, type, ca_pub, credential,"
+         "  creation_time, modification_time)"
+         " VALUES ('" SCANNER_UUID_SCAN_CLUSTER_OPENVASD "', NULL,"
+         " 'Scan Cluster OpenVASD', '', 0, %d, NULL, NULL,"
+         " m_now (), m_now ());",
+         SCANNER_TYPE_SCAN_CLUSTER_OPENVASD);
+#endif
 
   return 0;
 }
@@ -4535,34 +4537,20 @@ stop_active_tasks ()
   init_task_iterator (&tasks, &get);
   while (next (&tasks))
     {
-      switch (task_iterator_run_status (&tasks))
+      task_status_t status = task_iterator_run_status (&tasks);
+      if (task_status_active (status) || task_status_deleting (status))
         {
-          case TASK_STATUS_DELETE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_REQUESTED:
-          case TASK_STATUS_DELETE_ULTIMATE_WAITING:
-          case TASK_STATUS_DELETE_WAITING:
-          case TASK_STATUS_REQUESTED:
-          case TASK_STATUS_RUNNING:
-          case TASK_STATUS_QUEUED:
-          case TASK_STATUS_STOP_REQUESTED:
-          case TASK_STATUS_STOP_WAITING:
-          case TASK_STATUS_PROCESSING:
-            {
-              task_t index = get_iterator_resource (&tasks);
-              /* Set the current user, for event checks. */
-              current_credentials.uuid = task_owner_uuid (index);
-              task_last_report_any_status (index, &global_current_report);
-              set_task_interrupted (index,
-                                    "Task process exited abnormally"
-                                    " (e.g. machine lost power or process was"
-                                    " sent SIGKILL)."
-                                    "  Setting scan status to Interrupted.");
-              global_current_report = 0;
-              free (current_credentials.uuid);
-              break;
-            }
-          default:
-            break;
+          task_t index = get_iterator_resource (&tasks);
+          /* Set the current user, for event checks. */
+          current_credentials.uuid = task_owner_uuid (index);
+          task_last_report_any_status (index, &global_current_report);
+          set_task_interrupted (index,
+                                "Task process exited abnormally"
+                                " (e.g. machine lost power or process was"
+                                " sent SIGKILL)."
+                                "  Setting scan status to Interrupted.");
+          global_current_report = 0;
+          free (current_credentials.uuid);
         }
     }
   cleanup_iterator (&tasks);
@@ -5413,52 +5401,6 @@ authenticate_any_method (const gchar *username, const gchar *password,
   return ret;
 }
 
-#if ENABLE_JWT_AUTH
-/**
- * @brief Generate a new JSON web token for the given username.
- *
- * @param[in]  username   Username to generate token for.
- * @param[out] token_ret  Return pointer for newly allocated token.
- *
- * @return 0 success, -1 error.
- */
-static int
-generate_jwt_for_user (const char *username, gchar **token_ret)
-{
-  gvm_jwt_generate_token_err_t generate_token_err
-    = GVM_JWT_GENERATE_TOKEN_ERR_INTERNAL_ERROR;
-
-  gvm_jwt_encode_secret_t secret;
-  char *token;
-
-  *token_ret = NULL;
-
-  secret = get_jwt_encode_secret ();
-  if (secret == NULL)
-    {
-      g_warning ("%s: No JWT encode secret set", __func__);
-      return -1;
-    }
-
-  token = gvm_jwt_generate_token (secret, username,
-                                  get_jwt_access_duration (),
-                                  &generate_token_err);
-
-  if (generate_token_err != GVM_JWT_GENERATE_TOKEN_ERR_OK)
-    {
-      g_warning ("%s: Error getting token: %s",
-                 __func__,
-                 gvm_jwt_generate_token_strerror (generate_token_err));
-      return -1;
-    }
-
-  // Duplicate string to ensure it can be freed with g_free.
-  *token_ret = token ? g_strdup (token) : NULL;
-  gvm_auth_str_free (token);
-  return 0;
-}
-#endif /* ENABLE_JWT_AUTH */
-
 /**
  * @brief Authenticate credentials.
  *
@@ -5466,15 +5408,25 @@ generate_jwt_for_user (const char *username, gchar **token_ret)
  *
  * @return 0 authentication success, 1 authentication failure,
  *         2 token auth unavailable (disabled or error),
+ *         3 verified access token expired,
+ *         4 JWT session limit reached,
  *         99 permission denied, -1 error.
  */
 int
 authenticate (credentials_t* credentials)
 {
+  if ((credentials->jwt || credentials->jwt_requested)
+      && !feature_enabled (FEATURE_ID_JWT_AUTH))
+  {
+    g_warning ("%s: JWT Authentication Feature is not enabled", __func__);
+    return 2;
+  }
+
   if (credentials->jwt)
     {
 #if ENABLE_JWT_AUTH
       const char *sub;
+      gboolean token_expired = FALSE;
       gvm_jwt_claims_t claims = NULL;
       gvm_jwt_validate_token_err_t validate_token_err
         = GVM_JWT_VALIDATE_TOKEN_ERR_INTERNAL_ERROR;
@@ -5492,8 +5444,15 @@ authenticate (credentials_t* credentials)
           case GVM_JWT_VALIDATE_TOKEN_ERR_OK:
             break;
           case GVM_JWT_VALIDATE_TOKEN_ERR_VALIDATION_FAILED:
-            g_debug ("%s: token validation failed", __func__);
-            return 1;
+            validate_token_err = gvm_jwt_validate_token_with_expiration (
+              decode_secret, credentials->jwt, &claims, FALSE);
+            if (validate_token_err != GVM_JWT_VALIDATE_TOKEN_ERR_OK)
+              {
+                g_debug ("%s: token validation failed", __func__);
+                return 1;
+              }
+            token_expired = TRUE;
+            break;
           default:
             g_warning ("%s: Error validating JWT: %s",
                       __func__,
@@ -5504,25 +5463,28 @@ authenticate (credentials_t* credentials)
       sub = gvm_jwt_claims_get_sub (claims);
       if (sub == NULL)
         {
-          g_debug ("%s: subject (username) missing in token claims", __func__);
+          g_debug ("%s: subject (user UUID) missing in token claims", __func__);
           gvm_jwt_claims_free (claims);
           return 1;
         }
 
-      credentials->username = g_strdup (sub);
+      credentials->uuid = g_strdup (sub);
       gvm_jwt_claims_free (claims);
 
-      credentials->uuid = sql_string_ps ("SELECT uuid FROM users"
-                                         " WHERE name = $1",
-                                         SQL_STR_PARAM (credentials->username),
-                                         NULL);
+      credentials->username = sql_string_ps ("SELECT name FROM users"
+                                             " WHERE uuid = $1",
+                                             SQL_STR_PARAM (credentials->uuid),
+                                             NULL);
 
-      if (credentials->uuid == NULL)
+      if (credentials->username == NULL)
         {
           g_debug ("%s: user '%s' not found",
-                     __func__, credentials->username);
+                     __func__, credentials->uuid);
           return 1;
         }
+
+      if (token_expired)
+        return 3;
 
 #else /* ENABLE_JWT_AUTH */
       return 2;
@@ -5602,16 +5564,30 @@ authenticate (credentials_t* credentials)
   if (credentials->jwt_requested)
     {
 #if ENABLE_JWT_AUTH
-      char *new_jwt = NULL;
-      if (generate_jwt_for_user (credentials->username, &new_jwt))
+      user_t owner = 0;
+      auth_token_pair_t pair = NULL;
+      token_session_result_t token_ret;
+
+      if (find_resource_no_acl ("user", credentials->uuid, &owner) || owner == 0)
         {
-          free (credentials->uuid);
-          credentials->uuid = NULL;
-          credentials->role = NULL;
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
           return 2;
         }
+      token_ret = generate_auth_token_pair (owner, &pair);
+      if (token_ret != TOKEN_SESSION_OK)
+        {
+          g_clear_pointer (&credentials->uuid, g_free);
+          g_clear_pointer (&credentials->role, g_free);
+          return token_ret == TOKEN_SESSION_LIMIT_REACHED ? 4 : 2;
+        }
       g_free (credentials->jwt);
-      credentials->jwt = new_jwt;
+      g_free (credentials->refresh_token);
+      credentials->jwt = pair->access_token;
+      credentials->refresh_token = pair->refresh_token;
+      credentials->refresh_token_expiration_time =
+        pair->refresh_token_expiration_time;
+      g_free (pair);
 #else /* ENABLE_JWT_AUTH */
       return 2;
 #endif /* ENABLE_JWT_AUTH */
@@ -18528,7 +18504,8 @@ copy_task (const char* name, const char* comment, const char *task_id,
 /**
  * @brief Complete deletion of a task.
  *
- * This sets up a transaction around the delete.
+ * This sets up a transaction around the delete. Its hidden/busy results differ
+ * from the public deletion-request enum.
  *
  * @param[in]  task      The task.
  * @param[in]  ultimate  Whether to remove entirely, or to trashcan.
@@ -18588,8 +18565,7 @@ delete_task_lock (task_t task, int ultimate)
  * @param[in]  task_pointer  A pointer to the task.
  *
  * @return 0 if deleted, 1 if delete requested, 2 if task is hidden,
- *         3 if reports table is locked,
- *         -1 if error, -5 if scanner is down.
+ *         3 if reports table is locked, -1 if error.
  */
 int
 request_delete_task (task_t* task_pointer)
@@ -18612,18 +18588,15 @@ request_delete_task (task_t* task_pointer)
 
   switch (stop_task_internal (task))
     {
-      case 0:    /* Stopped. */
+      case STOP_TASK_OK_STOPPED:    /* Stopped. */
         return delete_task_lock (task, 1);
-      case 1:    /* Stop requested. */
+      case STOP_TASK_OK_STOP_REQUESTED:    /* Stop requested. */
         set_task_run_status (task, TASK_STATUS_DELETE_ULTIMATE_REQUESTED);
         return 1;
       default:   /* Programming error. */
         assert (0);
-      case -1:   /* Error. */
+      case STOP_TASK_INTERNAL_ERROR:   /* Error. */
         return -1;
-        break;
-      case -5:   /* Scanner down. */
-        return -5;
         break;
     }
 
@@ -18640,11 +18613,10 @@ request_delete_task (task_t* task_pointer)
  * @param[in]  task_id   UUID of task.
  * @param[in]  ultimate  Whether to remove entirely, or to trashcan.
  *
- * @return 0 deleted, 1 delete requested, 2 task is hidden, 3 failed to find
- *         task, 4 reports table locked, 99 permission denied,
- *         -1 error, -5 scanner is down, -7 no CA cert.
+ * @return \ref delete_task_return_t result. A normal request for an already
+ *         trashed task returns DELETE_TASK_OK_DELETED without further deletion.
  */
-int
+delete_task_return_t
 request_delete_task_uuid (const char *task_id, int ultimate)
 {
   task_t task = 0;
@@ -18664,13 +18636,13 @@ request_delete_task_uuid (const char *task_id, int ultimate)
   if (acl_user_may ("delete_task") == 0)
     {
       sql_rollback ();
-      return 99;
+      return DELETE_TASK_PERMISSION_DENIED;
     }
 
   if (find_task_with_permission (task_id, &task, "delete_task"))
     {
       sql_rollback ();
-      return -1;
+      return DELETE_TASK_INTERNAL_ERROR;
     }
 
   if (task == 0)
@@ -18678,24 +18650,24 @@ request_delete_task_uuid (const char *task_id, int ultimate)
       if (find_trash_task (task_id, &task))
         {
           sql_rollback ();
-          return -1;
+          return DELETE_TASK_INTERNAL_ERROR;
         }
       if (task == 0)
         {
           sql_rollback ();
-          return 3;
+          return DELETE_TASK_NOT_FOUND;
         }
       if (ultimate == 0)
         {
           /* It's already in the trashcan. */
           sql_commit ();
-          return 0;
+          return DELETE_TASK_OK_DELETED;
         }
 
       if (delete_reports (task))
         {
           sql_rollback ();
-          return -1;
+          return DELETE_TASK_INTERNAL_ERROR;
         }
 
       permissions_set_orphans ("task", task, LOCATION_TRASH);
@@ -18708,18 +18680,18 @@ request_delete_task_uuid (const char *task_id, int ultimate)
       sql ("DELETE FROM task_preferences WHERE task = %llu;", task);
       sql ("DELETE FROM tasks WHERE id = %llu;", task);
       sql_commit ();
-      return 0;
+      return DELETE_TASK_OK_DELETED;
     }
 
   if (current_credentials.uuid == NULL)
     {
       sql_rollback ();
-      return -1;
+      return DELETE_TASK_INTERNAL_ERROR;
     }
 
   switch (stop_task_internal (task))
     {
-      case 0:    /* Stopped. */
+      case STOP_TASK_OK_STOPPED:    /* Stopped. */
         {
           int ret;
 
@@ -18741,7 +18713,7 @@ request_delete_task_uuid (const char *task_id, int ultimate)
               if (lock_ret == 0)
                 {
                   sql_rollback ();
-                  return 4;
+                  return DELETE_TASK_REPORTS_BUSY;
                 }
             }
 
@@ -18750,9 +18722,9 @@ request_delete_task_uuid (const char *task_id, int ultimate)
             sql_rollback ();
           else
             sql_commit ();
-          return ret;
+          return ret == 0 ? DELETE_TASK_OK_DELETED : DELETE_TASK_INTERNAL_ERROR;
         }
-      case 1:    /* Stop requested. */
+      case STOP_TASK_OK_STOP_REQUESTED:    /* Stop requested. */
         if (ultimate)
           set_task_run_status (task,
                                TASK_STATUS_DELETE_ULTIMATE_REQUESTED);
@@ -18760,25 +18732,17 @@ request_delete_task_uuid (const char *task_id, int ultimate)
           set_task_run_status (task,
                                TASK_STATUS_DELETE_REQUESTED);
         sql_commit ();
-        return 1;
+        return DELETE_TASK_OK_REQUESTED;
       default:   /* Programming error. */
         assert (0);
-      case -1:   /* Error. */
+      case STOP_TASK_INTERNAL_ERROR:   /* Error. */
         sql_rollback ();
-        return -1;
-        break;
-      case -5:   /* Scanner down. */
-        sql_rollback ();
-        return -5;
-        break;
-      case -7:   /* No CA cert. */
-        sql_rollback ();
-        return -5;
+        return DELETE_TASK_INTERNAL_ERROR;
         break;
     }
 
   sql_commit ();
-  return 0;
+  return DELETE_TASK_OK_DELETED;
 }
 
 /**
@@ -21452,6 +21416,12 @@ manage_delete_scanner (GSList *log_config, const db_conn_info_t *database,
       return 3;
     }
 
+  if (!strcmp (uuid, SCANNER_UUID_SCAN_CLUSTER_OPENVASD))
+    {
+      fprintf (stderr, "Scan Cluster OpenVASD Scanner can't be deleted.\n");
+      return 3;
+    }
+
   ret = manage_option_setup (log_config, database,
                              0 /* avoid_db_check_inserts */);
   if (ret)
@@ -21932,35 +21902,6 @@ agent_scanner_endpoint_exists (const char *host, int port,
 }
 
 /**
- * @brief Check whether a scanner is an Agent Controller or Sensor.
- *
- * @param[in] scanner_uuid UUID of the scanner.
- *
- * @return TRUE if the scanner is an Agent Controller or Sensor, FALSE otherwise.
- */
-static gboolean
-scanner_is_agent_controller_or_sensor (const char *scanner_uuid)
-{
-  scanner_t scanner = 0;
-
-  if (!scanner_uuid)
-    return FALSE;
-
-  sql_int64_ps (
-    &scanner,
-    "SELECT id FROM scanners "
-    "WHERE uuid = $1 "
-    "AND type IN ($2, $3) "
-    "LIMIT 1;",
-    SQL_STR_PARAM (scanner_uuid),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER),
-    SQL_INT_PARAM (SCANNER_TYPE_AGENT_CONTROLLER_SENSOR),
-    NULL);
-
-  return scanner != 0;
-}
-
-/**
  * @brief Check whether a scanner port is invalid.
  *
  * @param[in]  port  Port to validate.
@@ -22061,7 +22002,7 @@ create_scanner (const char* name, const char *comment, const char *host,
   relay_unix_socket = relay_host && (*relay_host == '/');
   itype = atoi (type);
 
-  if (scanner_type_valid (itype) == 0)
+  if (!scanner_type_creatable (itype))
     {
       sql_rollback ();
       return CREATE_SCANNER_INVALID_TYPE;
@@ -22244,16 +22185,35 @@ create_scanner (const char* name, const char *comment, const char *host,
  * @return 0 success, 1 scanner exists already, 2 failed to find existing
  *         scanner, -1 error, 98 not allowed to copy cve scanner,
  *         97 not allowed Agent controller or Agent controller sensor scanner,
+ *         96 not allowed to copy scan cluster scanner,
  *         99 permission denied.
  */
 int
 copy_scanner (const char* name, const char* comment, const char *scanner_id,
               scanner_t* new_scanner)
 {
-  if (strcmp (scanner_id, SCANNER_UUID_CVE) == 0)
-    return 98;
-  if (scanner_is_agent_controller_or_sensor (scanner_id))
-    return 97;
+  scanner_t scanner = 0;
+
+  if (scanner_id == NULL
+      || find_resource_no_acl ("scanner", scanner_id, &scanner))
+    return -1;
+
+  if (scanner)
+    {
+      scanner_type_t type = get_scanner_type (scanner);
+
+      if (!scanner_type_cloneable (type))
+        {
+          if (type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+            return 96;
+          if (type == SCANNER_TYPE_CVE)
+            return 98;
+          if (type == SCANNER_TYPE_AGENT_CONTROLLER
+              || type == SCANNER_TYPE_AGENT_CONTROLLER_SENSOR)
+            return 97;
+          return -1;
+        }
+    }
 
   return copy_resource ("scanner", name, comment, scanner_id,
                         "host, port, type, ca_pub, credential", 1,
@@ -22316,17 +22276,14 @@ modify_scanner (const char *scanner_id, const char *name, const char *comment,
       return MODIFY_SCANNER_NOT_FOUND;
     }
 
-  if (type)
+  scanner_type_t current_type = get_scanner_type (scanner);
+  itype = type ? atoi (type) : current_type;
+  if (!scanner_type_modifiable (current_type)
+      || !scanner_type_modifiable (itype))
     {
-      itype = atoi (type);
-      if (scanner_type_valid (itype) == 0)
-        {
-          sql_rollback ();
-          return MODIFY_SCANNER_INVALID_TYPE;
-        }
+      sql_rollback ();
+      return MODIFY_SCANNER_INVALID_TYPE;
     }
-  else
-    itype = sql_int ("SELECT type FROM scanners WHERE id = %llu;", scanner);
 
   scanner_feature_status_t feature_res = check_scanner_feature (
     (scanner_type_t) itype);
@@ -22620,8 +22577,12 @@ delete_scanner (const char *scanner_id, int ultimate)
     }
 
   if (strcmp (scanner_id, SCANNER_UUID_CVE) == 0
-      || strcmp (scanner_id, SCANNER_UUID_DEFAULT) == 0)
-    return 3;
+      || strcmp (scanner_id, SCANNER_UUID_DEFAULT) == 0
+      || strcmp (scanner_id, SCANNER_UUID_SCAN_CLUSTER_OPENVASD) == 0)
+    {
+      sql_rollback ();
+      return 3;
+    }
 
   if (find_scanner_with_permission (scanner_id, &scanner, "delete_scanner"))
     {
@@ -23593,6 +23554,12 @@ verify_scanner (const char *scanner_id, char **version)
       cleanup_iterator (&scanner);
       return 0;
     }
+  else if (scanner_iterator_type (&scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      /* Verification has no report-specific instance endpoint. */
+      cleanup_iterator (&scanner);
+      return 2;
+    }
   assert (0);
   return -1;
 }
@@ -23646,6 +23613,9 @@ manage_get_scanners (GSList *log_config, const db_conn_info_t *database)
             break;
           case SCANNER_TYPE_OPENVASD:
             scanner_type_str = "openvasd";
+            break;
+          case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+            scanner_type_str = "scan-cluster-openvasd";
             break;
           case SCANNER_TYPE_OPENVASD_SENSOR:
             scanner_type_str = "openvasd-sensor";

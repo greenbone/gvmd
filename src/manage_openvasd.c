@@ -513,6 +513,37 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
 }
 
 /**
+ * @brief Map a shared HTTP scanner progress result to an openvasd outcome.
+ *
+ * @param[in]  result  Raw update_http_scanner_scan() result.
+ *
+ * @return \ref scan_lifecycle_result_t polling outcome; unknown values map to
+ *         SCAN_LIFECYCLE_POLL_FAILED.
+ */
+static scan_lifecycle_result_t
+map_http_scanner_progress_to_lifecycle_result (int result)
+{
+  switch (result)
+    {
+    case 0:
+      return SCAN_LIFECYCLE_FINISHED;
+    case 1:
+      return SCAN_LIFECYCLE_RETRY;
+    case 2:
+      return SCAN_LIFECYCLE_ACTIVE;
+    case -2:
+      return SCAN_LIFECYCLE_STOPPED;
+    case -3:
+      return SCAN_LIFECYCLE_INTERRUPTED;
+    case -4:
+      return SCAN_LIFECYCLE_LOCAL_STOP;
+    case -1:
+    default:
+      return SCAN_LIFECYCLE_POLL_FAILED;
+    }
+}
+
+/**
  * @brief Handle the start of an OpenVASD scan.
  *
  * @param[in]  task        The task of the OpenVASD scan
@@ -524,10 +555,11 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
  *                                running
  * @param[out] discovery_out  Discovery flag for scan config.
  *
- * @return 0 scan finished or start submitted without waiting,
- *         2 scan queued or running after waiting, -1 if error.
+ * @return \ref scan_lifecycle_result_t start outcome. Without waiting,
+ *         success is SCAN_LIFECYCLE_STARTED; waiting may observe completion.
+ *         Launch and activation errors collapse to SCAN_LIFECYCLE_START_FAILED.
  */
-int
+scan_lifecycle_result_t
 handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
                             int start_from, gboolean wait_until_active,
                             gboolean *discovery_out)
@@ -535,27 +567,38 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
   char *error = NULL;
   int rc;
 
+  scan_lifecycle_result_t deletion =
+    handle_pending_openvasd_task_deletion (task, global_current_report);
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    return deletion;
+
   rc = launch_openvasd_openvas_task (task, target, scan_id, start_from, &error,
                                      discovery_out);
   if (rc < 0)
     {
-      result_t result;
-
       g_warning ("openvasd start_scan %s: %s", scan_id, error);
-      result = make_osp_result (task, "", "", "",
-                                threat_message_type ("Error"),
-                                error, "", "", QOD_DEFAULT, NULL, NULL);
+      result_t result = make_osp_result (task, "", "", "",
+                                          threat_message_type ("Error"),
+                                          error, "", "", QOD_DEFAULT, NULL, NULL);
       report_add_result (global_current_report, result);
+    }
+  g_free (error);
+
+  deletion =
+    handle_pending_openvasd_task_deletion (task, global_current_report);
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    return deletion;
+  if (rc < 0)
+    {
       set_task_run_status (task, TASK_STATUS_DONE);
       set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
       set_task_end_time_epoch (task, time (NULL));
       set_scan_end_time_epoch (global_current_report, time (NULL));
 
-      g_free (error);
-
-      return -1;
+      return SCAN_LIFECYCLE_START_FAILED;
     }
 
+  scan_lifecycle_result_t outcome = SCAN_LIFECYCLE_STARTED;
   if (wait_until_active)
     {
       report_t report = global_current_report;
@@ -566,7 +609,7 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
         {
           g_warning ("%s: Could not connect to container image scanner",
                      __func__);
-          return -1;
+          return SCAN_LIFECYCLE_START_FAILED;
         }
 
       http_scanner_resp_t response = NULL;
@@ -575,16 +618,22 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
       int connection_retry = get_scanner_connection_retry ();
 
       int retry = connection_retry;
-      rc = -1;
+      outcome = SCAN_LIFECYCLE_START_FAILED;
       while (retry >= 0)
         {
           int run_status, sem_op_ret;
 
+          deletion = handle_pending_openvasd_task_deletion (task, report);
+          if (deletion != SCAN_LIFECYCLE_CONTINUE)
+            {
+              outcome = deletion;
+              break;
+            }
           run_status = task_run_status (task);
           if (run_status == TASK_STATUS_STOPPED
               || run_status == TASK_STATUS_STOP_REQUESTED)
             {
-              rc = -4;
+              outcome = SCAN_LIFECYCLE_START_FAILED;
               break;
             }
 
@@ -594,41 +643,61 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
           else if (sem_op_ret)
             {
               response = http_scanner_delete_scan (connector);
-              rc = -3;
+              outcome = SCAN_LIFECYCLE_START_FAILED;
               break;
             }
 
-          rc = update_http_scanner_scan (connector, task, report,
-                                         parse_http_scanner_report, &retry,
-                                         &queued_status_updated, &started);
+          outcome = map_http_scanner_progress_to_lifecycle_result (
+            update_http_scanner_scan (connector, task, report,
+                                      parse_http_scanner_report, &retry,
+                                      &queued_status_updated, &started));
 
           // Update the report modification time on last scanner connection success
-          if (rc == 0 || rc == 2)
+          if (outcome == SCAN_LIFECYCLE_FINISHED
+              || outcome == SCAN_LIFECYCLE_ACTIVE)
             update_report_modification_time (report);
 
           if (scan_semaphore_update_end (TRUE, task, report))
             {
               response = http_scanner_delete_scan (connector);
-              rc = -3;
+              outcome = SCAN_LIFECYCLE_START_FAILED;
+              break;
+            }
+
+          deletion = handle_pending_openvasd_task_deletion (task, report);
+          if (deletion != SCAN_LIFECYCLE_CONTINUE)
+            {
+              outcome = deletion;
               break;
             }
 
           // Exit loop on error or if scan finished
-          if (rc <= 0)
+          if (outcome != SCAN_LIFECYCLE_RETRY
+              && outcome != SCAN_LIFECYCLE_ACTIVE)
             break;
 
           // Exit loop if scan is queued or started
-          if (rc == 2 && (queued_status_updated || started))
+          if (outcome == SCAN_LIFECYCLE_ACTIVE
+              && (queued_status_updated || started))
             break;
         }
 
       http_scanner_connector_free (connector);
       http_scanner_response_cleanup (response);
     }
-  else
-    rc = 0;
 
-  return rc < 0 ? -1 : rc;
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    return deletion;
+  switch (outcome)
+    {
+    case SCAN_LIFECYCLE_STARTED:
+    case SCAN_LIFECYCLE_FINISHED:
+    case SCAN_LIFECYCLE_ACTIVE:
+    case SCAN_LIFECYCLE_RETRY:
+      return outcome;
+    default:
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
 }
 
 /**
@@ -641,17 +710,21 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
  * .                        queued scans than the maximum active count or
  *                          0 for non-queued scans running until the end.
  *
- * @return 0 if success, -1 if error, -2 if scan was stopped,
- *         -3 if the scan was interrupted, -4 already stopped.
+ * @return \ref scan_lifecycle_result_t polling outcome.
  */
-int
+scan_lifecycle_result_t
 handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
                       time_t yield_time)
 {
   scanner_t scanner;
   http_scanner_connector_t connector;
   http_scanner_resp_t response = NULL;
-  int rc;
+  scan_lifecycle_result_t rc;
+
+  scan_lifecycle_result_t deletion =
+    handle_pending_openvasd_task_deletion (task, report);
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    return deletion;
 
   scanner = task_scanner (task);
   connector = http_scanner_connect (scanner, scan_id);
@@ -659,7 +732,7 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
   if (!connector)
     {
       g_warning ("%s: Could not connect to openvasd scanner", __func__);
-      return -1;
+      return SCAN_LIFECYCLE_POLL_FAILED;
     }
 
   gboolean started, queued_status_updated;
@@ -676,16 +749,22 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
   connection_retry = get_scanner_connection_retry ();
 
   retry = connection_retry;
-  rc = -1;
+  rc = SCAN_LIFECYCLE_POLL_FAILED;
   while (retry >= 0)
     {
       int run_status, sem_op_ret;
 
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != SCAN_LIFECYCLE_CONTINUE)
+        {
+          rc = deletion;
+          break;
+        }
       run_status = task_run_status (task);
       if (run_status == TASK_STATUS_STOPPED
           || run_status == TASK_STATUS_STOP_REQUESTED)
         {
-          rc = -4;
+          rc = SCAN_LIFECYCLE_LOCAL_STOP;
           break;
         }
 
@@ -695,26 +774,33 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
       else if (sem_op_ret)
         {
           response = http_scanner_delete_scan (connector);
-          rc = -3;
+          rc = SCAN_LIFECYCLE_INTERRUPTED;
           break;
         }
 
-      rc = update_http_scanner_scan (connector, task, report,
-                                     parse_http_scanner_report, &retry,
-                                     &queued_status_updated, &started);
+      rc = map_http_scanner_progress_to_lifecycle_result (
+        update_http_scanner_scan (connector, task, report,
+                                  parse_http_scanner_report, &retry,
+                                  &queued_status_updated, &started));
 
       // Update the report modification time on last scanner connection success
-      if (rc == 0 || rc == 2)
+      if (rc == SCAN_LIFECYCLE_FINISHED || rc == SCAN_LIFECYCLE_ACTIVE)
         update_report_modification_time (report);
 
       if (scan_semaphore_update_end (TRUE, task, report))
         {
           response = http_scanner_delete_scan (connector);
-          rc = -3;
+          rc = SCAN_LIFECYCLE_INTERRUPTED;
           break;
         }
 
-      if (rc <= 0)
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != SCAN_LIFECYCLE_CONTINUE)
+        {
+          rc = deletion;
+          break;
+        }
+      if (rc != SCAN_LIFECYCLE_RETRY && rc != SCAN_LIFECYCLE_ACTIVE)
         break;
 
       if (yield_time
@@ -722,7 +808,7 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
           && scan_queue_length () > max_active_scans)
             break;
 
-      if (rc != 1)
+      if (rc != SCAN_LIFECYCLE_RETRY)
         {
           retry = connection_retry;
           gvm_sleep (5);
@@ -739,16 +825,30 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
  * @brief Handle the end of an OpenVASD scan.
  *
  * @param[in]  task                 The task of the scan
- * @param[in]  handle_progress_rc   Return code from handle_openvasd_scan_start
+ * @param[in]  handle_progress_rc   Scan handling return code
  * @param[in]  discovery            Discovery flag for scan config.
  *
- * @return The given handle_openvasd_scan_start return code.
+ * @return \ref scan_lifecycle_result_t outcome, overridden by pending deletion.
+ *         Direct polling failures finalize as Stopped; local stops keep their
+ *         status. Missing report context leaves the input outcome unchanged.
  */
-int
-handle_openvasd_scan_end (task_t task, int handle_progress_rc, gboolean discovery)
+scan_lifecycle_result_t
+handle_openvasd_scan_end (task_t task,
+                          scan_lifecycle_result_t handle_progress_rc,
+                          gboolean discovery)
 {
-  if (handle_progress_rc == 0)
-   {
+  if (global_current_report == 0)
+    return handle_progress_rc;
+  scan_lifecycle_result_t deletion =
+    handle_pending_openvasd_task_deletion (task, global_current_report);
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    {
+      current_scanner_task = 0;
+      global_current_report = 0;
+      return deletion;
+    }
+  if (handle_progress_rc == SCAN_LIFECYCLE_FINISHED)
+    {
       set_task_run_status (task, TASK_STATUS_PROCESSING);
       set_report_scan_run_status (global_current_report,
                                   TASK_STATUS_PROCESSING);
@@ -766,23 +866,27 @@ handle_openvasd_scan_end (task_t task, int handle_progress_rc, gboolean discover
           queue_integration_report_for_export (global_current_report);
         }
     }
-    else if (handle_progress_rc == -1 || handle_progress_rc == -2)
-      {
-        set_task_run_status (task, TASK_STATUS_STOPPED);
-        set_report_scan_run_status (global_current_report, TASK_STATUS_STOPPED);
-      }
-    else if (handle_progress_rc == -3)
-      {
-        set_task_run_status (task, TASK_STATUS_INTERRUPTED);
-        set_report_scan_run_status (global_current_report,
-                                    TASK_STATUS_INTERRUPTED);
-      }
-    set_task_end_time_epoch (task, time (NULL));
-    set_scan_end_time_epoch (global_current_report, time (NULL));
-    global_current_report = 0;
-    current_scanner_task = (task_t) 0;
+  else if (handle_progress_rc == SCAN_LIFECYCLE_POLL_FAILED
+           || handle_progress_rc == SCAN_LIFECYCLE_START_FAILED
+           || handle_progress_rc == SCAN_LIFECYCLE_STOPPED)
+    {
+      set_task_run_status (task, TASK_STATUS_STOPPED);
+      set_report_scan_run_status (global_current_report, TASK_STATUS_STOPPED);
+    }
+  else if (handle_progress_rc == SCAN_LIFECYCLE_INTERRUPTED
+           || handle_progress_rc == SCAN_LIFECYCLE_DELETION_FAILED
+           || handle_progress_rc == SCAN_LIFECYCLE_INVALID_CONTEXT)
+    {
+      set_task_run_status (task, TASK_STATUS_INTERRUPTED);
+      set_report_scan_run_status (global_current_report,
+                                  TASK_STATUS_INTERRUPTED);
+    }
+  set_task_end_time_epoch (task, time (NULL));
+  set_scan_end_time_epoch (global_current_report, time (NULL));
+  global_current_report = 0;
+  current_scanner_task = (task_t) 0;
 
-    return handle_progress_rc;
+  return handle_progress_rc;
 }
 
 /**

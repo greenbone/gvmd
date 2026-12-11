@@ -15,17 +15,17 @@
 #ifndef _GVMD_MANAGE_WEB_APPLICATION_SCANNER_H
 #define _GVMD_MANAGE_WEB_APPLICATION_SCANNER_H
 
-#include "manage_resources_types.h"
+#include "manage.h"
 #include <gvm/http_scanner/http_scanner.h>
 
 http_scanner_connector_t
 web_application_scanner_connect (scanner_t,
                                  const char *);
 
-int
+run_task_return_t
 run_web_application_task (task_t, int, char **);
 
-int
+stop_task_return_t
 stop_web_application_task (task_t);
 
 int

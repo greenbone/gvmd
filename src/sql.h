@@ -231,6 +231,9 @@ sql_begin_immediate_giveup ();
 void
 sql_commit ();
 
+int
+sql_commit_error ();
+
 void
 sql_rollback ();
 

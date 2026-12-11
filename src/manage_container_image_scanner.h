@@ -15,7 +15,7 @@
 #ifndef _GVMD_MANAGE_CONTAINER_IMAGE_SCANNER_H
 #define _GVMD_MANAGE_CONTAINER_IMAGE_SCANNER_H
 
-#include "manage_resources_types.h"
+#include "manage.h"
 #include <gvm/http_scanner/http_scanner.h>
 
 #define CONTAINER_SCANNER_HOST_KEY_SEPARATOR "##"
@@ -24,10 +24,10 @@ http_scanner_connector_t
 container_image_scanner_connect (scanner_t,
                                  const char *);
 
-int
+run_task_return_t
 run_container_image_task (task_t, int, char **);
 
-int
+stop_task_return_t
 stop_container_image_task (task_t);
 
 gchar*

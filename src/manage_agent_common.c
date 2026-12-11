@@ -210,6 +210,9 @@ verify_agent_controller_connection (scanner_t scanner)
   agent_controller_scan_agent_config_t agent_config = NULL;
 
   connector = gvmd_agent_connector_new_from_scanner (scanner);
+  if (connector == NULL)
+    return 1;
+
   agent_config = agent_controller_get_scan_agent_config (connector->base);
 
   gvmd_agent_connector_free (connector);

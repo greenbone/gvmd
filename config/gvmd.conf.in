@@ -1,5 +1,8 @@
 [authentication]
 jwt_access_duration = 60
+refresh_token_duration = 900
+# Maximum active JWT sessions per user. Zero means unlimited.
+jwt_session_limit = 0
 jwt_secret_type = ecdsa
 jwt_decode_secret_path = @GVMD_STATE_DIR@/jwt/ecdsa-public.pem
 jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/ecdsa-private.pem

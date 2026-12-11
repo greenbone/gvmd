@@ -490,6 +490,10 @@ runtime_append_disabled_commands (GString *buf)
         "modify_integration_config");
     }
 
+  /* JWT_AUTH */
+  if (!feature_enabled (FEATURE_ID_JWT_AUTH))
+    append_commands (buf, "refresh_token");
+
   /* WEB_APPLICATION_SCANNER */
   if (!feature_enabled (FEATURE_ID_WEB_APPLICATION_SCANNING))
     {

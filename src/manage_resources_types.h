@@ -35,6 +35,7 @@ typedef resource_t override_t;
 typedef resource_t permission_t;
 typedef resource_t port_list_t;
 typedef resource_t port_range_t;
+typedef resource_t refresh_token_t;
 typedef resource_t report_config_param_t;
 typedef resource_t report_config_t;
 typedef resource_t report_export_t;
