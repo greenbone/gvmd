@@ -29,6 +29,36 @@
 #define G_LOG_DOMAIN "md   scan"
 
 /**
+ * @brief Convert an OSP queue result without changing its backend contract.
+ *
+ * @param[in]  result  Legacy OSP queue outcome.
+ *
+ * @return \ref scan_lifecycle_result_t queue outcome; unknown results fail.
+ */
+static scan_lifecycle_result_t
+map_osp_queue_result_to_lifecycle (int result)
+{
+  switch (result)
+    {
+    case 0:
+      return SCAN_LIFECYCLE_FINISHED;
+    case 1:
+      return SCAN_LIFECYCLE_RETRY;
+    case 2:
+      return SCAN_LIFECYCLE_ACTIVE;
+    case -2:
+      return SCAN_LIFECYCLE_STOPPED;
+    case -3:
+      return SCAN_LIFECYCLE_INTERRUPTED;
+    case -4:
+      return SCAN_LIFECYCLE_LOCAL_STOP;
+    case -1:
+    default:
+      return SCAN_LIFECYCLE_POLL_FAILED;
+    }
+}
+
+/**
  * @brief Handle a OSP scan in the gvmd scan queue.
  *
  * @param[in]  scan_id    UUID of the scan / report to handle.
@@ -37,13 +67,11 @@
  * @param[in]  start_from 0 start from beginning, 1 continue from stopped,
  *                        2 continue if stopped else start from beginning.
  *
- * @return 0 scan finished, 2 scan running,
- *         -1 if error, -2 if scan was stopped,
- *         -3 if the scan was interrupted, -4 already stopped.
+ * @return \ref scan_lifecycle_result_t queue outcome.
  */
-static int
-handle_queued_osp_scan (const char *scan_id, report_t report,
-                        task_t task, int start_from)
+static scan_lifecycle_result_t
+handle_queued_osp_scan (const char *scan_id, report_t report, task_t task,
+                        int start_from)
 {
   task_status_t status = task_run_status (task);
   gboolean discovery_scan = FALSE;
@@ -63,20 +91,20 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
               set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
               set_task_end_time_epoch (task, time (NULL));
               set_scan_end_time_epoch (report, time (NULL));
-              return -3;
+              return SCAN_LIFECYCLE_INTERRUPTED;
             }
 
           rc = handle_osp_scan_start (task, target, scan_id, start_from,
                                       TRUE, &discovery_scan);
           /* Set discovery flag to the report */
           report_set_discovery (report, discovery_scan);
-          return (rc == 0) ? 2 : rc;
+          return map_osp_queue_result_to_lifecycle (rc == 0 ? 2 : rc);
         }
       default:
         {
           time_t yield_time = time (NULL) + get_scan_handler_active_time ();
           int ret = handle_osp_scan (task, report, scan_id, yield_time);
-          return ret;
+          return map_osp_queue_result_to_lifecycle (ret);
         }
     }
 
@@ -92,18 +120,17 @@ handle_queued_osp_scan (const char *scan_id, report_t report,
  *                        2 continue if stopped else start from beginning.
  * @param[in]  type       Scanner type selecting the scan backend.
  *
- * @return 0 scan finished, 2 scan running,
- *         -1 if error, -2 if scan was stopped,
- *         -3 if the scan was interrupted, -4 already stopped.
+ * @return \ref scan_lifecycle_result_t queue outcome.
  */
-static int
-handle_queued_openvasd_scan (const char *scan_id, report_t report,
-                             task_t task, int start_from, scanner_type_t type)
+static scan_lifecycle_result_t
+handle_queued_openvasd_scan (const char *scan_id, report_t report, task_t task,
+                             int start_from, scanner_type_t type)
 {
-  int (*start_scan) (task_t, target_t, const char *, int, gboolean, gboolean *)
-    = handle_openvasd_scan_start;
-  int (*handle_scan) (task_t, report_t, const char *, time_t)
-    = handle_openvasd_scan;
+  scan_lifecycle_result_t (*start_scan) (task_t, target_t, const char *, int,
+                                         gboolean, gboolean *) =
+    handle_openvasd_scan_start;
+  scan_lifecycle_result_t (*handle_scan) (task_t, report_t, const char *,
+                                          time_t) = handle_openvasd_scan;
 #if ENABLE_SCAN_CLUSTER
   if (type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
     {
@@ -121,12 +148,15 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report,
       case TASK_STATUS_REQUESTED:
         {
           target_t target = task_target (task);
-          int rc = start_scan (task, target, scan_id, start_from,
-                               TRUE, &discovery_scan);
+          scan_lifecycle_result_t rc = start_scan (
+            task, target, scan_id, start_from, TRUE, &discovery_scan);
           /* Set discovery flag to the report */
-          if (rc == 0 || rc == 2)
+          if (rc == SCAN_LIFECYCLE_STARTED || rc == SCAN_LIFECYCLE_FINISHED
+              || rc == SCAN_LIFECYCLE_ACTIVE)
             report_set_discovery (report, discovery_scan);
-          return (rc == 0) ? 2 : rc;
+          return (rc == SCAN_LIFECYCLE_STARTED || rc == SCAN_LIFECYCLE_FINISHED)
+                   ? SCAN_LIFECYCLE_ACTIVE
+                   : rc;
         }
       default:
         {
@@ -147,11 +177,9 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report,
  * @param[in]  start_from 0 start from beginning, 1 continue from stopped,
  *                        2 continue if stopped else start from beginning.
  *
- * @return 0 scan finished, 2 scan running,
- *         -1 if error, -2 if scan was stopped,
- *         -3 if the scan was interrupted, -4 already stopped.
+ * @return \ref scan_lifecycle_result_t queue outcome.
  */
-static int
+static scan_lifecycle_result_t
 handle_queued_scan (const char *scan_id, report_t report, task_t task,
                     scanner_t scanner, int start_from)
 {
@@ -176,7 +204,7 @@ handle_queued_scan (const char *scan_id, report_t report, task_t task,
                                 "Internal error:"
                                 " Scanner type not supported by queue");
           set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
-          return -1;
+          return SCAN_LIFECYCLE_POLL_FAILED;
         }
     }
 }
@@ -197,7 +225,7 @@ static int
 handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
                          user_t owner, int start_from)
 {
-  int rc = -1;
+  scan_lifecycle_result_t rc;
   gchar *owner_uuid = NULL, *owner_name = NULL;
   scanner_t scanner;
 
@@ -223,7 +251,7 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
 
   rc = handle_queued_scan (report_id, report, task, scanner, start_from);
 
-  if (rc == 2)
+  if (rc == SCAN_LIFECYCLE_ACTIVE)
     {
       g_debug ("Requeued scan %s (%llu) for task %llu",
                report_id, report, task);
@@ -240,7 +268,7 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
       global_current_report = 0;
       current_scanner_task = 0;
 
-      if (rc == 0)
+      if (rc == SCAN_LIFECYCLE_FINISHED)
         {
           gchar *in_assets;
           int in_assets_int;

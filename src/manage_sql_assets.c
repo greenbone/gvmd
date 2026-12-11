@@ -2542,7 +2542,7 @@ hosts_set_identifiers (report_t report)
           g_string_append_printf (select,
                                   " ORDER BY creation_time DESC LIMIT 1;");
 
-          switch (sql_int64 (&host, select->str))
+          switch (sql_int64 (&host, "%s", select->str))
             {
               case 0:
                 break;
@@ -4005,11 +4005,12 @@ report_host_noticeable (report_t report, const gchar *host)
 {
   report_host_t report_host = 0;
 
-  sql_int64 (&report_host,
-             "SELECT id FROM report_hosts"
-             " WHERE report = %llu AND host = '%s';",
-             report,
-             host);
+  sql_int64_ps (&report_host,
+                "SELECT id FROM report_hosts"
+                " WHERE report = $1 AND host = $2;",
+                SQL_RESOURCE_PARAM (report),
+                SQL_STR_PARAM (host),
+                NULL);
 
   return report_host
          && report_host_dead (report_host) == 0
