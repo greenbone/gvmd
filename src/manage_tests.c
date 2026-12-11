@@ -629,6 +629,7 @@ Ensure (manage, forked_handler_selects_backend_and_finalization)
         }
 }
 
+
 Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
 {
   const scanner_type_t types[] = {
@@ -656,8 +657,10 @@ Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
             global_current_report = 0;
             mocked_task_status = TASK_STATUS_NEW;
             last_report_status = TASK_STATUS_NEW;
-            int expected = cluster_scan && expected_start_from ? 4
-                           : !openvasd || (cluster_scan && !cluster) ? -1 : 0;
+            run_task_return_t expected = cluster_scan && expected_start_from
+              ? RUN_TASK_RESUME_UNSUPPORTED
+              : !openvasd || (cluster_scan && !cluster)
+                  ? RUN_TASK_FEATURE_DISABLED : RUN_TASK_OK_REQUESTED;
             assert_that (run_openvasd_task (42, expected_start_from, &uuid),
                          is_equal_to (expected));
             assert_that (uuid != NULL, is_equal_to (expected == 0));
@@ -673,6 +676,77 @@ Ensure (manage, pre_run_checks_select_scanner_policy_before_dispatch)
             g_free (uuid);
           }
 }
+
+#if ENABLE_AGENTS || ENABLE_CONTAINER_SCANNING || ENABLE_WEB_APPLICATION_SCANNING
+Ensure (manage, optional_scanner_requests_report_disabled_features)
+{
+  const struct
+  {
+    scanner_type_t type;
+    const char *env;
+    stop_task_return_t (*stop) (task_t);
+  } cases[] = {
+#if ENABLE_AGENTS
+    {SCANNER_TYPE_AGENT_CONTROLLER, "GVMD_ENABLE_AGENTS", NULL},
+#endif
+#if ENABLE_CONTAINER_SCANNING
+    {SCANNER_TYPE_CONTAINER_IMAGE, "GVMD_ENABLE_CONTAINER_SCANNING",
+     stop_container_image_task},
+#endif
+#if ENABLE_WEB_APPLICATION_SCANNING
+    {SCANNER_TYPE_WEB_APPLICATION, "GVMD_ENABLE_WEB_APPLICATION_SCANNING",
+     stop_web_application_task},
+#endif
+  };
+  mock_scan_setup = TRUE;
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      gchar *saved_env = g_strdup (g_getenv (cases[i].env));
+      char *uuid = NULL;
+      run_task_return_t result = RUN_TASK_INTERNAL_ERROR;
+      g_setenv (cases[i].env, "0", TRUE);
+      runtime_flags_init ();
+      switch (cases[i].type)
+        {
+#if ENABLE_AGENTS
+          case SCANNER_TYPE_AGENT_CONTROLLER:
+            result = run_agent_control_task (42, &uuid);
+            break;
+#endif
+#if ENABLE_CONTAINER_SCANNING
+          case SCANNER_TYPE_CONTAINER_IMAGE:
+            result = run_container_image_task (42, 0, &uuid);
+            break;
+#endif
+#if ENABLE_WEB_APPLICATION_SCANNING
+          case SCANNER_TYPE_WEB_APPLICATION:
+            result = run_web_application_task (42, 0, &uuid);
+            break;
+#endif
+          default:
+            assert (0);
+        }
+      assert_that (result, is_equal_to (RUN_TASK_FEATURE_DISABLED));
+      assert_that (uuid, is_null);
+      if (cases[i].stop)
+        {
+          assert_that (cases[i].stop (42),
+                       is_equal_to (STOP_TASK_FEATURE_DISABLED));
+          assert_that (stop_calls, is_equal_to (0));
+          assert_that (end_time_updates, is_equal_to (0));
+        }
+      assert_that (report_setup_calls, is_equal_to (0));
+      assert_that (queued_reports, is_equal_to (0));
+      assert_that (fork_calls, is_equal_to (0));
+      if (saved_env)
+        g_setenv (cases[i].env, saved_env, TRUE);
+      else
+        g_unsetenv (cases[i].env);
+      g_free (saved_env);
+    }
+  runtime_flags_init ();
+}
+#endif
 
 Ensure (manage, osp_stop_protocol_results_map_to_request_results)
 {
@@ -703,6 +777,8 @@ Ensure (manage, openvasd_stop_results_map_to_request_results)
                is_equal_to (STOP_TASK_OK_STOP_REQUESTED));
   assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (-1),
                is_equal_to (STOP_TASK_INTERNAL_ERROR));
+  assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (STOP_TASK_FEATURE_DISABLED),
+               is_equal_to (STOP_TASK_FEATURE_DISABLED));
   assert_that (map_stop_openvasd_task_rc_to_stop_task_rc (4),
                is_equal_to (STOP_TASK_INTERNAL_ERROR));
 }
@@ -789,10 +865,10 @@ Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
     {TASK_STATUS_PROCESSING, 1},
     {TASK_STATUS_STOP_REQUESTED, 1},
     {TASK_STATUS_STOP_WAITING, 1},
-    {TASK_STATUS_DELETE_REQUESTED, -1},
-    {TASK_STATUS_DELETE_WAITING, -1},
-    {TASK_STATUS_DELETE_ULTIMATE_REQUESTED, -1},
-    {TASK_STATUS_DELETE_ULTIMATE_WAITING, -1},
+    {TASK_STATUS_DELETE_REQUESTED, RUN_TASK_DELETION_IN_PROGRESS},
+    {TASK_STATUS_DELETE_WAITING, RUN_TASK_DELETION_IN_PROGRESS},
+    {TASK_STATUS_DELETE_ULTIMATE_REQUESTED, RUN_TASK_DELETION_IN_PROGRESS},
+    {TASK_STATUS_DELETE_ULTIMATE_WAITING, RUN_TASK_DELETION_IN_PROGRESS},
   };
   const task_status_t inactive[] = {
     TASK_STATUS_NEW, TASK_STATUS_DONE, TASK_STATUS_STOPPED, TASK_STATUS_INTERRUPTED,
@@ -825,7 +901,8 @@ Ensure (manage, cluster_pre_run_rejects_active_and_deleting_tasks)
   for (size_t i = 0; i < G_N_ELEMENTS (inactive); i++)
     {
       mocked_task_status = inactive[i];
-      assert_that (pre_run_scan_cluster_openvasd_scan (42, 0), is_equal_to (0));
+      assert_that (pre_run_scan_cluster_openvasd_scan (42, 0),
+                   is_equal_to (RUN_TASK_OK_REQUESTED));
       assert_that (mocked_task_status, is_equal_to (inactive[i]));
     }
 }
@@ -865,6 +942,39 @@ Ensure (manage, cluster_stop_leaves_finalization_to_scan_handler)
   assert_that (finalizer_calls, is_equal_to (1));
 }
 #endif
+
+Ensure (manage, disabled_openvasd_stop_preserves_task_and_context)
+{
+  const scanner_type_t types[] = {
+    SCANNER_TYPE_OPENVASD, SCANNER_TYPE_OPENVASD_SENSOR,
+#if ENABLE_SCAN_CLUSTER
+    SCANNER_TYPE_SCAN_CLUSTER_OPENVASD,
+#endif
+  };
+  mock_scan_setup = TRUE;
+  g_setenv ("GVMD_ENABLE_OPENVASD", "0", TRUE);
+  runtime_flags_init ();
+  current_scanner_task = 7;
+  global_current_report = 8;
+  for (size_t i = 0; i < G_N_ELEMENTS (types); i++)
+    for (int active = 0; active <= 1; active++)
+      {
+        mocked_scanner_type = types[i];
+        mocked_running_report = active ? 84 : 0;
+        mocked_task_status = active ? TASK_STATUS_RUNNING : TASK_STATUS_NEW;
+        assert_that (stop_openvasd_task (42),
+                     is_equal_to (STOP_TASK_FEATURE_DISABLED));
+        assert_that (mocked_task_status,
+                     is_equal_to (active ? TASK_STATUS_RUNNING : TASK_STATUS_NEW));
+        assert_that (last_report_status, is_equal_to (TASK_STATUS_NEW));
+        assert_that (stop_calls, is_equal_to (0));
+        assert_that (delete_calls, is_equal_to (0));
+        assert_that (finalizer_calls, is_equal_to (0));
+        assert_that (end_time_updates, is_equal_to (0));
+        assert_that (current_scanner_task, is_equal_to (7));
+        assert_that (global_current_report, is_equal_to (8));
+      }
+}
 
 Ensure (manage, direct_stop_preserves_completion_policy_and_context)
 {
@@ -1264,6 +1374,15 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage,
+                         disabled_openvasd_stop_preserves_task_and_context);
+
+#if ENABLE_AGENTS || ENABLE_CONTAINER_SCANNING || ENABLE_WEB_APPLICATION_SCANNING
+  add_test_with_context (suite, manage,
+                         optional_scanner_requests_report_disabled_features);
+#endif
+
 
   add_test_with_context (suite, manage,
                          openvasd_stop_results_map_to_request_results);

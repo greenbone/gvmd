@@ -163,36 +163,71 @@ typedef enum {
  */
 typedef enum
 {
+  /** Run request accepted; scanner execution may still be pending. */
   RUN_TASK_OK_REQUESTED = 0,
+  /** Task already has an active scan. */
   RUN_TASK_ACTIVE = 1,
+  /** Task was not found. */
   RUN_TASK_NOT_FOUND = 3,
+  /** Scanner type does not support resuming. */
   RUN_TASK_RESUME_UNSUPPORTED = 4,
+  /** Resume requires a Stopped or Interrupted task. */
   RUN_TASK_INVALID_RESUME_STATE = 22,
+  /** Required command or resource access was denied. */
   RUN_TASK_PERMISSION_DENIED = 99,
+  /** Task preparation, dispatch, or other internal failure. */
   RUN_TASK_INTERNAL_ERROR = -1,
+  /** Task has no target; */
   RUN_TASK_MISSING_TARGET = -2,
+  /** Report setup failed; wrappers may return INTERNAL_ERROR. */
   RUN_TASK_REPORT_FAILED = -3,
+  /** Target has no hosts; */
   RUN_TASK_MISSING_HOSTS = -4,
+  /** Scanner unavailable; */
   RUN_TASK_SCANNER_DOWN = -5,
+  /** This process already owns another scanner task. */
   RUN_TASK_PROCESS_BUSY = -6,
+  /** No CA certificate; */
   RUN_TASK_NO_CA_CERTIFICATE = -7,
+  /** User maintenance window currently blocks scans. */
   RUN_TASK_MAINTENANCE = -8,
+  /** Fork failed; wrappers may return INTERNAL_ERROR. */
   RUN_TASK_FORK_FAILED = -9,
+  /** OSP target requests unsupported IPv6 discovery. */
   RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED = -10,
+  /** Reserved for scan cluster configuration rejection. */
   RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED = -11,
+  /** A required scanner feature is disabled. */
+  RUN_TASK_FEATURE_DISABLED = -12,
+  /** Run rejected because task deletion is in progress. */
+  RUN_TASK_DELETION_IN_PROGRESS = -13,
 } run_task_return_t;
+
 
 /** @brief Stop request results, distinct from backend protocol results. */
 typedef enum {
+  /** Stopped or no new stop request was needed. */
   STOP_TASK_OK_STOPPED = 0,
+  /** Stop requested; completion may still be pending. */
   STOP_TASK_OK_STOP_REQUESTED = 1,
+  /** Task was not found. */
   STOP_TASK_NOT_FOUND = 3,
+  /** OSP stop request could not be sent. */
   STOP_TASK_SEND_INTERNAL_ERROR = 10,
+  /** Sending the OSP stop request timed out. */
   STOP_TASK_SEND_TIMEOUT = 11,
+  /** Receiving the OSP stop response timed out. */
   STOP_TASK_RECEIVE_TIMEOUT = 12,
+  /** OSP scanner-side scan deletion failed. */
   STOP_TASK_DELETE_FAILED = 13,
+  /** Required command or resource access was denied. */
   STOP_TASK_PERMISSION_DENIED = 99,
-  STOP_TASK_INTERNAL_ERROR = -1
+  /** Local failure or unrecognized backend stop result. */
+  STOP_TASK_INTERNAL_ERROR = -1,
+  /** An existing scanner feature check rejected the stop. */
+  STOP_TASK_FEATURE_DISABLED = -12,
+  /** Reserved for stop/deletion coordination; no producer. */
+  STOP_TASK_DELETION_IN_PROGRESS = -13,
 } stop_task_return_t;
 
 /**
@@ -202,12 +237,19 @@ typedef enum {
  */
 typedef enum
 {
+  /** Task deleted, or a normal request found it already trashed. */
   DELETE_TASK_OK_DELETED = 0,
+  /** Deletion requested; completion may still be pending. */
   DELETE_TASK_OK_REQUESTED = 1,
+  /** Legacy hidden-task rejection; not currently produced. */
   DELETE_TASK_HIDDEN = 2,
+  /** Task was not found in normal or trash storage. */
   DELETE_TASK_NOT_FOUND = 3,
+  /** Reports table could not be locked for deletion. */
   DELETE_TASK_REPORTS_BUSY = 4,
+  /** Required command or resource access was denied. */
   DELETE_TASK_PERMISSION_DENIED = 99,
+  /** Task lookup, deletion, or other internal failure. */
   DELETE_TASK_INTERNAL_ERROR = -1,
 } delete_task_return_t;
 

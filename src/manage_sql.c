@@ -18613,8 +18613,8 @@ request_delete_task (task_t* task_pointer)
  * @param[in]  task_id   UUID of task.
  * @param[in]  ultimate  Whether to remove entirely, or to trashcan.
  *
- * @return 0 deleted, 1 delete requested, 2 task is hidden, 3 failed to find
- *         task, 4 reports table locked, 99 permission denied, -1 error.
+ * @return \ref delete_task_return_t result. A normal request for an already
+ *         trashed task returns DELETE_TASK_OK_DELETED without further deletion.
  */
 delete_task_return_t
 request_delete_task_uuid (const char *task_id, int ultimate)

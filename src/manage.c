@@ -1825,8 +1825,7 @@ queue_scan_task (task_t task, int start_from, char **report_id_return)
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error,
- *         -10 Host Discovery IPv6 is not supported by OSP scanners.
+ * @return \ref run_task_return_t result.
  */
 static run_task_return_t
 run_osp_task (task_t task, int from, char **report_id)
@@ -2043,7 +2042,8 @@ fork_cve_scan_handler (task_t task, target_t target)
  *
  * @param[in]   task    The task.
  *
- * @return 0 success, 99 permission denied, -1 error, -9 failed to fork.
+ * @return \ref run_task_return_t result. Fork failures return
+ *         RUN_TASK_INTERNAL_ERROR.
  */
 static run_task_return_t
 run_cve_task (task_t task)
@@ -2340,18 +2340,7 @@ scans_blocked_by_maintenance_window (const char *user_uuid)
  * @param[in]   from        0 start from beginning, 1 continue from stopped, 2
  *                          continue if stopped else start from beginning.
  *
- * @return 1 task is active already,
- *         3 failed to find task,
- *         4 resuming task not supported,
- *         99 permission denied,
- *         -1 error,
- *         -2 task is missing a target,
- *         -3 creating the report failed,
- *         -4 target missing hosts,
- *         -6 already a task running in this process,
- *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed,
- *         -10 Host Discovery IPv6 is not supported by OSP scanners.
+ * @return \ref run_task_return_t result.
  */
 static run_task_return_t
 run_task (const char *task_id, char **report_id, int from)
@@ -2434,6 +2423,9 @@ run_task (const char *task_id, char **report_id, int from)
     }
 #endif
 
+  /* Known scanner types can remain in the database when compiled out. */
+  if (check_scanner_feature (scanner_type (scanner)) != SCANNER_FEATURE_OK)
+    return RUN_TASK_FEATURE_DISABLED;
   return RUN_TASK_INTERNAL_ERROR; // Unknown scanner type
 }
 
@@ -2446,18 +2438,7 @@ run_task (const char *task_id, char **report_id, int from)
  * @param[in]   task_id    The task ID.
  * @param[out]  report_id  The report ID.
  *
- * @return 1 task is active already,
- *         3 failed to find task,
- *         4 resuming task not supported,
- *         99 permission denied,
- *         -1 error,
- *         -2 task is missing a target,
- *         -3 creating the report failed,
- *         -4 target missing hosts,
- *         -6 already a task running in this process,
- *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed,
- *         -10 Host Discovery IPv6 is not supported by OSP scanners.
+ * @return \ref run_task_return_t result.
  */
 run_task_return_t
 start_task (const char *task_id, char **report_id)
@@ -2534,7 +2515,8 @@ end_stop_osp:
  *
  * @param[in]   rc  The stop_osp_task (..) return code.
  *
- * @return The corresponding stop request result.
+ * @return \ref stop_task_return_t result; unknown backend values map to
+ *         STOP_TASK_INTERNAL_ERROR.
  */
 static stop_task_return_t
 map_stop_osp_task_rc_to_stop_task_rc (int rc)
@@ -2554,10 +2536,11 @@ map_stop_osp_task_rc_to_stop_task_rc (int rc)
 /**
  * @brief Map an openvasd stop result to a stop request result.
  *
- * @param[in]  rc  Backend stop result; direct scans return 0/-1, cluster 0/1.
+ * @param[in]  rc  Backend stop result (direct 0/-1, cluster 0/1), or the
+ *                wrapper's STOP_TASK_FEATURE_DISABLED prerequisite rejection.
  *
- * @return The corresponding stop request result, or internal error for an
- *         unexpected backend result.
+ * @return \ref stop_task_return_t result; unknown backend values map to
+ *         STOP_TASK_INTERNAL_ERROR.
  */
 static stop_task_return_t
 map_stop_openvasd_task_rc_to_stop_task_rc (int rc)
@@ -2566,6 +2549,7 @@ map_stop_openvasd_task_rc_to_stop_task_rc (int rc)
     {
       case 0: return STOP_TASK_OK_STOPPED;
       case 1: return STOP_TASK_OK_STOP_REQUESTED;
+      case STOP_TASK_FEATURE_DISABLED: return STOP_TASK_FEATURE_DISABLED;
       default: return STOP_TASK_INTERNAL_ERROR;
     }
 }
@@ -2575,7 +2559,8 @@ map_stop_openvasd_task_rc_to_stop_task_rc (int rc)
  *
  * @param[in]  task  Task.
  *
- * @return 0 on success, 1 if stop requested.
+ * @return \ref stop_task_return_t success result; STOP_TASK_OK_STOPPED also
+ *         covers an already pending stop or deletion without changing its status.
  */
 stop_task_return_t
 stop_task_internal (task_t task)
@@ -2611,8 +2596,7 @@ stop_openvasd_task (task_t task);
  *
  * @param[in]  task_id  Task UUID.
  *
- * @return 0 on success, 1 if stop requested, 3 failed to find task,
- *         99 permission denied, -1 error.
+ * @return \ref stop_task_return_t result.
  */
 stop_task_return_t
 stop_task (const char *task_id)
@@ -2662,19 +2646,7 @@ stop_task (const char *task_id)
  * @param[in]   task_id    Task UUID.
  * @param[out]  report_id  If successful, ID of the resultant report.
  *
- * @return 1 task is active already,
- *         3 failed to find task,
- *         4 resuming task not supported,
- *         22 caller error (task must be in "stopped" or "interrupted" state),
- *         99 permission denied,
- *         -1 error,
- *         -2 task is missing a target,
- *         -3 creating the report failed,
- *         -4 target missing hosts,
- *         -6 already a task running in this process,
- *         -8 task cannot be started or resumed in maintenance window,
- *         -9 fork failed,
- *         -10 Host Discovery IPv6 is not supported by OSP scanners.
+ * @return \ref run_task_return_t result.
  */
 run_task_return_t
 resume_task (const char *task_id, char **report_id)
@@ -7243,6 +7215,7 @@ quiesce_direct_openvasd_scan (task_t task, report_t report)
  * @param[in]  task  Task to stop.
  *
  * @return 0 if stopped or inactive, 1 if stop requested,
+ *         STOP_TASK_FEATURE_DISABLED if openvasd is disabled,
  *         -1 on error, or the backend scan deletion result.
  */
 static int
@@ -7251,7 +7224,7 @@ stop_openvasd_task (task_t task)
   if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
-      return -1;
+      return STOP_TASK_FEATURE_DISABLED;
     }
 
   report_t report = task_running_report (task);
@@ -7537,7 +7510,8 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
  * @param[in]  task  Task to start.
  * @param[in]  from  Start or resume mode.
  *
- * @return 0 if eligible, -1 if openvasd is disabled.
+ * @return \ref run_task_return_t prerequisite decision; RUN_TASK_OK_REQUESTED
+ *         means eligible to dispatch, not yet accepted.
  */
 static int
 pre_run_direct_openvasd_scan (task_t task, int from)
@@ -7547,9 +7521,9 @@ pre_run_direct_openvasd_scan (task_t task, int from)
   if (!feature_enabled (FEATURE_ID_OPENVASD_SCANNER))
     {
       g_warning ("%s: openvasd runtime flag is disabled", __func__);
-      return -1;
+      return RUN_TASK_FEATURE_DISABLED;
     }
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 #if ENABLE_SCAN_CLUSTER
@@ -7559,32 +7533,33 @@ pre_run_direct_openvasd_scan (task_t task, int from)
  * @param[in]  task  Task to start.
  * @param[in]  from  0 for a new scan; resuming is unsupported.
  *
- * @return 0 if eligible, 1 if active, 4 if resuming,
- *         -1 if a required feature is disabled or deletion is in progress.
+ * @return \ref run_task_return_t prerequisite decision; RUN_TASK_OK_REQUESTED
+ *         means eligible to dispatch, not yet accepted.
  */
 static int
 pre_run_scan_cluster_openvasd_scan (task_t task, int from)
 {
   if (from)
-    return 4;
+    return RUN_TASK_RESUME_UNSUPPORTED;
   if (check_scanner_feature (SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
       != SCANNER_FEATURE_OK)
     {
       g_warning ("%s: scan cluster or openvasd runtime flag is disabled", __func__);
-      return -1;
+      return RUN_TASK_FEATURE_DISABLED;
     }
   /* TODO: Replace this provisional guard with shared atomic acceptance.
    * Concurrent starts can still race this status check. */
   task_status_t status = task_run_status (task);
   if (task_status_active (status))
-    return 1;
+    return RUN_TASK_ACTIVE;
   if (task_status_deleting (status))
-    return -1;
+    return RUN_TASK_DELETION_IN_PROGRESS;
   /* TODO: Check configuration readiness when its management/GMP error mapping
    * is added. The intermediate dummy backend needs no node-manager settings. */
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 #endif /* ENABLE_SCAN_CLUSTER */
+
 
 /**
  * @brief Start a task on a direct or scan cluster openvasd scanner.
@@ -7594,8 +7569,8 @@ pre_run_scan_cluster_openvasd_scan (task_t task, int from)
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 1 cluster task already active, 4 cluster resume unsupported,
- *         99 permission denied, -1 unavailable feature, deletion, or other error.
+ * @return \ref run_task_return_t result, including pre-run rejections.
+ *         Report setup and dispatch failures return RUN_TASK_INTERNAL_ERROR.
  */
 static run_task_return_t
 run_openvasd_task (task_t task, int from, char **report_id)
@@ -7607,12 +7582,18 @@ run_openvasd_task (task_t task, int from, char **report_id)
 #endif
   switch (pre_run_scan (task, from))
     {
-      case 0:
+      case RUN_TASK_OK_REQUESTED:
         break;
-      case 1:
+      case RUN_TASK_ACTIVE:
         return RUN_TASK_ACTIVE;
-      case 4:
+      case RUN_TASK_RESUME_UNSUPPORTED:
         return RUN_TASK_RESUME_UNSUPPORTED;
+      case RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED:
+        return RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED;
+      case RUN_TASK_FEATURE_DISABLED:
+        return RUN_TASK_FEATURE_DISABLED;
+      case RUN_TASK_DELETION_IN_PROGRESS:
+        return RUN_TASK_DELETION_IN_PROGRESS;
       default:
         return RUN_TASK_INTERNAL_ERROR;
     }
@@ -7979,7 +7960,7 @@ fork_agent_controller_scan_handler (task_t task, agent_group_t agent_group,
  * @param[in]   task       The task.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return \ref run_task_return_t result.
  */
 static run_task_return_t
 run_agent_control_task (task_t task, char **report_id)
@@ -7987,7 +7968,7 @@ run_agent_control_task (task_t task, char **report_id)
   if (!feature_enabled (FEATURE_ID_AGENTS))
     {
       g_warning ("%s: Agent runtime flag is disabled", __func__);
-      return RUN_TASK_INTERNAL_ERROR;
+      return RUN_TASK_FEATURE_DISABLED;
     }
   agent_group_t agent_group;
 

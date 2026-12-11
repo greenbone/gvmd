@@ -1079,7 +1079,7 @@ fork_container_image_scan_handler (task_t task,
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return \ref run_task_return_t result.
  */
 run_task_return_t
 run_container_image_task (task_t task, int from, char **report_id)
@@ -1087,7 +1087,7 @@ run_container_image_task (task_t task, int from, char **report_id)
   if (!feature_enabled (FEATURE_ID_CONTAINER_SCANNING))
     {
       g_warning ("%s: container scanning runtime flag is disabled", __func__);
-      return RUN_TASK_INTERNAL_ERROR;
+      return RUN_TASK_FEATURE_DISABLED;
     }
   oci_image_target_t oci_image_target;
 
@@ -1127,7 +1127,7 @@ run_container_image_task (task_t task, int from, char **report_id)
  *
  * @param[in]   task  The task.
  *
- * @return 0 on success, else -1.
+ * @return \ref stop_task_return_t result.
  */
 stop_task_return_t
 stop_container_image_task (task_t task)
@@ -1135,7 +1135,7 @@ stop_container_image_task (task_t task)
   if (!feature_enabled (FEATURE_ID_CONTAINER_SCANNING))
     {
       g_warning ("%s: container scanning runtime flag is disabled", __func__);
-      return STOP_TASK_INTERNAL_ERROR;
+      return STOP_TASK_FEATURE_DISABLED;
     }
   int ret = 0;
   report_t scan_report;

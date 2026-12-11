@@ -28960,6 +28960,18 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                              resume_task_data->task_id,
                              "resumed");
                   break;
+                case RUN_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task", "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", resume_task_data->task_id,
+                                  "resumed");
+                  break;
+                case RUN_TASK_DELETION_IN_PROGRESS:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task", "Task deletion is in progress."));
+                  log_event_fail ("task", "Task", resume_task_data->task_id,
+                                  "resumed");
+                  break;
                 case RUN_TASK_ACTIVE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
@@ -29246,6 +29258,18 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                "requested to start");
                   }
                   break;
+                case RUN_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task", "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
+                case RUN_TASK_DELETION_IN_PROGRESS:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task", "Task deletion is in progress."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
                 case RUN_TASK_ACTIVE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
@@ -29411,6 +29435,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                       "Problem deleting scan from scanner"));
                   log_event_fail ("task", "Task",
                                   stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", stop_task_data->task_id,
                                   "stopped");
                   break;
                 case STOP_TASK_PERMISSION_DENIED:
