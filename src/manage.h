@@ -227,6 +227,44 @@ typedef enum
   SCAN_PRE_RUN_DELETION_IN_PROGRESS = -13,
 } scan_pre_run_result_t;
 
+/**
+ * @brief Internal accepted-scan lifecycle results.
+ *
+ * Values distinguish callback phases and outcomes, not management responses or
+ * process exit codes. Convert explicitly at protocol and process boundaries.
+ */
+typedef enum
+{
+  /** Scanner completed; eligible for report processing. */
+  SCAN_LIFECYCLE_FINISHED = 0,
+  /** Start submitted or reused; distinct from completed polling. */
+  SCAN_LIFECYCLE_STARTED = 1,
+  /** Scan is running, queued, or yielding normally. */
+  SCAN_LIFECYCLE_ACTIVE = 2,
+  /** HTTP progress update requests a retry; not a normal active yield. */
+  SCAN_LIFECYCLE_RETRY = 3,
+  /** No pending deletion handled; continue the current operation. */
+  SCAN_LIFECYCLE_CONTINUE = 4,
+  /** Cluster lifecycle check observed an already completed scan. */
+  SCAN_LIFECYCLE_ALREADY_DONE = 5,
+  /** Scanner or cluster scan stopped; distinct from task deletion. */
+  SCAN_LIFECYCLE_STOPPED = 6,
+  /** Task deletion completed, including trash or an already absent task. */
+  SCAN_LIFECYCLE_DELETED = 7,
+  /** Scanner failure or interrupted dummy wait. */
+  SCAN_LIFECYCLE_INTERRUPTED = 8,
+  /** Scan submission or waiting for activation failed. */
+  SCAN_LIFECYCLE_START_FAILED = 9,
+  /** Polling failed; direct finalization sets Stopped. */
+  SCAN_LIFECYCLE_POLL_FAILED = 10,
+  /** Local deletion failed; preserve the pending deletion request. */
+  SCAN_LIFECYCLE_DELETION_FAILED = 11,
+  /** Direct polling observed a local stop; preserve its status. */
+  SCAN_LIFECYCLE_LOCAL_STOP = 12,
+  /** Cluster task/report context is missing or no longer valid. */
+  SCAN_LIFECYCLE_INVALID_CONTEXT = 13,
+} scan_lifecycle_result_t;
+
 /** @brief Stop request results, distinct from backend protocol results. */
 typedef enum {
   /** Stopped or no new stop request was needed. */
@@ -1002,7 +1040,7 @@ request_delete_task (task_t*);
 int
 delete_task (task_t, int);
 
-int
+scan_lifecycle_result_t
 handle_pending_openvasd_task_deletion (task_t, report_t);
 
 void

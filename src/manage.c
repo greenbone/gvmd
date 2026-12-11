@@ -7232,7 +7232,8 @@ stop_openvasd_task (task_t task)
     return 0;
 
   int (*stop_scan) (task_t, report_t) = stop_direct_openvasd_scan;
-  int (*end_scan) (task_t, int, gboolean) = handle_openvasd_scan_end;
+  scan_lifecycle_result_t (*end_scan) (task_t, scan_lifecycle_result_t,
+                                       gboolean) = handle_openvasd_scan_end;
 #if ENABLE_SCAN_CLUSTER
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
     {
@@ -7247,10 +7248,11 @@ stop_openvasd_task (task_t task)
   global_current_report = report;
 
   int ret = stop_scan (task, report);
-  /* Use the stopped handling code, not the stop result: zero would mean Done.
+  /* Supply the stopped lifecycle outcome independently of the stop result.
    * Direct scans finalize even on failure; cluster scans preserve the stop
-   * request for their handler. Return the original stop result to the caller. */
-  end_scan (task, -2, FALSE);
+   * request for their handler. Return the original stop result to the caller.
+   */
+  end_scan (task, SCAN_LIFECYCLE_STOPPED, FALSE);
 
   current_scanner_task = previous_task;
   global_current_report = previous_report;
@@ -7263,10 +7265,9 @@ stop_openvasd_task (task_t task)
  * @param[in]  task    Task to delete.
  * @param[in]  report  Report owned by this handler.
  *
- * @return -2 if deletion completed or the task was already removed/trashed,
- *         -3 if the request changed or deletion failed.
+ * @return \ref scan_lifecycle_result_t deletion outcome.
  */
-static int
+static scan_lifecycle_result_t
 complete_openvasd_task_deletion (task_t task, report_t report)
 {
   sql_begin_immediate ();
@@ -7282,21 +7283,21 @@ complete_openvasd_task_deletion (task_t task, report_t report)
       sql_rollback ();
       g_warning ("%s: reports table locked while deleting task %llu",
                  __func__, task);
-      return -3;
+      return SCAN_LIFECYCLE_DELETION_FAILED;
     }
 
   sql ("SELECT id FROM tasks WHERE id = %llu FOR UPDATE;", task);
   if (!resource_with_id_exists ("task", task))
     {
       sql_commit ();
-      return -2;
+      return SCAN_LIFECYCLE_DELETED;
     }
 
   task_status_t status = task_run_status (task);
   if (!task_status_deleting (status))
     {
       sql_rollback ();
-      return -3;
+      return SCAN_LIFECYCLE_DELETION_FAILED;
     }
   gboolean ultimate = status == TASK_STATUS_DELETE_ULTIMATE_REQUESTED
                       || status == TASK_STATUS_DELETE_ULTIMATE_WAITING;
@@ -7304,13 +7305,13 @@ complete_openvasd_task_deletion (task_t task, report_t report)
   if (hidden == 2 && !ultimate)
     {
       sql_commit ();
-      return -2;
+      return SCAN_LIFECYCLE_DELETED;
     }
   if (hidden == 1 || current_credentials.uuid == NULL)
     {
       sql_rollback ();
       g_warning ("%s: unable to complete deletion of task %llu", __func__, task);
-      return -3;
+      return SCAN_LIFECYCLE_DELETION_FAILED;
     }
 
   if (resource_with_id_exists ("report", report))
@@ -7320,7 +7321,7 @@ complete_openvasd_task_deletion (task_t task, report_t report)
       if (report_task (report, &report_owner) || report_owner != task)
         {
           sql_rollback ();
-          return -3;
+          return SCAN_LIFECYCLE_DELETION_FAILED;
         }
       time_t now = time (NULL);
       set_task_run_status (task, TASK_STATUS_STOPPED);
@@ -7342,10 +7343,10 @@ complete_openvasd_task_deletion (task_t task, report_t report)
     {
       sql_rollback ();
       g_warning ("%s: failed to delete task %llu", __func__, task);
-      return -3;
+      return SCAN_LIFECYCLE_DELETION_FAILED;
     }
   sql_commit ();
-  return -2;
+  return SCAN_LIFECYCLE_DELETED;
 }
 
 /**
@@ -7358,17 +7359,17 @@ complete_openvasd_task_deletion (task_t task, report_t report)
  * @param[in]  task    Task to delete.
  * @param[in]  report  Report associated with the scan.
  *
- * @return 1 if deletion is not requested, -2 if removed/trashed or already gone,
- *         -3 if validation or task deletion failed.
+ * @return \ref scan_lifecycle_result_t deletion outcome, or
+ *         SCAN_LIFECYCLE_CONTINUE if deletion is not requested.
  */
-int
+scan_lifecycle_result_t
 handle_pending_openvasd_task_deletion (task_t task, report_t report)
 {
-  int ret = -2;
+  scan_lifecycle_result_t ret = SCAN_LIFECYCLE_DELETED;
   if (resource_with_id_exists ("task", task))
     {
       if (!task_status_deleting (task_run_status (task)))
-        return 1;
+        return SCAN_LIFECYCLE_CONTINUE;
 
       int (*quiesce_scan) (task_t, report_t) = quiesce_direct_openvasd_scan;
 #if ENABLE_SCAN_CLUSTER
@@ -7379,7 +7380,7 @@ handle_pending_openvasd_task_deletion (task_t task, report_t report)
         {
           task_t report_owner;
           if (report_task (report, &report_owner) || report_owner != task)
-            return -3;
+            return SCAN_LIFECYCLE_DELETION_FAILED;
           /* Network requests precede the deletion transaction. The callback
            * must preserve pending deletion flags, including on failure. */
           if (quiesce_scan (task, report))
@@ -7395,12 +7396,46 @@ handle_pending_openvasd_task_deletion (task_t task, report_t report)
       current_scanner_task = previous_task;
       global_current_report = previous_report;
     }
-  if (ret == -2 && current_scanner_task == task)
+  if (ret == SCAN_LIFECYCLE_DELETED && current_scanner_task == task)
     {
       current_scanner_task = 0;
       global_current_report = 0;
     }
   return ret;
+}
+
+/**
+ * @brief Convert a terminal scan outcome to the existing handler exit code.
+ *
+ * @param[in]  result  Finalized scan outcome.
+ *
+ * @return Legacy process exit code; unexpected outcomes return -1.
+ */
+static int
+scan_lifecycle_result_to_exit_code (scan_lifecycle_result_t result)
+{
+  switch (result)
+    {
+    case SCAN_LIFECYCLE_FINISHED:
+      return 0;
+    case SCAN_LIFECYCLE_STOPPED:
+    case SCAN_LIFECYCLE_DELETED:
+      return -2;
+    case SCAN_LIFECYCLE_INTERRUPTED:
+    case SCAN_LIFECYCLE_DELETION_FAILED:
+    case SCAN_LIFECYCLE_INVALID_CONTEXT:
+      return -3;
+    case SCAN_LIFECYCLE_LOCAL_STOP:
+      return -4;
+    case SCAN_LIFECYCLE_RETRY:
+      return 1;
+    case SCAN_LIFECYCLE_ACTIVE:
+      return 2;
+    case SCAN_LIFECYCLE_POLL_FAILED:
+    case SCAN_LIFECYCLE_START_FAILED:
+    default:
+      return -1;
+    }
 }
 
 /**
@@ -7421,7 +7456,7 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
 {
   char *report_id;
   gboolean discovery_scan = FALSE;
-  int rc;
+  scan_lifecycle_result_t rc;
 
   assert (task);
   assert (target);
@@ -7472,11 +7507,13 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
   reinit_manage_process ();
   manage_session_init (current_credentials.uuid);
 
-  int (*start_scan) (task_t, target_t, const char *, int, gboolean, gboolean *)
-    = handle_openvasd_scan_start;
-  int (*handle_scan) (task_t, report_t, const char *, time_t)
-    = handle_openvasd_scan;
-  int (*end_scan) (task_t, int, gboolean) = handle_openvasd_scan_end;
+  scan_lifecycle_result_t (*start_scan) (task_t, target_t, const char *, int,
+                                         gboolean, gboolean *) =
+    handle_openvasd_scan_start;
+  scan_lifecycle_result_t (*handle_scan) (task_t, report_t, const char *,
+                                          time_t) = handle_openvasd_scan;
+  scan_lifecycle_result_t (*end_scan) (task_t, scan_lifecycle_result_t,
+                                       gboolean) = handle_openvasd_scan_end;
   const char *scanner_name = "openvasd";
 #if ENABLE_SCAN_CLUSTER
   if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
@@ -7488,7 +7525,8 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
     }
 #endif
 
-  if (start_scan (task, target, report_id, from, FALSE, &discovery_scan))
+  if (start_scan (task, target, report_id, from, FALSE, &discovery_scan)
+      != SCAN_LIFECYCLE_STARTED)
     {
       g_free (report_id);
       gvm_close_sentry ();
@@ -7501,7 +7539,7 @@ fork_openvasd_scan_handler (task_t task, target_t target, int from,
   g_free (report_id);
   rc = end_scan (task, rc, discovery_scan);
   gvm_close_sentry ();
-  exit (rc);
+  exit (scan_lifecycle_result_to_exit_code (rc));
 }
 
 /**
