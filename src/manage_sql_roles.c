@@ -85,11 +85,12 @@ copy_role (const char *name, const char *comment, const char *role_id,
 
   sql_begin_immediate ();
 
-  if (acl_user_may ("create_role") == 0)
-    return 99;
-
-  if (acl_role_can_super_everyone (role_id))
-    return 99;
+  if (acl_user_may ("create_role") == 0
+      || acl_role_can_super_everyone (role_id))
+    {
+      sql_rollback ();
+      return 99;
+    }
 
   ret = copy_resource_lock ("role", name, comment, role_id, NULL, 1, &new_role,
                             &old_role);
@@ -496,9 +497,10 @@ init_role_iterator (iterator_t* iterator, get_data_t *get)
  * @brief Modify a role.
  *
  * @param[in]   role_id  UUID of role.
- * @param[in]   name     Name of role.
- * @param[in]   comment  Comment on role.
- * @param[in]   users    Role users.
+ * @param[in]   name     Name of role, or NULL to keep the current name.
+ * @param[in]   comment  Comment on role, or NULL to keep the current comment.
+ * @param[in]   users    Replacement member list, or NULL to keep the current
+ *                       membership. An empty string clears membership.
  *
  * @return 0 success, 1 failed to find role, 2 failed to find user, 3 role_id
  *         required, 4 user name validation failed, 5 role with new name
@@ -509,7 +511,7 @@ modify_role (const char *role_id, const char *name, const char *comment,
              const char *users)
 {
   int ret;
-  gchar *quoted_name, *quoted_comment;
+  gboolean predefined;
   role_t role;
   GArray *affected_users;
   iterator_t users_iter;
@@ -541,30 +543,66 @@ modify_role (const char *role_id, const char *name, const char *comment,
       return 1;
     }
 
-  /* Check whether a role with the same name exists already. */
-  if (name)
+  if (acl_role_can_super_everyone (role_id))
+    {
+      sql_rollback ();
+      return 99;
+    }
+
+  predefined = role_is_predefined (role);
+  if (predefined)
+    {
+      if ((name || comment)
+          && sql_int_ps ("SELECT EXISTS (SELECT 1 FROM roles WHERE id = $1"
+                         " AND (($2::text IS NOT NULL"
+                         "       AND name IS DISTINCT FROM $2)"
+                         "   OR ($3::text IS NOT NULL"
+                         "       AND comment IS DISTINCT FROM $3)));",
+                         SQL_RESOURCE_PARAM (role),
+                         name ? SQL_STR_PARAM (name) : SQL_NULL_PARAM,
+                         comment ? SQL_STR_PARAM (comment) : SQL_NULL_PARAM,
+                         NULL))
+        {
+          sql_rollback ();
+          return 99;
+        }
+    }
+  else
     {
       if (resource_with_name_exists (name, "role", role))
         {
           sql_rollback ();
           return 5;
         }
+
+      sql_ps ("UPDATE roles SET"
+              " name = COALESCE ($2::text, name),"
+              " comment = COALESCE ($3::text, comment),"
+              " modification_time = m_now ()"
+              " WHERE id = $1;",
+              SQL_RESOURCE_PARAM (role),
+              name ? SQL_STR_PARAM (name) : SQL_NULL_PARAM,
+              comment ? SQL_STR_PARAM (comment) : SQL_NULL_PARAM,
+              NULL);
     }
 
-  quoted_name = sql_quote (name ?: "");
-  quoted_comment = sql_quote (comment ?: "");
+  if (users == NULL)
+    {
+      sql_commit ();
+      return 0;
+    }
 
-  sql ("UPDATE roles SET"
-       " name = '%s',"
-       " comment = '%s',"
-       " modification_time = m_now ()"
-       " WHERE id = %llu;",
-       quoted_name,
-       quoted_comment,
-       role);
+  if (predefined)
+    {
+      if (!acl_user_is_super_admin (current_credentials.uuid))
+        {
+          sql_rollback ();
+          return 99;
+        }
 
-  g_free (quoted_comment);
-  g_free (quoted_name);
+      sql_ps ("UPDATE roles SET modification_time = m_now () WHERE id = $1;",
+              SQL_RESOURCE_PARAM (role), NULL);
+    }
 
   affected_users = g_array_new (TRUE, TRUE, sizeof (user_t));
   init_iterator (&users_iter,
@@ -581,6 +619,12 @@ modify_role (const char *role_id, const char *name, const char *comment,
   sql ("DELETE FROM role_users WHERE \"role\" = %llu;", role);
 
   ret = add_users ("role", role, users);
+  if (ret)
+    {
+      g_array_free (affected_users, TRUE);
+      sql_rollback ();
+      return ret;
+    }
 
   init_iterator (&users_iter,
                  "SELECT \"user\" FROM role_users"
@@ -618,16 +662,13 @@ modify_role (const char *role_id, const char *name, const char *comment,
 
   cleanup_iterator (&users_iter);
 
-  cache_all_permissions_for_users (affected_users);
+  if (affected_users->len > 0)
+    cache_all_permissions_for_users (affected_users);
 
   g_array_free (affected_users, TRUE);
 
-  if (ret)
-    sql_rollback ();
-  else
-    sql_commit ();
-
-  return ret;
+  sql_commit ();
+  return 0;
 }
 
 /**
