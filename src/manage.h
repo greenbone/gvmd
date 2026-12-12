@@ -63,7 +63,6 @@
 
 #if ENABLE_CONTAINER_SCANNING
 #include "manage_oci_image_targets.h"
-#include "manage_container_image_scanner.h"
 #endif
 
 #if ENABLE_WEB_APPLICATION_SCANNING
@@ -156,17 +155,169 @@ typedef enum {
 } modify_task_return_t;
 
 
+/**
+ * @brief Start/resume request results, preserving management/GMP numeric values.
+ *
+ * Acceptance is distinct from scanner execution. Some values are retained for
+ * legacy mappings; configuration rejection is reserved for later integration.
+ */
+typedef enum
+{
+  /** Run request accepted; scanner execution may still be pending. */
+  RUN_TASK_OK_REQUESTED = 0,
+  /** Task already has an active scan. */
+  RUN_TASK_ACTIVE = 1,
+  /** Task was not found. */
+  RUN_TASK_NOT_FOUND = 3,
+  /** Scanner type does not support resuming. */
+  RUN_TASK_RESUME_UNSUPPORTED = 4,
+  /** Resume requires a Stopped or Interrupted task. */
+  RUN_TASK_INVALID_RESUME_STATE = 22,
+  /** Required command or resource access was denied. */
+  RUN_TASK_PERMISSION_DENIED = 99,
+  /** Task preparation, dispatch, or other internal failure. */
+  RUN_TASK_INTERNAL_ERROR = -1,
+  /** Task has no target; */
+  RUN_TASK_MISSING_TARGET = -2,
+  /** Report setup failed; wrappers may return INTERNAL_ERROR. */
+  RUN_TASK_REPORT_FAILED = -3,
+  /** Target has no hosts; */
+  RUN_TASK_MISSING_HOSTS = -4,
+  /** Scanner unavailable; */
+  RUN_TASK_SCANNER_DOWN = -5,
+  /** This process already owns another scanner task. */
+  RUN_TASK_PROCESS_BUSY = -6,
+  /** No CA certificate; */
+  RUN_TASK_NO_CA_CERTIFICATE = -7,
+  /** User maintenance window currently blocks scans. */
+  RUN_TASK_MAINTENANCE = -8,
+  /** Fork failed; wrappers may return INTERNAL_ERROR. */
+  RUN_TASK_FORK_FAILED = -9,
+  /** OSP target requests unsupported IPv6 discovery. */
+  RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED = -10,
+  /** Reserved for scan cluster configuration rejection. */
+  RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED = -11,
+  /** A required scanner feature is disabled. */
+  RUN_TASK_FEATURE_DISABLED = -12,
+  /** Run rejected because task deletion is in progress. */
+  RUN_TASK_DELETION_IN_PROGRESS = -13,
+} run_task_return_t;
+
+/**
+ * @brief Prerequisite decisions before accepting an openvasd scan run.
+ *
+ * These are distinct from request acceptance and scan lifecycle outcomes.
+ * Configuration rejection is reserved until readiness checks are integrated.
+ */
+typedef enum
+{
+  /** Prerequisites allow dispatch; request is not yet accepted. */
+  SCAN_PRE_RUN_OK = 0,
+  /** Task already has an active scan. */
+  SCAN_PRE_RUN_ACTIVE = 1,
+  /** Scanner type does not support resuming. */
+  SCAN_PRE_RUN_RESUME_UNSUPPORTED = 4,
+  /** Generic prerequisite failure. */
+  SCAN_PRE_RUN_ERROR = -1,
+  /** Reserved for scan cluster configuration rejection. */
+  SCAN_PRE_RUN_NOT_CONFIGURED = -11,
+  /** A required scanner feature is disabled. */
+  SCAN_PRE_RUN_FEATURE_DISABLED = -12,
+  /** Task deletion is in progress. */
+  SCAN_PRE_RUN_DELETION_IN_PROGRESS = -13,
+} scan_pre_run_result_t;
+
+/**
+ * @brief Internal accepted-scan lifecycle results.
+ *
+ * Values distinguish callback phases and outcomes, not management responses or
+ * process exit codes. Convert explicitly at protocol and process boundaries.
+ */
+typedef enum
+{
+  /** Scanner completed; eligible for report processing. */
+  SCAN_LIFECYCLE_FINISHED = 0,
+  /** Start submitted or reused; distinct from completed polling. */
+  SCAN_LIFECYCLE_STARTED = 1,
+  /** Scan is running, queued, or yielding normally. */
+  SCAN_LIFECYCLE_ACTIVE = 2,
+  /** HTTP progress update requests a retry; not a normal active yield. */
+  SCAN_LIFECYCLE_RETRY = 3,
+  /** No pending deletion handled; continue the current operation. */
+  SCAN_LIFECYCLE_CONTINUE = 4,
+  /** Cluster lifecycle check observed an already completed scan. */
+  SCAN_LIFECYCLE_ALREADY_DONE = 5,
+  /** Scanner or cluster scan stopped; distinct from task deletion. */
+  SCAN_LIFECYCLE_STOPPED = 6,
+  /** Task deletion completed, including trash or an already absent task. */
+  SCAN_LIFECYCLE_DELETED = 7,
+  /** Scanner failure or interrupted dummy wait. */
+  SCAN_LIFECYCLE_INTERRUPTED = 8,
+  /** Scan submission or waiting for activation failed. */
+  SCAN_LIFECYCLE_START_FAILED = 9,
+  /** Polling failed; direct finalization sets Stopped. */
+  SCAN_LIFECYCLE_POLL_FAILED = 10,
+  /** Local deletion failed; preserve the pending deletion request. */
+  SCAN_LIFECYCLE_DELETION_FAILED = 11,
+  /** Direct polling observed a local stop; preserve its status. */
+  SCAN_LIFECYCLE_LOCAL_STOP = 12,
+  /** Cluster task/report context is missing or no longer valid. */
+  SCAN_LIFECYCLE_INVALID_CONTEXT = 13,
+} scan_lifecycle_result_t;
+
+/** @brief Stop request results, distinct from backend protocol results. */
 typedef enum {
+  /** Stopped or no new stop request was needed. */
   STOP_TASK_OK_STOPPED = 0,
+  /** Stop requested; completion may still be pending. */
   STOP_TASK_OK_STOP_REQUESTED = 1,
+  /** Task was not found. */
   STOP_TASK_NOT_FOUND = 3,
+  /** OSP stop request could not be sent. */
   STOP_TASK_SEND_INTERNAL_ERROR = 10,
+  /** Sending the OSP stop request timed out. */
   STOP_TASK_SEND_TIMEOUT = 11,
+  /** Receiving the OSP stop response timed out. */
   STOP_TASK_RECEIVE_TIMEOUT = 12,
+  /** OSP scanner-side scan deletion failed. */
   STOP_TASK_DELETE_FAILED = 13,
+  /** Required command or resource access was denied. */
   STOP_TASK_PERMISSION_DENIED = 99,
-  STOP_TASK_INTERNAL_ERROR = -1
+  /** Local failure or unrecognized backend stop result. */
+  STOP_TASK_INTERNAL_ERROR = -1,
+  /** An existing scanner feature check rejected the stop. */
+  STOP_TASK_FEATURE_DISABLED = -12,
+  /** Reserved for stop/deletion coordination; no producer. */
+  STOP_TASK_DELETION_IN_PROGRESS = -13,
 } stop_task_return_t;
+
+/**
+ * @brief Public task deletion request results, preserving GMP numeric values.
+ *
+ * Private CREATE_TASK cleanup helpers have different busy/hidden results.
+ */
+typedef enum
+{
+  /** Task deleted, or a normal request found it already trashed. */
+  DELETE_TASK_OK_DELETED = 0,
+  /** Deletion requested; completion may still be pending. */
+  DELETE_TASK_OK_REQUESTED = 1,
+  /** Legacy hidden-task rejection; not currently produced. */
+  DELETE_TASK_HIDDEN = 2,
+  /** Task was not found in normal or trash storage. */
+  DELETE_TASK_NOT_FOUND = 3,
+  /** Reports table could not be locked for deletion. */
+  DELETE_TASK_REPORTS_BUSY = 4,
+  /** Required command or resource access was denied. */
+  DELETE_TASK_PERMISSION_DENIED = 99,
+  /** Task lookup, deletion, or other internal failure. */
+  DELETE_TASK_INTERNAL_ERROR = -1,
+} delete_task_return_t;
+
+#if ENABLE_CONTAINER_SCANNING
+/* Scanner declarations depend on the request result types above. */
+#include "manage_container_image_scanner.h"
+#endif
 
 /**
  * @brief Name value pair.
@@ -421,7 +572,8 @@ typedef enum scanner_type
   SCANNER_TYPE_AGENT_CONTROLLER_SENSOR = 9,
   SCANNER_TYPE_CONTAINER_IMAGE = 10,
   SCANNER_TYPE_WEB_APPLICATION = 11,
-  SCANNER_TYPE_MAX = 12,
+  SCANNER_TYPE_SCAN_CLUSTER_OPENVASD = 12,
+  SCANNER_TYPE_MAX = 13,
 } scanner_type_t;
 
 /**
@@ -436,11 +588,21 @@ typedef enum
  SCANNER_FEATURE_OPENVASD_DISABLED = 1,
  SCANNER_FEATURE_AGENTS_DISABLED = 2,
  SCANNER_FEATURE_CONTAINER_DISABLED = 3,
- SCANNER_FEATURE_WEB_APPLICATION_DISABLED = 4
+ SCANNER_FEATURE_WEB_APPLICATION_DISABLED = 4,
+ SCANNER_FEATURE_SCAN_CLUSTER_DISABLED = 5
 } scanner_feature_status_t;
 
 int
 scanner_type_valid (scanner_type_t);
+
+int
+scanner_type_creatable (scanner_type_t);
+
+int
+scanner_type_modifiable (scanner_type_t);
+
+int
+scanner_type_cloneable (scanner_type_t);
 
 int
 scanner_type_supports_unix_sockets (scanner_type_t);
@@ -869,7 +1031,7 @@ task_observers (task_t);
 int
 set_task_observers (task_t, const gchar *);
 
-int
+delete_task_return_t
 request_delete_task_uuid (const char *, int);
 
 int
@@ -877,6 +1039,9 @@ request_delete_task (task_t*);
 
 int
 delete_task (task_t, int);
+
+scan_lifecycle_result_t
+handle_pending_openvasd_task_deletion (task_t, report_t);
 
 void
 append_to_task_comment (task_t, const char*, int);
@@ -967,19 +1132,34 @@ severity_data_level_counts (const severity_data_t*,
 
 /* General task facilities. */
 
+gboolean
+task_status_active (task_status_t);
+
+gboolean
+task_status_deleting (task_status_t);
+
+gboolean
+task_status_stopping (task_status_t);
+
+gboolean
+task_status_terminal (task_status_t);
+
 const char*
 run_status_name (task_status_t);
 
 void
 set_task_interrupted (task_t, const gchar *);
 
-int
+run_task_return_t
 start_task (const char *, char**);
 
-int
+stop_task_return_t
 stop_task (const char *);
 
-int
+stop_task_return_t
+stop_task_internal (task_t);
+
+run_task_return_t
 resume_task (const char *, char **);
 
 int
@@ -2166,6 +2346,11 @@ credential_encrypted_value (credential_t, const char*);
 /* System reports. */
 
 /**
+ * @brief System report result for an unsupported scanner type.
+ */
+#define SYSTEM_REPORT_UNSUPPORTED_SCANNER 8
+
+/**
  * @brief A system report type iterator.
  */
 typedef struct
@@ -2472,6 +2657,11 @@ slave_relay_connection (gvm_connection_t *, gvm_connection_t *);
  * @brief Seconds between calls to manage_asset_snapshot_delete_stale.
  */
 #define ASSET_SNAPSHOT_STALE_DELETE_PERIOD 3600 /* every hour */
+
+/**
+ * @brief Seconds between calls to run_cleanup_expired_refresh_tokens.
+ */
+#define REFRESH_TOKEN_DELETE_PERIOD 900  /* every 15 minutes */
 
 /**
  * @brief Seconds between calls to run_pending_report_exports.

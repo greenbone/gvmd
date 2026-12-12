@@ -448,7 +448,7 @@ manage_test_alert (const char *alert_id, gchar **script_message)
   if (clean[strlen (clean) - 1] == '\n')
     clean[strlen (clean) - 1] = '\0';
   set_task_start_time_ctime (task, g_strdup (clean));
-  set_scan_start_time_ctime (report, g_strdup (clean));
+  set_scan_start_time_ctime (report, clean);
   set_scan_host_start_time_ctime (report, "127.0.0.1", clean);
 
   insert_report_host_detail (report,
@@ -2831,6 +2831,27 @@ send_to_vfire (const char *base_url, const char *client_id,
 }
 
 /**
+ * @brief Check a TippingPoint field for missing data or whitespace.
+ *
+ * @param[in]  name   Field name for logging.
+ * @param[in]  value  Field value.
+ *
+ * @return TRUE if valid, FALSE otherwise.
+ */
+static gboolean
+validate_tippingpoint_field (const char *name, const char *value)
+{
+  if (value == NULL || *value == '\0' || strpbrk (value, " \t\r\n\v\f"))
+    {
+      g_warning ("%s: Missing or invalid TippingPoint .netrc %s",
+                 __func__, name);
+      return FALSE;
+    }
+
+  return TRUE;
+}
+
+/**
  * @brief Convert an XML report and send it to a TippingPoint SMS.
  *
  * @param[in]  report           Report to send.
@@ -2851,18 +2872,30 @@ send_to_tippingpoint (const char *report, size_t report_size,
                       int cert_workaround, gchar **message)
 {
   const char *alert_id = "5b39c481-9137-4876-b734-263849dd96ce";
+  const char *machine_name;
   char report_dir[] = "/tmp/gvmd_alert_XXXXXX";
   gchar *auth_config, *report_path, *error_path, *extra_path, *cert_path;
   gchar *command_args, *hostname_clean, *convert_script;
   GError *error = NULL;
   int ret;
 
+  if (certificate == NULL)
+    {
+      g_warning ("%s: Missing TippingPoint TLS certificate", __func__);
+      return -1;
+    }
+
+  if (!validate_tippingpoint_field ("hostname", hostname)
+      || !validate_tippingpoint_field ("username", username)
+      || !validate_tippingpoint_field ("password", password))
+    return -1;
+
   /* Setup auth file contents */
+  machine_name = cert_workaround ? "Tippingpoint" : hostname;
   auth_config = g_strdup_printf ("machine %s\n"
                                  "login %s\n"
                                  "password %s\n",
-                                 cert_workaround ? "Tippingpoint" : hostname,
-                                 username, password);
+                                 machine_name, username, password);
 
   /* Setup common files. */
   ret = alert_script_init ("report", report, report_size,
@@ -2883,6 +2916,7 @@ send_to_tippingpoint (const char *report, size_t report_size,
     {
       g_warning ("%s: Failed to write TLS certificate to file: %s",
                  __func__, error->message);
+      g_error_free (error);
       alert_script_cleanup (report_dir, report_path, error_path, extra_path);
       g_free (cert_path);
       return -1;

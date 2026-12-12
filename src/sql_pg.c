@@ -21,7 +21,7 @@
 #include <gvm/base/array.h>
 #include <inttypes.h>
 #include <netinet/in.h>
-#include <postgresql/libpq-fe.h>
+#include <libpq-fe.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -644,6 +644,17 @@ void
 sql_commit ()
 {
   sql ("COMMIT;");
+}
+
+/**
+ * @brief Commit a transaction, returning on error instead of aborting.
+ *
+ * @return 0 success, nonzero on error.
+ */
+int
+sql_commit_error ()
+{
+  return sql_error ("COMMIT;");
 }
 
 /**

@@ -9,13 +9,14 @@
 #include <gvm/util/xmlutils.h>
 
 void
-logout_start (gmp_parser_t *,
-              const gchar **,
-              const gchar **);
+logout_start (gmp_parser_t *, const gchar **, const gchar **);
 
 void
-logout_element_start (gmp_parser_t *, const gchar *,
-                      const gchar **, const gchar **);
+logout_element_start (gmp_parser_t *, const gchar *, const gchar **,
+                      const gchar **);
 
 int
 logout_element_end (gmp_parser_t *, GError **, const gchar *);
+
+void
+logout_element_text (const gchar *, gsize);

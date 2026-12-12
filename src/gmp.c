@@ -103,6 +103,7 @@
 #include "gmp_port_lists.h"
 #include "gmp_scan_report.h"
 #include "gmp_report_applications.h"
+#include "gmp_refresh_tokens.h"
 #include "gmp_report_closed_cves.h"
 #include "gmp_report_configs.h"
 #include "gmp_report_cves.h"
@@ -4632,6 +4633,9 @@ typedef enum
   CLIENT_MODIFY_WEB_APPLICATION_TARGET,
 #endif
   CLIENT_MOVE_TASK,
+#if ENABLE_JWT_AUTH
+  CLIENT_REFRESH_TOKEN,
+#endif /* ENABLE_JWT_AUTH */
   CLIENT_RESTORE,
   CLIENT_RESUME_TASK,
   CLIENT_RUN_WIZARD,
@@ -4789,6 +4793,40 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
               current_credentials.jwt_requested = strcmp (attribute, "0");
             set_client_state (CLIENT_AUTHENTICATE);
           }
+#if ENABLE_JWT_AUTH
+        else if (strcasecmp ("LOGOUT", element_name) == 0)
+          {
+            if (command_disabled (gmp_parser, element_name))
+              {
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_UNAVAILABLE ("gmp",
+                                         "Service unavailable: Command disabled"));
+                g_set_error (error, G_MARKUP_ERROR,
+                             G_MARKUP_ERROR_UNKNOWN_ELEMENT,
+                             "Command Unavailable");
+                return;
+              }
+            logout_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_LOGOUT);
+          }
+        else if (strcasecmp ("REFRESH_TOKEN", element_name) == 0)
+          {
+            if (command_disabled (gmp_parser, element_name))
+              {
+                SEND_TO_CLIENT_OR_FAIL
+                 (XML_ERROR_UNAVAILABLE ("gmp",
+                                         "Service unavailable: Command disabled"));
+                g_set_error (error, G_MARKUP_ERROR,
+                             G_MARKUP_ERROR_UNKNOWN_ELEMENT,
+                             "Command Unavailable");
+                return;
+              }
+            refresh_token_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_REFRESH_TOKEN);
+          }
+#endif /* ENABLE_JWT_AUTH */
         else
           {
             /** @todo If a real GMP command, return STATUS_ERROR_MUST_AUTH. */
@@ -6083,6 +6121,7 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
             logout_start (gmp_parser,
                           attribute_names,
                           attribute_values);
+            gmp_parser->parent_state = client_state;
             set_client_state (CLIENT_LOGOUT);
           }
 #if ENABLE_AGENTS
@@ -6310,6 +6349,14 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
                               &move_task_data->slave_id);
             set_client_state (CLIENT_MOVE_TASK);
           }
+#if ENABLE_JWT_AUTH
+        else if (strcasecmp ("REFRESH_TOKEN", element_name) == 0)
+          {
+            refresh_token_start (gmp_parser, attribute_names, attribute_values);
+            gmp_parser->parent_state = client_state;
+            set_client_state (CLIENT_REFRESH_TOKEN);
+          }
+#endif /* ENABLE_JWT_AUTH */
         else if (strcasecmp ("RESTORE", element_name) == 0)
           {
             append_attribute (attribute_names, attribute_values, "id",
@@ -8357,6 +8404,13 @@ gmp_xml_handle_start_element (/* unused */ GMarkupParseContext* context,
           attribute_values);
         break;
 #endif /* ENABLE_CONTAINER_SCANNING */
+
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        refresh_token_element_start (gmp_parser, element_name,
+                                      attribute_names, attribute_values);
+        break;
+#endif /* ENABLE_JWT_AUTH */
 
       case CLIENT_RUN_WIZARD:
         if (strcasecmp ("MODE", element_name) == 0)
@@ -12061,8 +12115,8 @@ handle_get_alerts (gmp_parser_t *gmp_parser, GError **error)
             {
               const char *certificate = alert_data_iterator_data (&data);
               time_t activation_time, expiration_time;
-              gchar *md5_fingerprint, *sha256_fingerprint;
-              gchar *subject, *issuer, *serial;
+              gchar *md5_fingerprint = NULL, *sha256_fingerprint = NULL;
+              gchar *subject = NULL, *issuer = NULL, *serial = NULL;
 
               if (certificate && strcmp (certificate, "")
                   && get_certificate_info ((gchar*)certificate,
@@ -17867,6 +17921,15 @@ send_scanner_info (iterator_t *scanners, gmp_parser_t *gmp_parser,
         }
         break;
 #endif
+      case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
+        /* Scanner details are instance dependent and there is no
+         * node manager info endpoint. */
+        SENDF_TO_CLIENT_OR_FAIL
+         ("<info><scanner><name>Scan Cluster OpenVASD</name><version/></scanner>"
+          "<daemon><name/><version/></daemon>"
+          "<protocol><name/><version/></protocol><description/><params/>"
+          "</info>");
+        break;
       default:
         {
           SENDF_TO_CLIENT_OR_FAIL
@@ -18795,6 +18858,12 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
           (XML_ERROR_UNAVAILABLE ("get_system_reports",
                                   "Failed to get system report from slave"));
         break;
+      case SYSTEM_REPORT_UNSUPPORTED_SCANNER:
+        SEND_TO_CLIENT_OR_FAIL
+          (XML_ERROR_SYNTAX ("get_system_reports",
+                            "Performance reports are not supported for this"
+                            " scanner type"));
+        break;
       case 99:
         SEND_TO_CLIENT_OR_FAIL
           (XML_ERROR_SYNTAX ("get_system_reports",
@@ -18832,14 +18901,21 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
                                       get_system_reports_data->end_time,
                                       get_system_reports_data->slave_id,
                                       &report))
-                      && (report_ret != 3))
+                      && (report_ret != 3)
+                      && (report_ret != SYSTEM_REPORT_UNSUPPORTED_SCANNER))
               {
                 cleanup_report_type_iterator (&types);
                 internal_error_send_to_client (error);
                 return;
               }
-            else if (report)
+            else if (report || report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
               {
+                /* The scanner type may have changed since enumeration, after
+                 * the response header was sent. Return a text error in that
+                 * case rather than starting a second response. */
+                if (report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER)
+                  report = g_strdup ("Performance reports are not supported"
+                                     " for this scanner type");
                 SENDF_TO_CLIENT_OR_FAIL
                  ("<system_report>"
                   "<name>%s</name>"
@@ -18852,7 +18928,9 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
                   "</system_report>",
                   report_type_iterator_name (&types),
                   report_type_iterator_title (&types),
-                  (report_ret == 3 ? "txt" : "png"),
+                  (report_ret == 3
+                   || report_ret == SYSTEM_REPORT_UNSUPPORTED_SCANNER
+                     ? "txt" : "png"),
                   get_system_reports_data->start_time
                     ? get_system_reports_data->start_time : "",
                   get_system_reports_data->end_time
@@ -20990,6 +21068,12 @@ handle_create_scanner (gmp_parser_t *gmp_parser, GError **error)
             }
           log_event_fail ("scanner", "Scanner", NULL, "created");
         goto create_scanner_leave;
+        case 96:
+          SEND_TO_CLIENT_OR_FAIL
+          (XML_ERROR_SYNTAX ("create_scanner", "It is not possible to clone a "
+            "Scan Cluster OpenVASD scanner"));
+          log_event_fail ("scanner", "Scanner", NULL, "created");
+          goto create_scanner_leave;
         case 97:
           SEND_TO_CLIENT_OR_FAIL
           (XML_ERROR_SYNTAX ("create_scanner", "It is not possible to clone an "
@@ -21677,12 +21761,18 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   }
 
                 if (current_credentials.jwt_requested
-                    && current_credentials.jwt)
+                    && current_credentials.jwt
+                    && current_credentials.refresh_token)
                   {
                     buffer_xml_append_printf (
                       response,
-                      "<token>%s</token>",
-                      current_credentials.jwt
+                      "<token>%s</token>"
+                      "<refresh_token>%s</refresh_token>"
+                      "<refresh_token_expiration_time>%" G_GINT64_FORMAT
+                      "</refresh_token_expiration_time>",
+                      current_credentials.jwt,
+                      current_credentials.refresh_token,
+                      (gint64) current_credentials.refresh_token_expiration_time
                     );
                   }
 
@@ -21696,6 +21786,20 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
                 break;
               }
+            case 4:   /* JWT session limit reached. */
+              free_credentials (&current_credentials);
+              SEND_TO_CLIENT_OR_FAIL (
+                XML_ERROR_UNAVAILABLE ("authenticate",
+                                       "JWT session limit reached"));
+              set_client_state (CLIENT_TOP);
+              break;
+            case 3:   /* Verified access token expired. */
+              g_debug ("Authentication failure: expired JWT from %s",
+                       client_address);
+              free_credentials (&current_credentials);
+              SEND_TO_CLIENT_OR_FAIL (XML_ERROR_AUTH_FAILED ("authenticate"));
+              set_client_state (CLIENT_TOP);
+              break;
             case 1:   /* Authentication failed. */
               g_warning ("Authentication failure for '%s' from %s",
                          current_credentials.username ?: "", client_address);
@@ -21918,24 +22022,24 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
             switch (request_delete_task_uuid (delete_task_data->task_id,
                                               delete_task_data->ultimate))
               {
-                case 0:    /* Deleted. */
+                case DELETE_TASK_OK_DELETED:    /* Deleted. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK ("delete_task"));
                   log_event ("task", "Task", delete_task_data->task_id,
                              "deleted");
                   break;
-                case 1:    /* Delete requested. */
+                case DELETE_TASK_OK_REQUESTED:    /* Delete requested. */
                   SEND_TO_CLIENT_OR_FAIL (XML_OK_REQUESTED ("delete_task"));
                   log_event ("task", "Task", delete_task_data->task_id,
                              "requested for delete");
                   break;
-                case 2:    /* Hidden task. */
+                case DELETE_TASK_HIDDEN:    /* Hidden task. */
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("delete_task",
                                       "Attempt to delete a hidden task"));
                   log_event_fail ("task", "Task", delete_task_data->task_id,
                                   "deleted");
                   break;
-                case 3:  /* Failed to find task. */
+                case DELETE_TASK_NOT_FOUND:  /* Failed to find task. */
                   if (send_find_error_to_client
                        ("delete_task", "task", delete_task_data->task_id,
                         gmp_parser))
@@ -21944,7 +22048,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                       return;
                     }
                   break;
-                case 4:
+                case DELETE_TASK_REPORTS_BUSY:
                   SENDF_TO_CLIENT_OR_FAIL(
                     "<delete_task_response"
                     " status=\"%s\""
@@ -21954,7 +22058,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   log_event_fail ("task", "Task", delete_task_data->task_id,
                                   "deleted");
                   break;
-                case 99:
+                case DELETE_TASK_PERMISSION_DENIED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("delete_task",
                                       "Permission denied"));
@@ -21963,24 +22067,11 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                   break;
                 default:   /* Programming error. */
                   assert (0);
-                case -1:
+                case DELETE_TASK_INTERNAL_ERROR:
                   /* Some other error occurred. */
                   /** @todo Should respond with internal error. */
                   g_debug ("delete_task failed");
                   abort ();
-                  break;
-                case -5:
-                  SEND_XML_SERVICE_DOWN ("delete_task");
-                  log_event_fail ("task", "Task",
-                                  delete_task_data->task_id,
-                                  "deleted");
-                  break;
-                case -7:
-                  SEND_TO_CLIENT_OR_FAIL
-                   (XML_ERROR_SYNTAX ("delete_task", "No CA certificate"));
-                  log_event_fail ("task", "Task",
-                                  delete_task_data->task_id,
-                                  "deleted");
                   break;
               }
           }
@@ -25905,10 +25996,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         break;
       case CLIENT_LOGOUT:
         {
-          if (logout_element_end (gmp_parser, error, element_name))
-            {
-              set_client_state (CLIENT_TOP);
-            }
+          int ret = logout_element_end (gmp_parser, error, element_name);
+          if (ret == 1)
+            set_client_state (CLIENT_TOP);
+          else if (ret == 2)
+            set_client_state (gmp_parser->parent_state);
+          if (ret)
+            gmp_parser->parent_state = 0;
           break;
         }
 #if ENABLE_AGENTS
@@ -28762,6 +28856,16 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
         set_client_state (CLIENT_AUTHENTIC);
         break;
 
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        if (refresh_token_element_end (gmp_parser, error, element_name))
+          {
+            set_client_state (gmp_parser->parent_state);
+            gmp_parser->parent_state = 0;
+          }
+        break;
+#endif /* ENABLE_JWT_AUTH */
+
       case CLIENT_RESTORE:
         if (restore_data->id)
           {
@@ -28829,7 +28933,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
             char *report_id;
             switch (resume_task (resume_task_data->task_id, &report_id))
               {
-                case 0:
+                case RUN_TASK_OK_REQUESTED:
                   {
                     gchar *msg;
                     msg = g_strdup_printf
@@ -28856,7 +28960,19 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                              resume_task_data->task_id,
                              "resumed");
                   break;
-                case 1:
+                case RUN_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task", "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", resume_task_data->task_id,
+                                  "resumed");
+                  break;
+                case RUN_TASK_DELETION_IN_PROGRESS:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("resume_task", "Task deletion is in progress."));
+                  log_event_fail ("task", "Task", resume_task_data->task_id,
+                                  "resumed");
+                  break;
+                case RUN_TASK_ACTIVE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                                       "Task is active already"));
@@ -28864,7 +28980,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case 22:
+                case RUN_TASK_INVALID_RESUME_STATE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                                       "Task must be in Stopped or Interrupted state"));
@@ -28872,7 +28988,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case 4:
+                case RUN_TASK_RESUME_UNSUPPORTED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                                       "Resuming not supported"));
@@ -28880,7 +28996,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case 3:   /* Find failed. */
+                case RUN_TASK_NOT_FOUND:   /* Find failed. */
                   if (send_find_error_to_client
                        ("resume_task", "task", resume_task_data->task_id,
                         gmp_parser))
@@ -28889,7 +29005,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                       return;
                     }
                   break;
-                case 99:
+                case RUN_TASK_PERMISSION_DENIED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                                       "Permission denied"));
@@ -28897,7 +29013,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -6:
+                case RUN_TASK_PROCESS_BUSY:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                                       "There is already a task running in"
@@ -28906,37 +29022,37 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -2:
+                case RUN_TASK_MISSING_TARGET:
                   /* Task target lacks hosts.  This is checked when the
                    * target is created. */
                   assert (0);
                   /* fallthrough */
-                case -4:
+                case RUN_TASK_MISSING_HOSTS:
                   /* Task lacks target.  This is checked when the task is
                    * created anyway. */
                   assert (0);
                   /* fallthrough */
-                case -1:
-                case -3: /* Failed to create report. */
+                case RUN_TASK_INTERNAL_ERROR:
+                case RUN_TASK_REPORT_FAILED: /* Failed to create report. */
                   SEND_TO_CLIENT_OR_FAIL (XML_INTERNAL_ERROR ("resume_task"));
                   log_event_fail ("task", "Task",
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -5:
+                case RUN_TASK_SCANNER_DOWN:
                   SEND_XML_SERVICE_DOWN ("resume_task");
                   log_event_fail ("task", "Task",
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -7:
+                case RUN_TASK_NO_CA_CERTIFICATE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task", "No CA certificate"));
                   log_event_fail ("task", "Task",
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -8:
+                case RUN_TASK_MAINTENANCE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                      "Task cannot be started or resumed in maintenance window"));
@@ -28944,7 +29060,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   resume_task_data->task_id,
                                   "resumed");
                   break;
-                case -10:
+                case RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
                      "Host Discovery IPv6 is not supported by OSP scanners"));
@@ -29116,7 +29232,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
 
             switch (start_task (start_task_data->task_id, &report_id))
               {
-                case 0:
+                case RUN_TASK_OK_REQUESTED:
                   {
                     gchar *msg;
                     msg = g_strdup_printf
@@ -29142,7 +29258,19 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                "requested to start");
                   }
                   break;
-                case 1:
+                case RUN_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task", "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
+                case RUN_TASK_DELETION_IN_PROGRESS:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("start_task", "Task deletion is in progress."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
+                case RUN_TASK_ACTIVE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                                       "Task is active already"));
@@ -29150,7 +29278,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case 3:   /* Find failed. */
+                case RUN_TASK_NOT_FOUND:   /* Find failed. */
                   if (send_find_error_to_client ("start_task", "task",
                                                  start_task_data->task_id,
                                                  gmp_parser))
@@ -29159,7 +29287,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                       return;
                     }
                   break;
-                case 99:
+                case RUN_TASK_PERMISSION_DENIED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                                       "Permission denied"));
@@ -29167,7 +29295,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -2:
+                case RUN_TASK_MISSING_TARGET:
                   /* Task lacks target.  This is true for Import
                    * tasks. */
                   SEND_TO_CLIENT_OR_FAIL
@@ -29177,28 +29305,28 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -4:
+                case RUN_TASK_MISSING_HOSTS:
                   /* Task target lacks hosts.  This is checked when the
                    * target is created. */
                   assert (0);
                   /* fallthrough */
-                case -9:
+                case RUN_TASK_FORK_FAILED:
                   /* Fork failed. */
                   /* fallthrough */
-                case -3: /* Failed to create report. */
-                case -1:
+                case RUN_TASK_REPORT_FAILED: /* Failed to create report. */
+                case RUN_TASK_INTERNAL_ERROR:
                   SEND_TO_CLIENT_OR_FAIL (XML_INTERNAL_ERROR ("start_task"));
                   log_event_fail ("task", "Task",
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -5:
+                case RUN_TASK_SCANNER_DOWN:
                   SEND_XML_SERVICE_DOWN ("start_task");
                   log_event_fail ("task", "Task",
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -6:
+                case RUN_TASK_PROCESS_BUSY:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                                       "There is already a task running in"
@@ -29207,14 +29335,14 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -7:
+                case RUN_TASK_NO_CA_CERTIFICATE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task", "No CA certificate"));
                   log_event_fail ("task", "Task",
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -8:
+                case RUN_TASK_MAINTENANCE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                     "Task cannot be started or resumed in maintenance window"));
@@ -29222,7 +29350,7 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                   start_task_data->task_id,
                                   "started");
                   break;
-                case -10:
+                case RUN_TASK_DISCOVERY_IPV6_UNSUPPORTED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
                      "Host Discovery IPv6 is not supported by OSP scanners"));
@@ -29307,6 +29435,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                                       "Problem deleting scan from scanner"));
                   log_event_fail ("task", "Task",
                                   stop_task_data->task_id,
+                                  "stopped");
+                  break;
+                case STOP_TASK_FEATURE_DISABLED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("stop_task",
+                                      "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", stop_task_data->task_id,
                                   "stopped");
                   break;
                 case STOP_TASK_PERMISSION_DENIED:
@@ -29509,6 +29644,10 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
         delete_agent_element_text (text, text_len);
         break;
 #endif /* ENABLE_AGENTS */
+
+      case CLIENT_LOGOUT:
+        logout_element_text (text, text_len);
+        break;
 
       case CLIENT_MODIFY_CONFIG:
         modify_config_element_text (text, text_len);
@@ -30416,6 +30555,12 @@ gmp_xml_handle_text (/* unused */ GMarkupParseContext* context,
         modify_web_application_target_element_text (text, text_len);
         break;
 #endif /* ENABLE_WEB_APPLICATION_SCANNING */
+
+#if ENABLE_JWT_AUTH
+      case CLIENT_REFRESH_TOKEN:
+        refresh_token_element_text (text, text_len);
+        break;
+#endif /* ENABLE_JWT_AUTH */
 
       APPEND (CLIENT_RUN_WIZARD_MODE,
               &run_wizard_data->mode);

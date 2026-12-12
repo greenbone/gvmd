@@ -1,5 +1,8 @@
 [authentication]
 jwt_access_duration = 60
+refresh_token_duration = 900
+# Maximum active JWT sessions per user. Zero means unlimited.
+jwt_session_limit = 0
 jwt_secret_type = ecdsa
 jwt_decode_secret_path = @GVMD_STATE_DIR@/jwt/ecdsa-public.pem
 jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/ecdsa-private.pem
@@ -17,6 +20,12 @@ enable_jwt_auth = false
 enable_web_application_scanning = false
 enable_ad_integration = false
 enable_scan_cluster = false
+
+[scanner]
+# Type used only when creating a missing default scanner: osp or openvasd.
+# GVMD_DEFAULT_SCANNER_TYPE overrides this setting.
+# openvasd requires the OpenVASD runtime feature to be enabled.
+default_scanner_type = osp
 
 [security_intelligence_export]
 max_retries = 10

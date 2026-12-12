@@ -19,8 +19,8 @@ the Open Scanner Protocol (OSP).
 - [Support](#support)
 - [Maintainer](#maintainer)
 - [Contributing](#contributing)
-  - [Code style and formatting](#code-style-and-formatting)
-  - [CMake formatting](#cmake-formatting)
+    - [Code style and formatting](#code-style-and-formatting)
+    - [CMake formatting](#cmake-formatting)
 - [License](#license)
 
 ## Releases
@@ -41,8 +41,8 @@ make install
 
 For detailed installation requirements and instructions, please see the file
 [INSTALL.md](INSTALL.md). The file also contains instructions for setting up
-`gvmd` and for connecting `gvmd` to vulnerability scanners and to the
-*[GSA](https://github.com/greenbone/gsa)* web interface.
+`gvmd` and for connecting `gvmd` to vulnerability scanners and to the *[GSA](https://github.com/greenbone/gsa)* web
+interface.
 
 In case everything was installed using the defaults, then starting the manager
 daemon can be done with this simple command:
@@ -75,7 +75,7 @@ The configuration of gvmd is handled via the following methods:
 #### General configuration notes
 
 Configuration-file values and environment overrides are read at startup; restart
-gvmd to apply changes. 
+gvmd to apply changes.
 
 Environment overrides take precedence over their
 corresponding configuration keys. If neither is provided, the option's default
@@ -84,6 +84,27 @@ explicitly empty values are distinct. Validation and empty-value behavior are
 option-specific.
 
 List values use comma-separated entries with surrounding whitespace trimmed.
+
+#### Default scanner type
+
+This setting selects the default scanner type when gvmd initializes the system
+for the first time and creates the default scanner. Changing it later does not
+change an existing default scanner.
+
+| Config file key      | Environment variable      | Accepted values   | Default |
+|----------------------|---------------------------|-------------------|---------|
+| default_scanner_type | GVMD_DEFAULT_SCANNER_TYPE | `osp`, `openvasd` | `osp`   |
+
+Set it in `gvmd.conf`:
+
+```ini
+[scanner]
+default_scanner_type = osp
+```
+
+`GVMD_DEFAULT_SCANNER_TYPE` overrides the config file. To use `openvasd`, also
+enable its runtime feature with `GVMD_ENABLE_OPENVASD=1` or
+`[features] enable_openvasd = true`.
 
 #### GMP socket timeout
 
@@ -111,14 +132,16 @@ write_timeout = 60
 Options for the GMP authentication can be found in `[authentication]` section
 of the config file. These are:
 
-| Config file key        | Environment variable        | Type       | Default value | Description                                         |
-| ---------------------- | --------------------------- | ---------- | ------------- | --------------------------------------------------- |
-| jwt_access_duration    | GVMD_JWT_ACCESS_DURATION    | integer    | 60            | Lifetime of access tokens issued by gvmd in seconds |
-| jwt_decode_secret      | GVMD_JWT_DECODE_SECRET      | string     |               | Secret to decode / verify JWTs                      |
-| jwt_decode_secret_path | GVMD_JWT_DECODE_SECRET_PATH | file path  |               | Path to the secret to decode / verify JWTs          |
-| jwt_encode_secret      | GVMD_JWT_ENCODE_SECRET      | string     |               | Secret to encode / generate JWTs                    |
-| jwt_encode_secret_path | GVMD_JWT_ENCODE_SECRET_PATH | file path  |               | Path to the secret to encode / generate JWTs        |
-| jwt_secret_type        | GVMD_JWT_SECRET_TYPE        | string     |               | Type of secret to use for JWT signatures            |
+| Config file key        | Environment variable        | Type      | Default value | Description                                             |
+|------------------------|-----------------------------|-----------|---------------|---------------------------------------------------------|
+| jwt_access_duration    | GVMD_JWT_ACCESS_DURATION    | integer   | 60            | Lifetime of access tokens issued by gvmd in seconds     |
+| refresh_token_duration | GVMD_REFRESH_TOKEN_DURATION | integer   | 900           | Configured refresh token lifetime in seconds            |
+| jwt_session_limit      | GVMD_JWT_SESSION_LIMIT      | integer   | 0             | Maximum active JWT sessions per user; 0 means unlimited |
+| jwt_decode_secret      | GVMD_JWT_DECODE_SECRET      | string    |               | Secret to decode / verify JWTs                          |
+| jwt_decode_secret_path | GVMD_JWT_DECODE_SECRET_PATH | file path |               | Path to the secret to decode / verify JWTs              |
+| jwt_encode_secret      | GVMD_JWT_ENCODE_SECRET      | string    |               | Secret to encode / generate JWTs                        |
+| jwt_encode_secret_path | GVMD_JWT_ENCODE_SECRET_PATH | file path |               | Path to the secret to encode / generate JWTs            |
+| jwt_secret_type        | GVMD_JWT_SECRET_TYPE        | string    |               | Type of secret to use for JWT signatures                |
 
 For gvmd to be able to verify JSON web tokens in the `<authenticate>` GMP
 command, both the JWT secret type and a decode secret must be given. For it
@@ -161,15 +184,15 @@ The `[active_directory]` section restricts the initial server host and effective
 port for AD `create_credential`, `modify_credential`, and
 `verify_active_directory_credential` (inline or saved credentials).
 
-| Config file key | Environment variable | Format | Built-in default |
-|-----------------|----------------------|--------|------------------|
-| allowed_hosts | GVMD_AD_ALLOWED_HOSTS | Comma-separated hostnames, IPv4 or IPv6 literals | Empty (all valid hosts) |
-| allowed_ports | GVMD_AD_ALLOWED_PORTS | Comma-separated decimal ports, 1–65535 | 389,636,3268,3269 |
+| Config file key | Environment variable  | Format                                           | Built-in default        |
+|-----------------|-----------------------|--------------------------------------------------|-------------------------|
+| allowed_hosts   | GVMD_AD_ALLOWED_HOSTS | Comma-separated hostnames, IPv4 or IPv6 literals | Empty (all valid hosts) |
+| allowed_ports   | GVMD_AD_ALLOWED_PORTS | Comma-separated decimal ports, 1–65535           | 389,636,3268,3269       |
 
 Overrides replace each list independently.
 Missing options use their built-in defaults. Explicitly empty or whitespace-only
-lists allow all valid values; both lists must permit the destination.
-**An unreadable or invalid selected host or port list denies every destination.**
+lists allow all valid values; both lists must permit the destination. **An unreadable or invalid selected host or port
+list denies every destination.**
 Such failures warn without using defaults, retaining partial lists, or retrying
 a lower-priority source. Unreadable file values overridden by environment values
 are ignored. General configuration-file loading failures retain existing behavior.
@@ -214,10 +237,10 @@ restart. Environment variables take precedence over configuration-file values.
 AD-enabled builds read these settings even when the AD runtime feature is
 disabled. Other builds ignore these settings and their environment overrides.
 
-| Config file key | Environment variable | Accepted range | Default |
-|-----------------|----------------------|----------------|---------|
-| network_timeout_seconds | GVMD_AD_NETWORK_TIMEOUT_SECONDS | 1–120 seconds | 10 |
-| operation_timeout_seconds | GVMD_AD_OPERATION_TIMEOUT_SECONDS | 1–300 seconds | 30 |
+| Config file key           | Environment variable              | Accepted range | Default |
+|---------------------------|-----------------------------------|----------------|---------|
+| network_timeout_seconds   | GVMD_AD_NETWORK_TIMEOUT_SECONDS   | 1–120 seconds  | 10      |
+| operation_timeout_seconds | GVMD_AD_OPERATION_TIMEOUT_SECONDS | 1–300 seconds  | 30      |
 
 The network timeout applies to connection establishment. The operation timeout
 applies to individual LDAP operations. Each LDAP page search receives a separate

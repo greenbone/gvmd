@@ -36,6 +36,12 @@ load_authentication_config ();
 int
 get_jwt_access_duration ();
 
+int
+get_refresh_token_duration ();
+
+int
+get_jwt_session_limit ();
+
 gvm_jwt_decode_secret_t
 get_jwt_decode_secret ();
 

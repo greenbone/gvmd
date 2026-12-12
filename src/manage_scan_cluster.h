@@ -5,7 +5,7 @@
 
 /**
  * @file
- * @brief Scan cluster connection configuration.
+ * @brief Shared scan cluster connection configuration.
  */
 
 #ifndef _GVMD_MANAGE_SCAN_CLUSTER_H
