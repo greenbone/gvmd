@@ -85,11 +85,12 @@ copy_role (const char *name, const char *comment, const char *role_id,
 
   sql_begin_immediate ();
 
-  if (acl_user_may ("create_role") == 0)
-    return 99;
-
-  if (acl_role_can_super_everyone (role_id))
-    return 99;
+  if (acl_user_may ("create_role") == 0
+      || acl_role_can_super_everyone (role_id))
+    {
+      sql_rollback ();
+      return 99;
+    }
 
   ret = copy_resource_lock ("role", name, comment, role_id, NULL, 1, &new_role,
                             &old_role);
@@ -509,6 +510,7 @@ modify_role (const char *role_id, const char *name, const char *comment,
              const char *users)
 {
   int ret;
+  gboolean prevent_self_enrollment;
   gchar *quoted_name, *quoted_comment;
   role_t role;
   GArray *affected_users;
@@ -541,6 +543,12 @@ modify_role (const char *role_id, const char *name, const char *comment,
       return 1;
     }
 
+  if (role_is_predefined (role) || acl_role_can_super_everyone (role_id))
+    {
+      sql_rollback ();
+      return 99;
+    }
+
   /* Check whether a role with the same name exists already. */
   if (name)
     {
@@ -566,6 +574,11 @@ modify_role (const char *role_id, const char *name, const char *comment,
   g_free (quoted_comment);
   g_free (quoted_name);
 
+  prevent_self_enrollment
+    = users && !acl_user_is_admin (current_credentials.uuid)
+      && !acl_user_can_super_everyone (current_credentials.uuid)
+      && !acl_user_has_role (current_credentials.uuid, role_id);
+
   affected_users = g_array_new (TRUE, TRUE, sizeof (user_t));
   init_iterator (&users_iter,
                  "SELECT \"user\" FROM role_users"
@@ -581,6 +594,16 @@ modify_role (const char *role_id, const char *name, const char *comment,
   sql ("DELETE FROM role_users WHERE \"role\" = %llu;", role);
 
   ret = add_users ("role", role, users);
+  if (ret == 0 && prevent_self_enrollment
+      && acl_user_has_role (current_credentials.uuid, role_id))
+    ret = 99;
+
+  if (ret)
+    {
+      g_array_free (affected_users, TRUE);
+      sql_rollback ();
+      return ret;
+    }
 
   init_iterator (&users_iter,
                  "SELECT \"user\" FROM role_users"
@@ -622,12 +645,8 @@ modify_role (const char *role_id, const char *name, const char *comment,
 
   g_array_free (affected_users, TRUE);
 
-  if (ret)
-    sql_rollback ();
-  else
-    sql_commit ();
-
-  return ret;
+  sql_commit ();
+  return 0;
 }
 
 /**
