@@ -4219,6 +4219,8 @@ handle_cve_affected_product (resource_t cve_db_id,
           g_free (escaped_cpe_name_id);
           return -1;
         }
+      g_free (escaped_cpe_name);
+      g_free (escaped_cpe_name_id);
     }
 
   if (! g_hash_table_contains (current_cve_cpes,
