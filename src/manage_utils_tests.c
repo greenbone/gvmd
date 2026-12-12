@@ -412,9 +412,9 @@ Ensure (manage_utils, concat_error_messages_empty_separator)
   g_ptr_array_free (arr, TRUE);
 }
 
-/* Test suite. */
+/* combine_excluded_hosts */
 
-Ensure (manage_utils, resume_combines_empty_and_populated_exclusions)
+Ensure (manage_utils, combine_excluded_hosts_empty_and_populated)
 {
   const char *excluded[] = { NULL, "", "192.0.2.1", "192.0.2.1", NULL };
   const char *finished[] = { "192.0.2.2", "192.0.2.2", "192.0.2.2", "", NULL };
@@ -432,6 +432,8 @@ Ensure (manage_utils, resume_combines_empty_and_populated_exclusions)
     }
 }
 
+/* Test suite. */
+
 int
 main (int argc, char **argv)
 {
@@ -440,7 +442,7 @@ main (int argc, char **argv)
 
   suite = create_test_suite ();
   add_test_with_context (suite, manage_utils,
-                         resume_combines_empty_and_populated_exclusions);
+                         combine_excluded_hosts_empty_and_populated);
 
   add_test_with_context (suite, manage_utils, add_months_0_months);
   add_test_with_context (suite, manage_utils, add_months_negative_months);
