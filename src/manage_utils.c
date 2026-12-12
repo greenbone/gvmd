@@ -1315,6 +1315,24 @@ icalendar_is_window_active (const char *ical_string,
 }
 
 /**
+ * @brief Combine cleaned target exclusions and completed hosts for scan resume.
+ *
+ * @param[in] excluded  Existing exclusions, or NULL.
+ * @param[in] finished  Completed hosts, or NULL.
+ *
+ * @return Newly allocated comma-separated hosts, empty if both inputs are empty.
+ */
+gchar *
+combine_excluded_hosts (const char *excluded, const char *finished)
+{
+  if (excluded == NULL || *excluded == '\0')
+    return g_strdup (finished ? finished : "");
+  if (finished == NULL || *finished == '\0')
+    return g_strdup (excluded);
+  return g_strdup_printf ("%s,%s", excluded, finished);
+}
+
+/**
  * @brief Cleans up a hosts string, removing extra zeroes from IPv4 addresses.
  *
  * @param[in]  hosts  The hosts string to clean.
