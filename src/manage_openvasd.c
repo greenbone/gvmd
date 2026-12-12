@@ -235,7 +235,7 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
       gchar *new_exclude_hosts;
 
       new_exclude_hosts = combine_excluded_hosts (clean_exclude_hosts,
-                                                   clean_finished_hosts_str);
+                                                  clean_finished_hosts_str);
       g_free (clean_exclude_hosts);
       clean_exclude_hosts = new_exclude_hosts;
     }
