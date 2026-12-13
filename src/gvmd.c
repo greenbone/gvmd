@@ -2575,6 +2575,8 @@ run_process_cancel_requested_report_exports (periodic_times_t *t)
 static void
 run_periodic_block (periodic_times_t *t)
 {
+  /* The report exports use the NVT caches. */
+  manage_update_nvt_caches ();
   run_feed_sync (t);
   run_agents_sync (t);
   run_queue (t);
@@ -2959,6 +2961,10 @@ serve_and_schedule ()
           gvm_close_sentry ();
           exit (EXIT_FAILURE);
         }
+
+      /* The GMP children inherit the NVT caches of this process, so reload
+       * them after an update by another process before forking. */
+      manage_update_nvt_caches ();
 
       if (ret > 0)
         {

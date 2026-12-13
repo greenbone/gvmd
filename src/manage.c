@@ -4715,19 +4715,13 @@ manage_schedule (gboolean run_tasks,
 
   auto_delete_reports ();
 
-  ret = manage_update_nvti_cache ();
-  if (ret)
+  if (manage_update_nvt_caches ())
     {
-      if (ret == -1)
-        {
-          g_warning ("%s: manage_update_nvti_cache error"
-                     " (Perhaps the db went down?)",
-                     __func__);
-          /* Just ignore, in case the db went down temporarily. */
-          return 0;
-        }
-
-      return ret;
+      g_warning ("%s: manage_update_nvt_caches error"
+                 " (Perhaps the db went down?)",
+                 __func__);
+      /* Just ignore, in case the db went down temporarily. */
+      return 0;
     }
 
   if (run_tasks == 0)

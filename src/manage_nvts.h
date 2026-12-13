@@ -42,6 +42,12 @@ manage_discovery_nvts ();
 void
 nvts_discovery_oid_cache_reload ();
 
+int
+nvts_discovery_oid_cache_update ();
+
+int
+manage_update_nvt_caches ();
+
 gboolean
 nvts_oids_all_discovery_cached (GSList *oids);
 

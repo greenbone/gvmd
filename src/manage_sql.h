@@ -324,9 +324,6 @@ create_agent_task_current_report (task_t, char *, task_status_t);
 int
 set_task_schedule_uuid (const gchar*, schedule_t, int);
 
-int
-manage_update_nvti_cache ();
-
 const char *
 run_status_name_internal (task_status_t);
 

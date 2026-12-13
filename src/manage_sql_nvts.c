@@ -68,6 +68,14 @@ static GHashTable *nvts_discovery_oid_cache = NULL;
  */
 static GMutex nvts_discovery_oid_cache_lock;
 
+/**
+ * @brief Generation of the discovery flags the cache was loaded from.
+ *
+ * manage_discovery_nvts increments the 'update_discovery_oid_cache' row of
+ * meta, see nvts_discovery_oid_cache_update.
+ */
+static long long int nvts_discovery_oid_cache_generation = -1;
+
 
 /* Headers from backend specific manage_xxx.c file. */
 
@@ -154,16 +162,16 @@ set_vt_sev_insert_size (int new_size)
 void
 check_db_nvts ()
 {
-  /* Ensure the nvti cache update flag exists and is clear. */
-  if (sql_int ("SELECT count(*) FROM %s.meta"
-               " WHERE name = 'update_nvti_cache';",
-               sql_schema ()))
-    sql ("UPDATE %s.meta SET value = 0 WHERE name = 'update_nvti_cache';",
-         sql_schema ());
-  else
-    sql ("INSERT INTO %s.meta (name, value)"
-         " VALUES ('update_nvti_cache', 0);",
-         sql_schema ());
+  /* Ensure the cache generations exist.  They only ever grow: a process that
+   * runs while gvmd is running must not make it miss an update. */
+  sql ("INSERT INTO %s.meta (name, value)"
+       " VALUES ('update_nvti_cache', 0)"
+       " ON CONFLICT (name) DO NOTHING;",
+       sql_schema ());
+  sql ("INSERT INTO %s.meta (name, value)"
+       " VALUES ('update_discovery_oid_cache', 0)"
+       " ON CONFLICT (name) DO NOTHING;",
+       sql_schema ());
 }
 
 /**
@@ -2031,11 +2039,35 @@ build_ntvs_discovery_cache_from_db ()
 }
 
 /**
+ * @brief Get the generation of the discovery flags, see
+ *        nvts_discovery_oid_cache_generation.
+ *
+ * @return Generation, -1 on error.
+ */
+static long long int
+discovery_oid_cache_generation_in_db ()
+{
+  long long int generation;
+
+  if (sql_int64 (&generation,
+                 "SELECT coalesce ((SELECT CAST (value AS bigint)"
+                 "                  FROM %s.meta"
+                 "                  WHERE name = 'update_discovery_oid_cache'),"
+                 "                 0);",
+                 sql_schema ()))
+    return -1;
+  return generation;
+}
+
+/**
  * @brief Reload the global Discovery NVT OID cache from the database.
  */
 void
 nvts_discovery_oid_cache_reload ()
 {
+  /* Read before the flags, so that a later change is not missed. */
+  nvts_discovery_oid_cache_generation = discovery_oid_cache_generation_in_db ();
+
   GHashTable *new_cache = build_ntvs_discovery_cache_from_db ();
 
   g_mutex_lock (&nvts_discovery_oid_cache_lock);
@@ -2064,9 +2096,34 @@ manage_discovery_nvts ()
   manage_discovery_for_config_uuid (CONFIG_UUID_HOST_DISCOVERY);
   manage_discovery_for_config_uuid (CONFIG_UUID_SYSTEM_DISCOVERY);
 
+  /* Tell every process to reload its discovery cache. */
+  sql ("UPDATE %s.meta"
+       " SET value = CAST (coalesce (CAST (value AS bigint), 0) + 1 AS text)"
+       " WHERE name = 'update_discovery_oid_cache';",
+       sql_schema ());
+
   nvts_discovery_oid_cache_reload ();
 
   g_info ("%s: Updating Discovery NVTs done", __func__);
+}
+
+/**
+ * @brief Reload the Discovery NVT OID cache if another process changed the
+ *        discovery flags since it was loaded.
+ *
+ * @return 0 success, -1 error.
+ */
+int
+nvts_discovery_oid_cache_update ()
+{
+  long long int generation;
+
+  generation = discovery_oid_cache_generation_in_db ();
+  if (generation == -1)
+    return -1;
+  if (generation != nvts_discovery_oid_cache_generation)
+    nvts_discovery_oid_cache_reload ();
+  return 0;
 }
 
 /**
