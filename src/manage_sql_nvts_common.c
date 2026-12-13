@@ -656,9 +656,11 @@ update_nvt_end (const time_t old_nvts_last_modified)
   /* Update the cache of report counts. */
   reports_clear_count_cache_dynamic ();
 
-  /* Tell the main process to update its NVTi cache. */
-  sql ("UPDATE %s.meta SET value = 1 WHERE name = 'update_nvti_cache';",
-        sql_schema ());
+  /* Tell every process to reload its NVTi cache. */
+  sql ("UPDATE %s.meta"
+       " SET value = CAST (coalesce (CAST (value AS bigint), 0) + 1 AS text)"
+       " WHERE name = 'update_nvti_cache';",
+       sql_schema ());
 
   g_info ("Updating VTs in database ... done (%i VTs).",
           sql_int ("SELECT count (*) FROM nvts;"));

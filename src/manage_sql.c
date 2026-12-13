@@ -251,6 +251,15 @@ manage_connection_forker_t manage_fork_connection;
 static nvtis_t* nvti_cache = NULL;
 
 /**
+ * @brief Generation of the NVT data that nvti_cache was loaded from.
+ *
+ * update_nvt_end increments the 'update_nvti_cache' row of meta after each
+ * NVT update.  Every process that keeps a cache reloads it once the row
+ * differs from the generation it loaded, see manage_update_nvt_caches.
+ */
+static long long int nvti_cache_generation = -1;
+
+/**
  * @brief Name of the database file.
  */
 db_conn_info_t gvmd_db_conn_info = { NULL, NULL, NULL, NULL, 60 };
@@ -3345,12 +3354,37 @@ lookup_nvti (const gchar *nvt)
 }
 
 /**
+ * @brief Get the generation of the NVT data, see nvti_cache_generation.
+ *
+ * @return Generation, -1 on error.
+ */
+static long long int
+nvti_cache_generation_in_db ()
+{
+  long long int generation;
+
+  if (sql_int64 (&generation,
+                 "SELECT coalesce ((SELECT CAST (value AS bigint)"
+                 "                  FROM %s.meta"
+                 "                  WHERE name = 'update_nvti_cache'),"
+                 "                 0);",
+                 sql_schema ()))
+    return -1;
+  return generation;
+}
+
+/**
  * @brief Update the memory cache of NVTs.
+ *
+ * @param[in]  generation  Generation of the NVT data, read before the data,
+ *                         so that a later NVT update is not missed.
  */
 static void
-update_nvti_cache ()
+update_nvti_cache (long long int generation)
 {
   iterator_t nvts, prefs;
+
+  nvti_cache_generation = generation;
 
   nvtis_free (nvti_cache);
 
@@ -3417,28 +3451,26 @@ update_nvti_cache ()
 }
 
 /**
- * @brief Update the memory cache of NVTs, if this has been requested.
+ * @brief Reload the memory caches of NVT data that another process changed.
  *
- * @return 0 success, 1 failed to get lock, -1 error.
+ * Each process that keeps the caches calls this: the main process before it
+ * forks a GMP child, the scheduler and the periodic job runner.  Nobody
+ * resets the generations, so each process reloads its own copy.
+ *
+ * @return 0 success, -1 error.
  */
 int
-manage_update_nvti_cache ()
+manage_update_nvt_caches ()
 {
-  int ret;
+  long long int generation;
 
-  ret = sql_begin_immediate_giveup ();
-  if (ret)
-    return ret;
-  if (sql_int ("SELECT value FROM %s.meta"
-               " WHERE name = 'update_nvti_cache';",
-               sql_schema ()))
-    {
-      update_nvti_cache ();
-      sql ("UPDATE %s.meta SET value = 0 WHERE name = 'update_nvti_cache';",
-           sql_schema ());
-    }
-  sql_commit ();
-  return 0;
+  generation = nvti_cache_generation_in_db ();
+  if (generation == -1)
+    return -1;
+  if (generation != nvti_cache_generation)
+    update_nvti_cache (generation);
+
+  return nvts_discovery_oid_cache_update ();
 }
 
 /**
@@ -4793,7 +4825,7 @@ init_manage_internal (GSList *log_config,
   /* Load the NVT cache into memory. */
 
   if (nvti_cache == NULL && !skip_update_nvti_cache ())
-    update_nvti_cache ();
+    update_nvti_cache (nvti_cache_generation_in_db ());
 
   if (skip_update_nvti_cache ())
     avoid_db_check_inserts = TRUE;
