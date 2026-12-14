@@ -1929,6 +1929,7 @@ get_overrides_data_reset (get_overrides_data_t *data)
 {
   free (data->nvt_oid);
   free (data->task_id);
+  get_data_reset (&data->get);
 
   memset (data, 0, sizeof (get_overrides_data_t));
 }
