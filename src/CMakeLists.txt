@@ -358,6 +358,7 @@ set(
   manage_sql_nvts_openvasd.c
   manage_sql_nvts_common.c
   manage_sql_scan_queue.c
+  manage_sql_scan_cluster.c
   manage_sql_oci_image_targets.c
   manage_sql_integration_report_exports.c
   manage_sql_vt_tech_info.c
@@ -541,6 +542,7 @@ target_link_libraries(
   ${LIBGVM_GMP_LDFLAGS}
   ${LIBGVM_HTTP_LDFLAGS}
   ${LIBGVM_HTTP_SCANNER_LDFLAGS}
+  ${LIBGVM_GVM_SCAN_CLUSTER_LDFLAGS}
   ${LIBGVM_CYBERARK_LDFLAGS}
   ${LIBGVM_CONTAINER_IMAGE_SCANNER_LDFLAGS}
   ${LIBGVM_SECURITY_INTELLIGENCE_LDFLAGS}
@@ -846,6 +848,31 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(manage-sql-scan-cluster "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+  target_link_options(
+    manage-sql-scan-cluster-test
+    PRIVATE "-Wl,--wrap=sql_int64_ps" "-Wl,--wrap=sql_error_ps"
+  )
+endif()
+if(BUILD_INTEGRATION_TESTS AND ENABLE_SCAN_CLUSTER)
+  set(SCAN_CLUSTER_INTEGRATION_SRC ${ALL_MANAGE_SQL_SRC})
+  # The integration test source includes the implementation directly.
+  list(REMOVE_ITEM SCAN_CLUSTER_INTEGRATION_SRC manage_sql_scan_cluster.c)
+  add_unit_test(
+    manage-sql-scan-cluster-integration
+    "${ALL_OBJECTS}"
+    "${SCAN_CLUSTER_INTEGRATION_SRC}"
+  )
+  target_link_options(
+    manage-sql-scan-cluster-integration-test
+    PRIVATE "-Wl,--wrap=semaphore_op"
+  )
+  set_tests_properties(
+    manage-sql-scan-cluster-integration-test
+    PROPERTIES LABELS "integration" SKIP_RETURN_CODE 77
+  )
+endif()
 target_link_options(
   manage-sql-test
   PRIVATE

@@ -16,6 +16,7 @@
 
 #include "sql.h"
 #include "manage_sql.h"
+#include "manage_sql_scan_cluster.h"
 #include "manage_utils.h"
 #include "manage_acl.h"
 #include "manage_runtime_flags.h"
@@ -3667,11 +3668,15 @@ create_tables ()
        "  JOIN tls_certificate_origins AS origins"
        "    ON sources.origin = origins.id;");
 
+  create_scan_cluster_tables ();
+
   create_view_vulns ();
 
   create_view_result_vt_epss ();
 
   /* Create indexes. */
+
+  create_scan_cluster_indexes ();
 
   sql ("SELECT create_index ('config_preferences_by_config',"
        "                     'config_preferences', 'config');");
