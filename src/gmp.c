@@ -8953,7 +8953,9 @@ buffer_override_xml (GString *buffer, iterator_t *overrides,
       const char *text;
 
       text = override_iterator_text (overrides);
-      excerpt = g_utf8_substring (text, 0, setting_excerpt_size_int ());
+      excerpt = g_utf8_substring (text, 0,
+                                  MIN (setting_excerpt_size_int (),
+                                       g_utf8_strlen (text, -1)));
 
       /* This must match send_get_common. */
 
