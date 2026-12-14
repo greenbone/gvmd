@@ -11,6 +11,8 @@
 #include "gvmd_config.h"
 #include "utils.h"
 #include <ctype.h>
+#include <errno.h>
+#include <gvm/osp/osp.h>
 
 #undef G_LOG_DOMAIN
 /**
@@ -159,6 +161,36 @@ GKeyFile *
 get_gvmd_config ()
 {
   return parsed_config_file;
+}
+
+/**
+ * @brief Apply the OSP connection timeout from env or config, if set.
+ *
+ * Unset or invalid values keep the current gvm-libs timeout.
+ */
+void
+load_osp_connection_timeout (void)
+{
+  gchar *value, *end;
+  gint64 timeout;
+
+  value = gvmd_get_env_or_config_string ("GVMD_OSP_CONNECTION_TIMEOUT",
+                                         parsed_config_file, "osp",
+                                         "connection_timeout");
+  if (value == NULL)
+    return;
+
+  g_strstrip (value);
+  errno = 0;
+  timeout = g_ascii_strtoll (value, &end, 10);
+  if (errno == ERANGE || end == value || *end != '\0'
+      || timeout <= 0 || timeout > G_MAXINT)
+    g_warning ("%s: Invalid OSP connection timeout '%s'; keeping %ld seconds",
+               __func__, value, (long) osp_get_connection_timeout ());
+  else
+    osp_set_connection_timeout ((time_t) timeout);
+
+  g_free (value);
 }
 
 /**
