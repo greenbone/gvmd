@@ -409,6 +409,8 @@ endif(ENABLE_COVERAGE)
 
 ## Testing
 
+option(BUILD_INTEGRATION_TESTS "Build tests requiring external services" OFF)
+
 enable_testing()
 
 ## Program
