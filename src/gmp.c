@@ -8655,7 +8655,9 @@ buffer_note_xml (GString *buffer, iterator_t *notes, int include_notes_details,
       const char *text;
 
       text = note_iterator_text (notes);
-      excerpt = g_utf8_substring (text, 0, setting_excerpt_size_int ());
+      excerpt = g_utf8_substring (text, 0,
+                                  MIN (setting_excerpt_size_int (),
+                                       g_utf8_strlen (text, -1)));
 
       /* This must match send_get_common. */
 
