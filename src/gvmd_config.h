@@ -23,6 +23,9 @@ const char *
 get_default_scanner_type (void);
 
 void
+load_osp_connection_timeout (void);
+
+void
 gvmd_config_get_boolean (GKeyFile *, const char *, const char *,
                          int *, int *);
 

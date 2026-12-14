@@ -65,6 +65,11 @@ scanner_ca_cert_path = @GVMD_STATE_DIR@/scan-cluster/scanner-ca-cert.pem
 [gmp]
 write_timeout = 30
 
+[osp]
+# Seconds a read or write on an OSP scanner socket may block.
+# Unset keeps the gvm-libs default.
+# connection_timeout = 300
+
 [active_directory]
 # allowed_hosts =
 # allowed_ports = 389,636,3268,3269
