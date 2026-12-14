@@ -1079,15 +1079,15 @@ fork_container_image_scan_handler (task_t task,
  *                         2 continue if stopped else start from beginning.
  * @param[out]  report_id  The report ID.
  *
- * @return 0 success, 99 permission denied, -1 error.
+ * @return \ref run_task_return_t result.
  */
-int
+run_task_return_t
 run_container_image_task (task_t task, int from, char **report_id)
 {
   if (!feature_enabled (FEATURE_ID_CONTAINER_SCANNING))
     {
       g_warning ("%s: container scanning runtime flag is disabled", __func__);
-      return -1;
+      return RUN_TASK_FEATURE_DISABLED;
     }
   oci_image_target_t oci_image_target;
 
@@ -1104,11 +1104,11 @@ run_container_image_task (task_t task, int from, char **report_id)
         {
           g_warning ("%s: Failed to find OCI image target %s", __func__, uuid);
           g_free (uuid);
-          return -1;
+          return RUN_TASK_INTERNAL_ERROR;
         }
       g_free (uuid);
       if (found == 0)
-        return 99;
+        return RUN_TASK_PERMISSION_DENIED;
     }
 
   if (fork_container_image_scan_handler (task,
@@ -1117,9 +1117,9 @@ run_container_image_task (task_t task, int from, char **report_id)
                                          report_id))
     {
       g_warning ("Couldn't fork container image scan handler");
-      return -1;
+      return RUN_TASK_INTERNAL_ERROR;
     }
-  return 0;
+  return RUN_TASK_OK_REQUESTED;
 }
 
 /**
@@ -1127,15 +1127,15 @@ run_container_image_task (task_t task, int from, char **report_id)
  *
  * @param[in]   task  The task.
  *
- * @return 0 on success, else -1.
+ * @return \ref stop_task_return_t result.
  */
-int
+stop_task_return_t
 stop_container_image_task (task_t task)
 {
   if (!feature_enabled (FEATURE_ID_CONTAINER_SCANNING))
     {
       g_warning ("%s: container scanning runtime flag is disabled", __func__);
-      return -1;
+      return STOP_TASK_FEATURE_DISABLED;
     }
   int ret = 0;
   report_t scan_report;
@@ -1149,7 +1149,7 @@ stop_container_image_task (task_t task)
 
   scan_report = task_running_report (task);
   if (!scan_report)
-    return 0;
+    return STOP_TASK_OK_STOPPED;
 
   previous_task = current_scanner_task;
   previous_report = global_current_report;
@@ -1198,7 +1198,7 @@ end_stop_openvasd:
   current_scanner_task = previous_task;
   global_current_report = previous_report;
 
-  return ret;
+  return ret == 0 ? STOP_TASK_OK_STOPPED : STOP_TASK_INTERNAL_ERROR;
 }
 
 /**

@@ -322,13 +322,13 @@ Ensure (manage_runtime_flags,
   assert_that (strstr (buf->str, "modify_agent"), is_not_equal_to (NULL));
 
   g_string_free (buf, TRUE);
-  remove (path);
-  g_free (path);
 #else
   GString *buf = g_string_new (NULL);
   runtime_append_disabled_commands (buf);
   g_string_free (buf, TRUE);
 #endif
+  remove (path);
+  g_free (path);
 }
 
 Ensure (manage_runtime_flags,
@@ -354,13 +354,13 @@ Ensure (manage_runtime_flags,
     }
 
   g_string_free (buf, TRUE);
-  remove (path);
-  g_free (path);
 #else
   GString *buf = g_string_new (NULL);
   runtime_append_disabled_commands (buf);
   g_string_free (buf, TRUE);
 #endif
+  remove (path);
+  g_free (path);
 }
 
 Ensure (manage_runtime_flags,

@@ -29,7 +29,8 @@ static scanner_type_t deletion_scanner_type;
 static int remote_stops, remote_stop_code, saved_max_table_retries;
 static int remote_delete_result;
 static GArray *progress_updates;
-int __real_handle_openvasd_scan_end (task_t, int, gboolean);
+scan_lifecycle_result_t
+__real_handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 
 Describe (manage_scan_cluster_openvasd);
 BeforeEach (manage_scan_cluster_openvasd)
@@ -220,11 +221,12 @@ __wrap_delete_task (task_t task, int ultimate)
   return delete_result;
 }
 
-int
-__wrap_handle_openvasd_scan_end (task_t task, int rc, gboolean discovery_scan)
+scan_lifecycle_result_t
+__wrap_handle_openvasd_scan_end (task_t task, scan_lifecycle_result_t rc,
+                                 gboolean discovery_scan)
 {
   assert_that (task, is_equal_to (TEST_TASK));
-  assert_that (rc, is_equal_to (0));
+  assert_that (rc, is_equal_to (SCAN_LIFECYCLE_FINISHED));
   assert_that (discovery_scan, is_equal_to (discovery));
   assert_that (global_current_report, is_equal_to (TEST_REPORT));
   finalizer_calls++;
@@ -368,16 +370,16 @@ __wrap_get_max_active_scan_handlers (void)
 
 Ensure (manage_scan_cluster_openvasd, completed_scan_leaves_status_for_processing)
 {
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (0));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
   assert_that (task_status, is_equal_to (TASK_STATUS_RUNNING));
   assert_that (report_status, is_equal_to (TASK_STATUS_RUNNING));
   assert_that (progress, is_equal_to (0));
   assert_that (discovery, is_false);
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (0));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_FINISHED));
   assert_that (task_status, is_equal_to (TASK_STATUS_RUNNING));
   assert_that (report_status, is_equal_to (TASK_STATUS_RUNNING));
   assert_that (sleeps, is_equal_to (5));
@@ -394,16 +396,16 @@ Ensure (manage_scan_cluster_openvasd, completed_scan_leaves_status_for_processin
 Ensure (manage_scan_cluster_openvasd, queue_handover_keeps_progress)
 {
   queue_length = 4;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, TRUE, &discovery),
-               is_equal_to (0));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, TRUE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
   assert_that (discovery, is_false);
   for (int step = 1; step <= 4; step++)
     {
-      assert_that (
-        handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                           TEST_SCAN_ID, 1),
-        is_equal_to (step == 4 ? 0 : 2));
+      assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
+                                                      TEST_SCAN_ID, 1),
+                   is_equal_to (step == 4 ? SCAN_LIFECYCLE_FINISHED
+                                          : SCAN_LIFECYCLE_ACTIVE));
       assert_that (progress, is_equal_to (step * 25));
       assert_that (sleeps, is_equal_to (step + 1));
     }
@@ -415,9 +417,9 @@ Ensure (manage_scan_cluster_openvasd, queue_handover_keeps_progress)
 Ensure (manage_scan_cluster_openvasd, stop_during_start_prevents_handover)
 {
   change_at_sleep = 1;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (-2));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (progress_updates->len, is_equal_to (0));
@@ -428,12 +430,12 @@ Ensure (manage_scan_cluster_openvasd, stop_during_start_prevents_handover)
 Ensure (manage_scan_cluster_openvasd, stop_during_scan_keeps_partial_progress)
 {
   change_at_sleep = 3;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (0));
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (-2));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (progress, is_equal_to (25));
@@ -443,9 +445,9 @@ Ensure (manage_scan_cluster_openvasd, stop_during_scan_keeps_partial_progress)
 Ensure (manage_scan_cluster_openvasd, queued_stop_is_handled_before_sleep)
 {
   task_status = report_status = TASK_STATUS_STOP_REQUESTED;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 1),
-               is_equal_to (-2));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 1),
+    is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (sleeps, is_equal_to (0));
@@ -453,16 +455,16 @@ Ensure (manage_scan_cluster_openvasd, queued_stop_is_handled_before_sleep)
 
 Ensure (manage_scan_cluster_openvasd, stop_entry_point_requests_local_stop)
 {
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (0));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
   assert_that (stop_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT),
                is_equal_to (1));
   assert_that (task_status, is_equal_to (TASK_STATUS_STOP_REQUESTED));
   assert_that (report_status, is_equal_to (TASK_STATUS_STOP_REQUESTED));
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (-2));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (progress, is_equal_to (0));
@@ -475,9 +477,9 @@ Ensure (manage_scan_cluster_openvasd, deletion_during_start_is_completed)
 {
   change_at_sleep = 1;
   status_during_sleep = TASK_STATUS_DELETE_ULTIMATE_WAITING;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (-2));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_DELETED));
   assert_that (task_missing, is_equal_to (1));
   assert_that (report_missing, is_equal_to (1));
   assert_that (delete_calls, is_equal_to (1));
@@ -521,11 +523,11 @@ Ensure (manage_scan_cluster_openvasd, queue_and_fork_paths_complete_all_deletion
           else if (phase == 1)
             change_at_sleep = 1;
 
-          int rc = handle_scan_cluster_openvasd_scan_start (
+          scan_lifecycle_result_t rc = handle_scan_cluster_openvasd_scan_start (
             TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery);
           if (phase >= 2)
             {
-              assert_that (rc, is_equal_to (0));
+              assert_that (rc, is_equal_to (SCAN_LIFECYCLE_STARTED));
               if (phase == 2)
                 task_status = report_status = statuses[status];
               else
@@ -533,7 +535,7 @@ Ensure (manage_scan_cluster_openvasd, queue_and_fork_paths_complete_all_deletion
               rc = handle_scan_cluster_openvasd_scan (
                 TEST_TASK, TEST_REPORT, TEST_SCAN_ID, queued ? 1 : 0);
             }
-          assert_that (rc, is_equal_to (-2));
+          assert_that (rc, is_equal_to (SCAN_LIFECYCLE_DELETED));
           assert_that (delete_calls, is_equal_to (1));
           assert_that (remote_stops, is_equal_to (0));
           assert_that (deleted_ultimate, is_equal_to (status >= 2));
@@ -570,12 +572,12 @@ Ensure (manage_scan_cluster_openvasd, direct_handlers_quiesce_then_delete_withou
           {
             reset_deletion_case (statuses[status], types[type]);
             report_status = TASK_STATUS_STOP_REQUESTED;
-            int rc = starting
-                       ? handle_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                     0, queued, &discovery)
+            scan_lifecycle_result_t rc =
+              starting ? handle_openvasd_scan_start (
+                           TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery)
                        : handle_openvasd_scan (TEST_TASK, TEST_REPORT,
                                                TEST_SCAN_ID, queued ? 1 : 0);
-            assert_that (rc, is_equal_to (-2));
+            assert_that (rc, is_equal_to (SCAN_LIFECYCLE_DELETED));
             assert_that (remote_stops, is_equal_to (1));
             assert_that (delete_calls, is_equal_to (1));
             assert_that (deleted_ultimate, is_equal_to (status >= 2));
@@ -602,8 +604,9 @@ Ensure (manage_scan_cluster_openvasd, quiescing_failure_does_not_block_task_dele
         report_status = TASK_STATUS_STOP_REQUESTED;
         remote_stop_code = stop_failure ? -1 : 200;
         remote_delete_result = stop_failure ? 0 : -1;
-        assert_that (handle_pending_openvasd_task_deletion (TEST_TASK, TEST_REPORT),
-                     is_equal_to (-2));
+        assert_that (
+          handle_pending_openvasd_task_deletion (TEST_TASK, TEST_REPORT),
+          is_equal_to (SCAN_LIFECYCLE_DELETED));
         assert_that (remote_stops, is_equal_to (1));
         assert_that (delete_calls, is_equal_to (1));
         assert_that (deletion_commits, is_equal_to (1));
@@ -613,8 +616,9 @@ Ensure (manage_scan_cluster_openvasd, quiescing_failure_does_not_block_task_dele
         assert_that (hidden, is_equal_to (ultimate ? 0 : 2));
         assert_that (global_current_report, is_equal_to (0));
         assert_that (current_scanner_task, is_equal_to (0));
-        assert_that (__real_handle_openvasd_scan_end (TEST_TASK, -2, FALSE),
-                     is_equal_to (-2));
+        assert_that (__real_handle_openvasd_scan_end (
+                       TEST_TASK, SCAN_LIFECYCLE_DELETED, FALSE),
+                     is_equal_to (SCAN_LIFECYCLE_DELETED));
         assert_that (ends, is_equal_to (2));
       }
 }
@@ -624,9 +628,9 @@ Ensure (manage_scan_cluster_openvasd, absent_remote_scan_does_not_block_task_del
   reset_deletion_case (TASK_STATUS_DELETE_ULTIMATE_REQUESTED,
                        SCANNER_TYPE_OPENVASD);
   remote_stop_code = 404;
-  assert_that (handle_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                          0, FALSE, &discovery),
-               is_equal_to (-2));
+  assert_that (handle_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID, 0,
+                                           FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_DELETED));
   assert_that (remote_stops, is_equal_to (1));
   assert_that (delete_calls, is_equal_to (1));
   assert_that (task_missing, is_equal_to (1));
@@ -639,9 +643,9 @@ Ensure (manage_scan_cluster_openvasd, failed_deletion_preserves_pending_request)
   task_status = TASK_STATUS_DELETE_ULTIMATE_REQUESTED;
   report_status = TASK_STATUS_STOP_REQUESTED;
   delete_result = -1;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                TEST_SCAN_ID, 0),
-               is_equal_to (-3));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_DELETION_FAILED));
   assert_that (delete_calls, is_equal_to (1));
   assert_that (deletion_rollbacks, is_equal_to (1));
   assert_that (deletion_commits, is_equal_to (0));
@@ -657,9 +661,9 @@ Ensure (manage_scan_cluster_openvasd, deletion_lock_failure_does_not_change_scan
   task_status = TASK_STATUS_DELETE_REQUESTED;
   report_status = TASK_STATUS_STOP_REQUESTED;
   lock_result = 0;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                TEST_SCAN_ID, 1),
-               is_equal_to (-3));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 1),
+    is_equal_to (SCAN_LIFECYCLE_DELETION_FAILED));
   assert_that (lock_calls, is_equal_to (2));
   assert_that (deletion_locks->len, is_equal_to (0));
   assert_that (delete_calls, is_equal_to (0));
@@ -673,9 +677,9 @@ Ensure (manage_scan_cluster_openvasd, deletion_rejects_another_tasks_report)
 {
   task_status = TASK_STATUS_DELETE_REQUESTED;
   wrong_report_task = TRUE;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                TEST_SCAN_ID, 0),
-               is_equal_to (-3));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_DELETION_FAILED));
   assert_that (delete_calls, is_equal_to (0));
   assert_that (deletion_begins, is_equal_to (0));
   assert_that (deletion_rollbacks, is_equal_to (0));
@@ -687,9 +691,9 @@ Ensure (manage_scan_cluster_openvasd, deletion_completes_when_report_is_missing)
 {
   task_status = TASK_STATUS_DELETE_ULTIMATE_REQUESTED;
   report_missing = 1;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                TEST_SCAN_ID, 0),
-               is_equal_to (-2));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_DELETED));
   assert_that (delete_calls, is_equal_to (1));
   assert_that (deleted_ultimate, is_true);
   assert_that (task_missing, is_equal_to (1));
@@ -699,19 +703,19 @@ Ensure (manage_scan_cluster_openvasd, deletion_completes_when_report_is_missing)
 Ensure (manage_scan_cluster_openvasd, missing_or_replaced_report_is_not_updated)
 {
   report_missing = 1;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (-3));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
   report_missing = 0;
   task_missing = 1;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (-3));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
   task_missing = 0;
   running_report = TEST_REPORT + 1;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (-3));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
   assert_that (progress_updates->len, is_equal_to (0));
   assert_that (sleeps, is_equal_to (0));
 }
@@ -719,13 +723,16 @@ Ensure (manage_scan_cluster_openvasd, missing_or_replaced_report_is_not_updated)
 Ensure (manage_scan_cluster_openvasd, terminal_status_is_preserved)
 {
   task_status = report_status = TASK_STATUS_DONE;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (0));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_FINISHED));
   task_status = report_status = TASK_STATUS_STOPPED;
-  assert_that (handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT,
-                                                  TEST_SCAN_ID, 0),
-               is_equal_to (-2));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_STOPPED));
   assert_that (progress_updates->len, is_equal_to (0));
   assert_that (sleeps, is_equal_to (0));
 }
@@ -733,9 +740,9 @@ Ensure (manage_scan_cluster_openvasd, terminal_status_is_preserved)
 Ensure (manage_scan_cluster_openvasd, sleep_error_interrupts_active_scan)
 {
   sleep_error = -1;
-  assert_that (handle_scan_cluster_openvasd_scan_start (TEST_TASK, 77, TEST_SCAN_ID,
-                                                        0, FALSE, &discovery),
-               is_equal_to (-3));
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_INTERRUPTED));
   assert_that (task_status, is_equal_to (TASK_STATUS_INTERRUPTED));
   assert_that (report_status, is_equal_to (TASK_STATUS_INTERRUPTED));
   assert_that (progress_updates->len, is_equal_to (0));
@@ -748,8 +755,9 @@ Ensure (manage_scan_cluster_openvasd, successful_end_uses_openvasd_processing)
       discovery = flag;
       global_current_report = TEST_REPORT;
       current_scanner_task = TEST_TASK;
-      assert_that (handle_scan_cluster_openvasd_scan_end (TEST_TASK, 0, discovery),
-                   is_equal_to (0));
+      assert_that (handle_scan_cluster_openvasd_scan_end (
+                     TEST_TASK, SCAN_LIFECYCLE_FINISHED, discovery),
+                   is_equal_to (SCAN_LIFECYCLE_FINISHED));
       assert_that (finalizer_calls, is_equal_to (flag + 1));
       assert_that (global_current_report, is_equal_to (0));
       assert_that (current_scanner_task, is_equal_to (0));
@@ -763,7 +771,12 @@ Ensure (manage_scan_cluster_openvasd, unsuccessful_end_preserves_outcome_and_cod
     TASK_STATUS_DELETE_REQUESTED, TASK_STATUS_DELETE_WAITING,
     TASK_STATUS_DELETE_ULTIMATE_REQUESTED, TASK_STATUS_DELETE_ULTIMATE_WAITING,
   };
-  const int outcomes[] = {-1, -2, -3, -4};
+  const scan_lifecycle_result_t outcomes[] = {
+    SCAN_LIFECYCLE_POLL_FAILED,     SCAN_LIFECYCLE_STOPPED,
+    SCAN_LIFECYCLE_DELETED,         SCAN_LIFECYCLE_INTERRUPTED,
+    SCAN_LIFECYCLE_LOCAL_STOP,      SCAN_LIFECYCLE_DELETION_FAILED,
+    SCAN_LIFECYCLE_INVALID_CONTEXT,
+  };
   for (size_t status = 0; status < G_N_ELEMENTS (statuses); status++)
     for (size_t outcome = 0; outcome < G_N_ELEMENTS (outcomes); outcome++)
       {

@@ -14,6 +14,12 @@ static GPtrArray *scanner_writes;
 static int scanner_permission, scanner_begins, scanner_rollbacks;
 static gboolean check_read_permissions, lookup_error;
 static const char *missing_resource_type;
+static gboolean mock_task_deletion, deletion_in_trash;
+static int deletion_commits, deletion_lock_calls, deletion_stop_calls;
+static int deletion_lock_result, deletion_hidden, deletion_reports_result;
+static int deletion_report_calls, deletion_side_effects, saved_lock_retries;
+static task_status_t deletion_written_status;
+static stop_task_return_t deletion_stop_result;
 
 Describe (manage_sql);
 BeforeEach (manage_sql)
@@ -25,10 +31,20 @@ BeforeEach (manage_sql)
   scanner_begins = scanner_rollbacks = 0;
   check_read_permissions = lookup_error = FALSE;
   missing_resource_type = NULL;
+  mock_task_deletion = deletion_in_trash = FALSE;
+  deletion_commits = deletion_lock_calls = deletion_stop_calls = 0;
+  deletion_hidden = deletion_reports_result = deletion_report_calls = 0;
+  deletion_side_effects = 0;
+  deletion_written_status = TASK_STATUS_NEW;
+  deletion_lock_result = 1;
+  deletion_stop_result = STOP_TASK_OK_STOPPED;
+  saved_lock_retries = get_max_table_lock_retries ();
+  set_max_table_lock_retries (1);
   current_credentials.uuid = g_strdup ("test-user");
 }
 AfterEach (manage_sql)
 {
+  set_max_table_lock_retries (saved_lock_retries);
   g_ptr_array_free (scanner_writes, TRUE);
   g_clear_pointer (&current_credentials.uuid, g_free);
 }
@@ -69,7 +85,13 @@ __wrap_sql_int (const char *format, ...)
   statement = g_strdup_vprintf (format, args);
   va_end (args);
 
-  if (g_str_has_prefix (statement,
+  if (mock_task_deletion)
+    {
+      assert_that (statement, contains_string ("SELECT hidden"));
+      result = strstr (statement, "hidden = 2")
+                 ? deletion_hidden == 2 : deletion_hidden;
+    }
+  else if (g_str_has_prefix (statement,
                         "SELECT count(*) FROM scanners WHERE uuid = "))
     result = strstr (statement, SCANNER_UUID_SCAN_CLUSTER_OPENVASD)
                ? cluster_scanner_exists
@@ -97,6 +119,12 @@ __wrap_sql (const char *format, ...)
   statement = g_strdup_vprintf (format, args);
   va_end (args);
   g_ptr_array_add (scanner_writes, statement);
+  if (mock_task_deletion)
+    {
+      unsigned int status;
+      if (sscanf (statement, "UPDATE tasks SET run_status = %u", &status) == 1)
+        deletion_written_status = status;
+    }
   if (g_str_has_prefix (statement, "INSERT INTO scanners")
       && strstr (statement, SCANNER_UUID_SCAN_CLUSTER_OPENVASD))
     cluster_scanner_exists = TRUE;
@@ -105,6 +133,8 @@ __wrap_sql (const char *format, ...)
 char *
 __wrap_sql_string (const char *format, ...)
 {
+  if (mock_task_deletion)
+    return g_strdup ("request-task");
   assert_that (format,
                contains_string ("SELECT type FROM scanners WHERE id ="));
   return g_strdup_printf ("%d", stored_scanner_type);
@@ -113,6 +143,12 @@ __wrap_sql_string (const char *format, ...)
 int
 __wrap_sql_int64 (long long int *resource, const char *format, ...)
 {
+  if (mock_task_deletion)
+    {
+      assert_that (format, contains_string ("AND hidden = 2"));
+      *resource = deletion_in_trash ? 42 : 0;
+      return 0;
+    }
   assert_that (strstr (format, "SELECT config FROM tasks")
                  || strstr (format, "SELECT scanner FROM tasks"),
                is_true);
@@ -126,7 +162,7 @@ __wrap_find_resource_no_acl (const char *type, const char *uuid,
 {
   (void) type;
   (void) uuid;
-  *resource = 1;
+  *resource = mock_task_deletion ? 42 : 1;
   return FALSE;
 }
 
@@ -148,6 +184,245 @@ __wrap_find_resource_with_permission (const char *type, const char *uuid,
       return FALSE;
     }
   return __wrap_find_resource_no_acl (type, uuid, resource);
+}
+
+void __real_sql_commit (void);
+int __real_sql_table_lock_wait (const char *, int);
+stop_task_return_t __real_stop_task_internal (task_t);
+int __real_acl_user_owns_uuid (const char *, const char *, int);
+int __real_delete_reports (task_t);
+void __real_event (event_t, void *, resource_t, resource_t);
+
+void
+__wrap_sql_commit (void)
+{
+  if (!mock_task_deletion)
+    {
+      __real_sql_commit ();
+      return;
+    }
+  deletion_commits++;
+}
+
+int
+__wrap_sql_table_lock_wait (const char *table, int timeout)
+{
+  if (!mock_task_deletion)
+    return __real_sql_table_lock_wait (table, timeout);
+  assert_that (table, is_equal_to_string ("reports"));
+  assert_that (timeout, is_equal_to (LOCK_TIMEOUT));
+  deletion_lock_calls++;
+  return deletion_lock_result;
+}
+
+stop_task_return_t
+__wrap_stop_task_internal (task_t task)
+{
+  if (!mock_task_deletion)
+    return __real_stop_task_internal (task);
+  assert_that (task, is_equal_to (42));
+  deletion_stop_calls++;
+  return deletion_stop_result;
+}
+
+int
+__wrap_acl_user_owns_uuid (const char *type, const char *uuid, int trash)
+{
+  if (!mock_task_deletion)
+    return __real_acl_user_owns_uuid (type, uuid, trash);
+  assert_that (type, is_equal_to_string ("task"));
+  assert_that (trash, is_equal_to (1));
+  return deletion_in_trash;
+}
+
+int
+__wrap_delete_reports (task_t task)
+{
+  if (!mock_task_deletion)
+    return __real_delete_reports (task);
+  assert_that (task, is_equal_to (42));
+  deletion_report_calls++;
+  return deletion_reports_result;
+}
+
+void
+__wrap_event (event_t type, void *data, resource_t resource, resource_t report)
+{
+  if (!mock_task_deletion)
+    __real_event (type, data, resource, report);
+}
+
+Ensure (manage_sql, deletion_request_checks_and_private_busy_codes)
+{
+  mock_task_deletion = TRUE;
+  scanner_permission = 0;
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_PERMISSION_DENIED));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (deletion_stop_calls, is_equal_to (0));
+
+  scanner_permission = 1;
+  lookup_error = TRUE;
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_INTERNAL_ERROR));
+  lookup_error = FALSE;
+  missing_resource_type = "task";
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_NOT_FOUND));
+  missing_resource_type = NULL;
+
+  deletion_lock_result = 0;
+  int before = scanner_rollbacks;
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_REPORTS_BUSY));
+  assert_that (scanner_rollbacks, is_equal_to (before + 1));
+  assert_that (deletion_report_calls, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+
+  task_t task = 42;
+  /* CREATE_TASK cleanup keeps its legacy busy 3; public busy is 4. */
+  assert_that (request_delete_task (&task), is_equal_to (3));
+  assert_that (deletion_commits, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, pending_deletion_and_private_hidden_are_distinct)
+{
+  mock_task_deletion = TRUE;
+  task_t task = 42;
+  deletion_hidden = 1;
+  assert_that (delete_task_lock (task, 1), is_equal_to (1));
+  assert_that (deletion_commits, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+
+  deletion_hidden = 0;
+  deletion_stop_result = STOP_TASK_OK_STOP_REQUESTED;
+  for (int ultimate = 0; ultimate <= 1; ultimate++)
+    {
+      g_ptr_array_set_size (scanner_writes, 0);
+      assert_that (request_delete_task_uuid ("request-task", ultimate),
+                   is_equal_to (DELETE_TASK_OK_REQUESTED));
+      assert_that (deletion_written_status,
+                   is_equal_to (ultimate ? TASK_STATUS_DELETE_ULTIMATE_REQUESTED
+                                         : TASK_STATUS_DELETE_REQUESTED));
+      assert_that (scanner_writes->len, is_equal_to (1));
+    }
+  assert_that (deletion_commits, is_equal_to (2));
+  assert_that (deletion_report_calls, is_equal_to (0));
+}
+
+Ensure (manage_sql, synchronous_deletion_preserves_trash_and_ultimate_paths)
+{
+  mock_task_deletion = TRUE;
+  assert_that (request_delete_task_uuid ("request-task", 0),
+               is_equal_to (DELETE_TASK_OK_DELETED));
+  assert_that (deletion_lock_calls, is_equal_to (0));
+  assert_that (deletion_side_effects > 0, is_true);
+  assert_that ((char *) g_ptr_array_index (scanner_writes,
+                                          scanner_writes->len - 1),
+               contains_string ("UPDATE tasks SET hidden = 2"));
+
+  g_ptr_array_set_size (scanner_writes, 0);
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_OK_DELETED));
+  assert_that (deletion_lock_calls, is_equal_to (1));
+  assert_that (deletion_report_calls, is_equal_to (1));
+  assert_that ((char *) g_ptr_array_index (scanner_writes,
+                                          scanner_writes->len - 1),
+               contains_string ("DELETE FROM tasks"));
+  assert_that (deletion_commits, is_equal_to (2));
+
+  int before = scanner_rollbacks;
+  deletion_reports_result = 1;
+  g_ptr_array_set_size (scanner_writes, 0);
+  assert_that (request_delete_task_uuid ("request-task", 1),
+               is_equal_to (DELETE_TASK_INTERNAL_ERROR));
+  assert_that (scanner_rollbacks, is_equal_to (before + 1));
+  assert_that (deletion_commits, is_equal_to (2));
+  assert_that (scanner_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, already_trashed_request_preserves_existing_behavior)
+{
+  mock_task_deletion = TRUE;
+  missing_resource_type = "task";
+  deletion_in_trash = TRUE;
+  assert_that (request_delete_task_uuid ("request-task", 0),
+               is_equal_to (DELETE_TASK_OK_DELETED));
+  assert_that (deletion_stop_calls, is_equal_to (0));
+  assert_that (deletion_report_calls, is_equal_to (0));
+  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (deletion_commits, is_equal_to (1));
+}
+
+void __real_permissions_set_locations (const char *type, resource_t old, resource_t new, int location);
+void
+__wrap_permissions_set_locations (const char *type, resource_t old, resource_t new, int location)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_permissions_set_locations (type, old, new, location);
+}
+
+void __real_tags_set_locations (const char *type, resource_t old, resource_t new, int location);
+void
+__wrap_tags_set_locations (const char *type, resource_t old, resource_t new, int location)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_tags_set_locations (type, old, new, location);
+}
+
+void __real_permissions_set_orphans (const char *type, resource_t resource, int location);
+void
+__wrap_permissions_set_orphans (const char *type, resource_t resource, int location)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_permissions_set_orphans (type, resource, location);
+}
+
+void __real_tags_remove_resource (const char *type, resource_t resource, int location);
+void
+__wrap_tags_remove_resource (const char *type, resource_t resource, int location)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_tags_remove_resource (type, resource, location);
+}
+
+void __real_tickets_trash_task (task_t task);
+void
+__wrap_tickets_trash_task (task_t task)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_tickets_trash_task (task);
+}
+
+void __real_tickets_remove_task (task_t task);
+void
+__wrap_tickets_remove_task (task_t task)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_tickets_remove_task (task);
+}
+
+void __real_delete_permissions_cache_for_resource (const char *type, resource_t resource);
+void
+__wrap_delete_permissions_cache_for_resource (const char *type, resource_t resource)
+{
+  if (mock_task_deletion)
+    deletion_side_effects++;
+  else
+    __real_delete_permissions_cache_for_resource (type, resource);
 }
 
 Ensure (manage_sql, scan_cluster_task_accepts_an_openvas_config)
@@ -473,6 +748,15 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage_sql,
+                         deletion_request_checks_and_private_busy_codes);
+  add_test_with_context (suite, manage_sql,
+                         pending_deletion_and_private_hidden_are_distinct);
+  add_test_with_context (suite, manage_sql,
+                         synchronous_deletion_preserves_trash_and_ultimate_paths);
+  add_test_with_context (suite, manage_sql,
+                         already_trashed_request_preserves_existing_behavior);
 
   add_test_with_context (suite, manage_sql,
                          scan_cluster_task_accepts_an_openvas_config);

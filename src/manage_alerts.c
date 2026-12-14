@@ -448,7 +448,7 @@ manage_test_alert (const char *alert_id, gchar **script_message)
   if (clean[strlen (clean) - 1] == '\n')
     clean[strlen (clean) - 1] = '\0';
   set_task_start_time_ctime (task, g_strdup (clean));
-  set_scan_start_time_ctime (report, g_strdup (clean));
+  set_scan_start_time_ctime (report, clean);
   set_scan_host_start_time_ctime (report, "127.0.0.1", clean);
 
   insert_report_host_detail (report,

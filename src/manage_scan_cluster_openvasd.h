@@ -12,17 +12,21 @@
 #define _GVMD_MANAGE_SCAN_CLUSTER_OPENVASD_H
 
 #if ENABLE_SCAN_CLUSTER
-#include "manage_resources_types.h"
+#include "manage.h"
 
 #include <glib.h>
 #include <time.h>
 
-int handle_scan_cluster_openvasd_scan_start (task_t, target_t, const char *,
-                                            int, gboolean, gboolean *);
+scan_lifecycle_result_t
+handle_scan_cluster_openvasd_scan_start (task_t, target_t, const char *, int,
+                                         gboolean, gboolean *);
 
-int handle_scan_cluster_openvasd_scan (task_t, report_t, const char *, time_t);
+scan_lifecycle_result_t
+handle_scan_cluster_openvasd_scan (task_t, report_t, const char *, time_t);
 
-int handle_scan_cluster_openvasd_scan_end (task_t, int, gboolean);
+scan_lifecycle_result_t
+handle_scan_cluster_openvasd_scan_end (task_t, scan_lifecycle_result_t,
+                                         gboolean);
 
 int quiesce_scan_cluster_openvasd_scan (task_t, report_t);
 

@@ -426,7 +426,7 @@ trigger_with_presets (alert_t alert, task_t task, report_t report,
   results_filter = setting_filter ("Results");
   if (results_filter && strlen (results_filter))
     {
-      get.filt_id = results_filter;
+      get.filt_id = g_strdup (results_filter);
       get.filter = filter_term (results_filter);
     }
   else
@@ -440,6 +440,7 @@ trigger_with_presets (alert_t alert, task_t task, report_t report,
   ret = trigger (alert, task, report, event, event_data, method, condition,
                  &get, 1, 1, script_message);
   free (results_filter);
+  g_free (get.filt_id);
   g_free (get.filter);
   return ret;
 }

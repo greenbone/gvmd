@@ -47,16 +47,16 @@ finish_scan_cluster_openvasd_scan (task_t task, report_t report,
  * @param[in]  task    Task to check.
  * @param[in]  report  Report associated with the scan.
  *
- * @return 0 if active, 1 if already done, -2 if stopped or deleted,
- *         -3 if inactive or on error.
+ * @return \ref scan_lifecycle_result_t decision; SCAN_LIFECYCLE_CONTINUE
+ *         allows the current operation to proceed.
  */
-static int
+static scan_lifecycle_result_t
 scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
 {
   /* TODO: Protect these existence/status reads and subsequent writes with the
    * shared lifecycle locks; deletion can still race separate accessor calls. */
   if (!resource_with_id_exists ("task", task))
-    return -3;
+    return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
   task_status_t task_status = task_run_status (task), report_status;
 
@@ -64,20 +64,20 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
     return handle_pending_openvasd_task_deletion (task, report);
 
   if (!resource_with_id_exists ("report", report))
-    return -3;
+    return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
   if (report_scan_run_status (report, &report_status))
-    return -3;
+    return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
   if (report_status == TASK_STATUS_STOPPED)
-    return -2;
+    return SCAN_LIFECYCLE_STOPPED;
   if (task_status_stopping (task_status) || task_status_stopping (report_status))
     {
       finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_STOPPED);
-      return -2;
+      return SCAN_LIFECYCLE_STOPPED;
     }
   if (task_status == TASK_STATUS_DONE && report_status == TASK_STATUS_DONE)
-    return 1;
+    return SCAN_LIFECYCLE_ALREADY_DONE;
 
   if ((task_status != TASK_STATUS_REQUESTED
        && task_status != TASK_STATUS_RUNNING
@@ -86,9 +86,9 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
           && report_status != TASK_STATUS_RUNNING
           && report_status != TASK_STATUS_QUEUED)
       || task_running_report (task) != report)
-    return -3;
+    return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
-  return 0;
+  return SCAN_LIFECYCLE_CONTINUE;
 }
 
 /**
@@ -97,26 +97,27 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
  * @param[in]  task    Task to check before and after the wait.
  * @param[in]  report  Report associated with the scan.
  *
- * @return 0 if active, 1 if already done, -2 if stopped or deleted,
- *         -3 if inactive or on error.
+ * @return \ref scan_lifecycle_result_t decision; SCAN_LIFECYCLE_CONTINUE
+ *         allows the current operation to proceed.
  */
-static int
+static scan_lifecycle_result_t
 wait_scan_cluster_openvasd_dummy_step (task_t task, report_t report)
 {
-  int rc = scan_cluster_openvasd_scan_lifecycle (task, report);
-  if (rc)
+  scan_lifecycle_result_t rc =
+    scan_cluster_openvasd_scan_lifecycle (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
     return rc;
 
   int sleep_rc = gvm_sleep (DUMMY_SCAN_DELAY);
   rc = scan_cluster_openvasd_scan_lifecycle (task, report);
-  if (rc)
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
     return rc;
   if (sleep_rc)
     {
       finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_INTERRUPTED);
-      return -3;
+      return SCAN_LIFECYCLE_INTERRUPTED;
     }
-  return 0;
+  return SCAN_LIFECYCLE_CONTINUE;
 }
 
 /**
@@ -131,14 +132,14 @@ wait_scan_cluster_openvasd_dummy_step (task_t task, report_t report)
  * @param[in]   wait_until_active  Whether to wait until the scan is active.
  * @param[out]  discovery_out      Discovery flag for the scan config.
  *
- * @return 0 if started, -2 if stopped or deleted,
- *         -3 if inactive or on error.
+ * @return \ref scan_lifecycle_result_t start outcome. An already Done scan
+ *         returns SCAN_LIFECYCLE_INVALID_CONTEXT.
  */
-int
+scan_lifecycle_result_t
 handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
-                                        const char *scan_id, int from,
-                                        gboolean wait_until_active,
-                                        gboolean *discovery_out)
+                                         const char *scan_id, int from,
+                                         gboolean wait_until_active,
+                                         gboolean *discovery_out)
 {
   /* Dummy start: wait five seconds instead of creating an instance and
    * submitting the scan to openvasd. It always becomes active before returning
@@ -149,9 +150,11 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
   (void) wait_until_active;
   *discovery_out = FALSE;
   report_t report = global_current_report;
-  int rc = wait_scan_cluster_openvasd_dummy_step (task, report);
-  if (rc)
-    return rc == 1 ? -3 : rc;
+  scan_lifecycle_result_t rc =
+    wait_scan_cluster_openvasd_dummy_step (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
+    return rc == SCAN_LIFECYCLE_ALREADY_DONE ? SCAN_LIFECYCLE_INVALID_CONTEXT
+                                             : rc;
 
   /* TODO: Make lifecycle checks and updates atomic with the shared lifecycle
    * locking in the acceptance step; a stop can still race these writes. */
@@ -162,7 +165,7 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
   set_scan_start_time_epoch (report, now);
   set_task_run_status (task, TASK_STATUS_RUNNING);
   set_report_scan_run_status (report, TASK_STATUS_RUNNING);
-  return 0;
+  return SCAN_LIFECYCLE_STARTED;
 }
 
 /**
@@ -174,11 +177,10 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
  * @param[in]  yield_time  Time after which to yield if the queue has more scans
  *                        than the maximum active count, or 0 to run to the end.
  *
- * @return 0 if finished and ready for report processing,
- *         2 if yielded while running, -2 if stopped or deleted,
- *         -3 if inactive or on error.
+ * @return \ref scan_lifecycle_result_t polling outcome. An already Done scan
+ *         returns SCAN_LIFECYCLE_FINISHED for report processing.
  */
-int
+scan_lifecycle_result_t
 handle_scan_cluster_openvasd_scan (task_t task, report_t report,
                                    const char *scan_id, time_t yield_time)
 {
@@ -187,9 +189,10 @@ handle_scan_cluster_openvasd_scan (task_t task, report_t report,
   (void) scan_id;
   for (;;)
     {
-      int rc = wait_scan_cluster_openvasd_dummy_step (task, report);
-      if (rc)
-        return rc == 1 ? 0 : rc;
+      scan_lifecycle_result_t rc =
+        wait_scan_cluster_openvasd_dummy_step (task, report);
+      if (rc != SCAN_LIFECYCLE_CONTINUE)
+        return rc == SCAN_LIFECYCLE_ALREADY_DONE ? SCAN_LIFECYCLE_FINISHED : rc;
 
       /* TODO: Apply the same atomic lifecycle protection as scan start. */
       int progress = report_progress (report);
@@ -203,11 +206,11 @@ handle_scan_cluster_openvasd_scan (task_t task, report_t report,
           time_t now = time (NULL);
           set_task_end_time_epoch (task, now);
           set_scan_end_time_epoch (report, now);
-          return 0;
+          return SCAN_LIFECYCLE_FINISHED;
         }
       if (yield_time && time (NULL) >= yield_time
           && scan_queue_length () > get_max_active_scan_handlers ())
-        return 2;
+        return SCAN_LIFECYCLE_ACTIVE;
     }
 }
 
@@ -218,13 +221,13 @@ handle_scan_cluster_openvasd_scan (task_t task, report_t report,
  * @param[in]  handle_progress_rc  Return code from scan handling.
  * @param[in]  discovery           Discovery flag for the scan config.
  *
- * @return The scan handling return code.
+ * @return \ref scan_lifecycle_result_t finalization outcome.
  */
-int
-handle_scan_cluster_openvasd_scan_end (task_t task, int handle_progress_rc,
-                                       gboolean discovery)
+scan_lifecycle_result_t
+handle_scan_cluster_openvasd_scan_end (
+  task_t task, scan_lifecycle_result_t handle_progress_rc, gboolean discovery)
 {
-  if (handle_progress_rc == 0)
+  if (handle_progress_rc == SCAN_LIFECYCLE_FINISHED)
     return handle_openvasd_scan_end (task, handle_progress_rc, discovery);
 
   /* Dummy lifecycle handling already records stop/error outcomes and preserves

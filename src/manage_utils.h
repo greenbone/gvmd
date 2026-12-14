@@ -83,6 +83,9 @@ gchar *
 clean_hosts_string (const char *);
 
 gchar *
+combine_excluded_hosts (const char *, const char *);
+
+gchar *
 clean_hosts (const char *, int *);
 
 gchar *
