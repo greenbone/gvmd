@@ -14,7 +14,7 @@ Prerequisites:
 * glib-2.0 >= 2.42
 * gnutls >= 3.2.15
 * gpgme
-* [gvm-libs](https://github.com/greenbone/gvm-libs/) >= 23.21.0
+* [gvm-libs](https://github.com/greenbone/gvm-libs/) >= 23.22.0
 * [gvm-auth-lib](https://github.com/greenbone/gvm-auth-lib/) >= 0.5 
 * libical >= 3.0.11
 * libbsd

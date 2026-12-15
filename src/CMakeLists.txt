@@ -84,12 +84,8 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
-  # TODO: Raise these provisional minimum versions to the first gvm-libs release
-  # providing node-manager timeout options and gvm_http_request_unix_with_timeouts.
-  pkg_check_modules(
-    LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.21
-  )
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.21)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -853,7 +849,11 @@ set(
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 if(ENABLE_SCAN_CLUSTER)
-  add_unit_test(manage-sql-scan-cluster "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+  add_unit_test(
+    manage-sql-scan-cluster
+    "${ALL_OBJECTS}"
+    "${ALL_MANAGE_SQL_SRC}"
+  )
   target_link_options(
     manage-sql-scan-cluster-test
     PRIVATE "-Wl,--wrap=sql_int64_ps" "-Wl,--wrap=sql_error_ps"
