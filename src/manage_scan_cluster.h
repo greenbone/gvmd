@@ -83,28 +83,6 @@ typedef enum
  */
 typedef gboolean (*scan_cluster_request_check_t) (gpointer);
 
-/* Node-manager requests use configured credentials and process-local retries.
- * The caller must inspect and free the returned response on every result;
- * COMPLETE can contain a failed API response. Only readiness waiting imposes
- * an overall deadline in addition to the configured per-request limits.
- */
-scan_cluster_request_result_t
-scan_cluster_node_manager_create_instance (const char *,
-                                           scan_cluster_request_check_t,
-                                           gpointer,
-                                           gvm_scan_node_manager_response_t **);
-
-scan_cluster_request_result_t
-scan_cluster_node_manager_get_instance (const char *,
-                                        scan_cluster_request_check_t, gpointer,
-                                        gvm_scan_node_manager_response_t **);
-
-scan_cluster_request_result_t
-scan_cluster_node_manager_cancel_instance (const char *,
-                                           scan_cluster_request_check_t,
-                                           gpointer,
-                                           gvm_scan_node_manager_response_t **);
-
 /**
  * @brief Instance readiness outcomes, independent of scan/report status.
  */
@@ -119,9 +97,48 @@ typedef enum
   SCAN_CLUSTER_READINESS_TIMED_OUT =
     3,                               /**< Overall readiness deadline expired. */
   SCAN_CLUSTER_READINESS_FAILED = 4, /**< API failure or non-startable state. */
+  SCAN_CLUSTER_READINESS_PENDING =
+    5, /**< Creation succeeded; readiness wait needed. */
   SCAN_CLUSTER_READINESS_ERROR =
     -1, /**< Invalid input/response or local failure. */
 } scan_cluster_readiness_result_t;
+
+/**
+ * @brief Remote cancellation outcomes, independent of scan/report status.
+ */
+typedef enum
+{
+  SCAN_CLUSTER_CANCEL_ACCEPTED =
+    0, /**< A complete successful HTTP response was received. */
+  SCAN_CLUSTER_CANCEL_ABORTED =
+    1, /**< Lifecycle check stopped work without known acceptance. */
+  SCAN_CLUSTER_CANCEL_FAILED =
+    2, /**< Final request failure; no later retry by this helper. */
+  SCAN_CLUSTER_CANCEL_ERROR =
+    -1, /**< Invalid input or local setup/wait failure. */
+} scan_cluster_cancel_result_t;
+
+/* Node-manager requests use configured credentials and process-local retries.
+ * The caller must inspect and free the returned response on every result;
+ * COMPLETE can contain a failed API response. Only readiness waiting imposes
+ * an overall deadline in addition to the configured per-request limits.
+ */
+scan_cluster_readiness_result_t
+scan_cluster_node_manager_create_instance (const char *,
+                                           scan_cluster_request_check_t,
+                                           gpointer,
+                                           gvm_scan_node_manager_response_t **);
+
+scan_cluster_request_result_t
+scan_cluster_node_manager_get_instance (const char *,
+                                        scan_cluster_request_check_t, gpointer,
+                                        gvm_scan_node_manager_response_t **);
+
+scan_cluster_cancel_result_t
+scan_cluster_node_manager_cancel_instance (const char *,
+                                           scan_cluster_request_check_t,
+                                           gpointer,
+                                           gvm_scan_node_manager_response_t **);
 
 scan_cluster_readiness_result_t
 scan_cluster_node_manager_wait_for_readiness (
