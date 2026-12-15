@@ -15,6 +15,9 @@ static gvm_scan_node_manager_error_t request_error;
 static int http_status;
 static GArray *request_limits, *connect_limits;
 static int connector_token;
+static const char *expected_creation_key;
+static int create_requests, get_requests, cancel_requests, success_http_status;
+#define CREATION_KEY "22222222-2222-4222-8222-222222222222"
 #define READINESS_INSTANCE_ID "33333333-3333-4333-8333-333333333333"
 static const char *expected_instance_id, *readiness_response_id, *readiness_url;
 static gboolean readiness_responses;
@@ -39,6 +42,9 @@ BeforeEach (manage_scan_cluster_request)
   attempt_us = 0;
   attempts = failures = sleeps = connector_frees = server_delay = 0;
   expected_instance_id = "stable-id";
+  expected_creation_key = "stable-id";
+  create_requests = get_requests = cancel_requests = 0;
+  success_http_status = 200;
   readiness_responses = FALSE;
   readiness_response_id = READINESS_INSTANCE_ID;
   readiness_url = "https://scanner.test/gateway///";
@@ -154,7 +160,10 @@ perform (void)
     gvm_scan_node_manager_response_new ();
   response->error =
     attempts <= failures ? request_error : GVM_SCAN_NODE_MANAGER_OK;
-  response->http_status = attempts <= failures ? http_status : 200;
+  response->http_status =
+    attempts <= failures ? http_status : success_http_status;
+  if (attempts <= failures)
+    response->error_message = g_strdup ("node-manager diagnostic");
   response->retry_after = server_delay;
   if (partial_response || abort_after_request)
     {
@@ -189,7 +198,8 @@ __wrap_gvm_scan_node_manager_create_instance (
   assert_that (type,
                is_equal_to (GVM_SCAN_CLUSTER_INSTANCE_TYPE_INFRASTRUCTURE));
   assert_that (cert, is_equal_to_string ("scanner-cert"));
-  assert_that (key, is_equal_to_string ("stable-id"));
+  assert_that (key, is_equal_to_string (expected_creation_key));
+  create_requests++;
   return perform ();
 }
 gvm_scan_node_manager_response_t *
@@ -198,6 +208,7 @@ __wrap_gvm_scan_node_manager_get_instance (
 {
   (void) connector;
   assert_that (id, is_equal_to_string (expected_instance_id));
+  get_requests++;
   return perform ();
 }
 gvm_scan_node_manager_response_t *
@@ -206,6 +217,7 @@ __wrap_gvm_scan_node_manager_cancel_instance (
 {
   (void) connector;
   assert_that (id, is_equal_to_string (expected_instance_id));
+  cancel_requests++;
   return perform ();
 }
 
@@ -213,24 +225,13 @@ static scan_cluster_request_result_t
 run_request (scan_cluster_request_type_t type, gint64 deadline,
              gvm_scan_node_manager_response_t **response)
 {
-  if (deadline)
-    return scan_cluster_node_manager_request (
-      type, "stable-id", deadline, check_lifecycle, &allowed, response);
+  if (type == SCAN_CLUSTER_REQUEST_GET && !deadline)
+    return scan_cluster_node_manager_get_instance ("stable-id", check_lifecycle,
+                                                   &allowed, response);
 
-  switch (type)
-    {
-    case SCAN_CLUSTER_REQUEST_CREATE:
-      return scan_cluster_node_manager_create_instance (
-        "stable-id", check_lifecycle, &allowed, response);
-    case SCAN_CLUSTER_REQUEST_GET:
-      return scan_cluster_node_manager_get_instance (
-        "stable-id", check_lifecycle, &allowed, response);
-    case SCAN_CLUSTER_REQUEST_CANCEL:
-      return scan_cluster_node_manager_cancel_instance (
-        "stable-id", check_lifecycle, &allowed, response);
-    }
-
-  g_assert_not_reached ();
+  /* Exercise shared retry/control behavior independently of classification. */
+  return scan_cluster_node_manager_request (
+    type, "stable-id", deadline, check_lifecycle, &allowed, response);
 }
 
 Ensure (manage_scan_cluster_request,
@@ -541,6 +542,7 @@ prepare_readiness (const gvm_scan_cluster_instance_state_t *states, guint count)
   expected_instance_id = READINESS_INSTANCE_ID;
   readiness_responses = TRUE;
   attempts = sleeps = connector_frees = 0;
+  create_requests = get_requests = cancel_requests = 0;
   now_us = G_TIME_SPAN_SECOND;
   g_array_set_size (request_limits, 0);
   g_array_set_size (connect_limits, 0);
@@ -798,6 +800,267 @@ Ensure (manage_scan_cluster_request,
   assert_that (response, is_null);
 }
 
+static scan_cluster_readiness_result_t
+create_instance (gvm_scan_node_manager_response_t **response)
+{
+  expected_creation_key = CREATION_KEY;
+  return scan_cluster_node_manager_create_instance (
+    CREATION_KEY, check_lifecycle, &allowed, response);
+}
+
+static scan_cluster_cancel_result_t
+cancel_instance (gvm_scan_node_manager_response_t **response)
+{
+  expected_instance_id = READINESS_INSTANCE_ID;
+  return scan_cluster_node_manager_cancel_instance (
+    READINESS_INSTANCE_ID, check_lifecycle, &allowed, response);
+}
+
+Ensure (manage_scan_cluster_request,
+        creation_classifies_every_initial_state_without_polling)
+{
+  const struct
+  {
+    gvm_scan_cluster_instance_state_t state;
+    scan_cluster_readiness_result_t result;
+  } cases[] = {
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_QUEUED, SCAN_CLUSTER_READINESS_PENDING},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_STARTING, SCAN_CLUSTER_READINESS_PENDING},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_AVAILABLE, SCAN_CLUSTER_READINESS_READY},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_IDLING, SCAN_CLUSTER_READINESS_READY},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPING, SCAN_CLUSTER_READINESS_FAILED},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPED, SCAN_CLUSTER_READINESS_FAILED},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_ERROR, SCAN_CLUSTER_READINESS_FAILED},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_COMPLETED, SCAN_CLUSTER_READINESS_FAILED},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_CANCELED, SCAN_CLUSTER_READINESS_CANCELED},
+    {GVM_SCAN_CLUSTER_INSTANCE_STATE_UNDEFINED, SCAN_CLUSTER_READINESS_ERROR},
+    {(gvm_scan_cluster_instance_state_t) 99, SCAN_CLUSTER_READINESS_ERROR},
+  };
+
+  for (guint i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      prepare_readiness (&cases[i].state, 1);
+      readiness_url = cases[i].result == SCAN_CLUSTER_READINESS_PENDING
+                        ? NULL
+                        : "https://scanner.test/gateway///";
+      gvm_scan_node_manager_response_t *response = NULL;
+      assert_that (create_instance (&response), is_equal_to (cases[i].result));
+      assert_that (create_requests, is_equal_to (1));
+      assert_that (get_requests, is_equal_to (0));
+      assert_that (cancel_requests, is_equal_to (0));
+      assert_that (sleeps, is_equal_to (0));
+      assert_that (response->data.instance->instance_id,
+                   is_equal_to_string (READINESS_INSTANCE_ID));
+      assert_that (response->data.instance->state,
+                   is_equal_to (cases[i].state));
+      if (cases[i].result == SCAN_CLUSTER_READINESS_READY)
+        assert_that (response->data.instance->base_url,
+                     is_equal_to_string ("https://scanner.test/gateway"));
+      gvm_scan_node_manager_response_free (response);
+    }
+}
+
+Ensure (manage_scan_cluster_request,
+        creation_replays_keep_the_key_and_terminal_outcome)
+{
+  gvm_scan_cluster_instance_state_t state =
+    GVM_SCAN_CLUSTER_INSTANCE_STATE_CANCELED;
+  prepare_readiness (&state, 1);
+  failures = 1;
+  request_error = GVM_SCAN_NODE_MANAGER_REQUEST_IN_PROGRESS;
+  http_status = 409;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (create_instance (&response),
+               is_equal_to (SCAN_CLUSTER_READINESS_CANCELED));
+  assert_that (create_requests, is_equal_to (2));
+  assert_that (get_requests, is_equal_to (0));
+  assert_that (cancel_requests, is_equal_to (0));
+  assert_that (response->error, is_equal_to (GVM_SCAN_NODE_MANAGER_OK));
+  assert_that (response->data.instance->state, is_equal_to (state));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request, creation_rejects_malformed_responses)
+{
+  gvm_scan_cluster_instance_state_t state =
+    GVM_SCAN_CLUSTER_INSTANCE_STATE_AVAILABLE;
+  for (guint i = 0; i < 5; i++)
+    {
+      prepare_readiness (&state, 1);
+      readiness_responses = i != 0;
+      readiness_response_id = i == 1 ? "invalid" : READINESS_INSTANCE_ID;
+      readiness_instance_type =
+        i == 2 ? GVM_SCAN_CLUSTER_INSTANCE_TYPE_UNDEFINED
+               : GVM_SCAN_CLUSTER_INSTANCE_TYPE_INFRASTRUCTURE;
+      readiness_url = i == 3   ? "http://scanner.test"
+                      : i == 4 ? NULL
+                               : "https://scanner.test";
+      gvm_scan_node_manager_response_t *response = NULL;
+      assert_that (create_instance (&response),
+                   is_equal_to (SCAN_CLUSTER_READINESS_ERROR));
+      assert_that (attempts, is_equal_to (1));
+      assert_that (response, is_not_null);
+      gvm_scan_node_manager_response_free (response);
+    }
+}
+
+Ensure (manage_scan_cluster_request,
+        creation_preserves_identity_on_lifecycle_abort)
+{
+  gvm_scan_cluster_instance_state_t state =
+    GVM_SCAN_CLUSTER_INSTANCE_STATE_QUEUED;
+  prepare_readiness (&state, 1);
+  abort_after_request = TRUE;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (create_instance (&response),
+               is_equal_to (SCAN_CLUSTER_READINESS_ABORTED));
+  assert_that (response->data.instance->instance_id,
+               is_equal_to_string (READINESS_INSTANCE_ID));
+  assert_that (response->data.instance->state, is_equal_to (state));
+  assert_that (get_requests, is_equal_to (0));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request, creation_preserves_failure_diagnostics)
+{
+  gvm_scan_node_manager_response_t *response = NULL;
+  failures = 100;
+  request_error = GVM_SCAN_NODE_MANAGER_ACCESS_DENIED;
+  http_status = 403;
+
+  assert_that (create_instance (&response),
+               is_equal_to (SCAN_CLUSTER_READINESS_FAILED));
+  assert_that (response->error, is_equal_to (request_error));
+  assert_that (response->error_message,
+               is_equal_to_string ("node-manager diagnostic"));
+  assert_that (create_requests, is_equal_to (1));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request,
+        cancellation_accepts_success_without_decoding_or_polling)
+{
+  const int statuses[] = {200, 201, 202, 204, 205};
+  for (guint i = 0; i < G_N_ELEMENTS (statuses); i++)
+    {
+      attempts = sleeps = connector_frees = 0;
+      create_requests = get_requests = cancel_requests = 0;
+      g_array_set_size (request_limits, 0);
+      g_array_set_size (connect_limits, 0);
+      failures = 1;
+      request_error = GVM_SCAN_NODE_MANAGER_INVALID_RESPONSE;
+      http_status = statuses[i];
+      gvm_scan_node_manager_response_t *response = NULL;
+
+      assert_that (cancel_instance (&response),
+                   is_equal_to (SCAN_CLUSTER_CANCEL_ACCEPTED));
+      assert_that (cancel_requests, is_equal_to (1));
+      assert_that (get_requests, is_equal_to (0));
+      assert_that (create_requests, is_equal_to (0));
+      assert_that (sleeps, is_equal_to (0));
+      assert_that (response->http_status, is_equal_to (statuses[i]));
+      assert_that (response->error_message,
+                   is_equal_to_string ("node-manager diagnostic"));
+      gvm_scan_node_manager_response_free (response);
+    }
+}
+
+Ensure (manage_scan_cluster_request,
+        cancellation_records_known_acceptance_after_abort)
+{
+  abort_after_request = TRUE;
+  success_http_status = 204;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (cancel_instance (&response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_ACCEPTED));
+  assert_that (allowed, is_false);
+  assert_that (response->http_status, is_equal_to (204));
+  assert_that (cancel_requests, is_equal_to (1));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request,
+        cancellation_exhaustion_preserves_diagnostics)
+{
+  failures = 100;
+  server_delay = 5;
+  scan_cluster_timings[SCAN_CLUSTER_TIMING_NODE_MANAGER_RETRY_WINDOW].value = 2;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (cancel_instance (&response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_FAILED));
+  assert_that (cancel_requests, is_equal_to (2));
+  assert_that (get_requests, is_equal_to (0));
+  assert_that (response->error,
+               is_equal_to (GVM_SCAN_NODE_MANAGER_SERVICE_UNAVAILABLE));
+  assert_that (response->error_message,
+               is_equal_to_string ("node-manager diagnostic"));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request,
+        cancellation_does_not_accept_failed_transfers)
+{
+  failures = 100;
+  request_error = GVM_SCAN_NODE_MANAGER_CONNECTION_FAILED;
+  http_status = 200;
+  partial_response = TRUE;
+  scan_cluster_timings[SCAN_CLUSTER_TIMING_NODE_MANAGER_RETRY_WINDOW].value = 0;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (cancel_instance (&response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_FAILED));
+  assert_that (response->data_type,
+               is_equal_to (GVM_SCAN_NODE_MANAGER_DATA_TYPE_NONE));
+  assert_that (response->data.instance, is_null);
+  assert_that (cancel_requests, is_equal_to (1));
+  gvm_scan_node_manager_response_free (response);
+}
+
+Ensure (manage_scan_cluster_request,
+        orchestration_rejects_invalid_input_without_requests)
+{
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (scan_cluster_node_manager_create_instance (
+                 "invalid", check_lifecycle, &allowed, &response),
+               is_equal_to (SCAN_CLUSTER_READINESS_ERROR));
+  assert_that (scan_cluster_node_manager_cancel_instance (
+                 "invalid", check_lifecycle, &allowed, &response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_ERROR));
+  assert_that (scan_cluster_node_manager_create_instance (
+                 CREATION_KEY, check_lifecycle, &allowed, NULL),
+               is_equal_to (SCAN_CLUSTER_READINESS_ERROR));
+  assert_that (scan_cluster_node_manager_cancel_instance (
+                 READINESS_INSTANCE_ID, check_lifecycle, &allowed, NULL),
+               is_equal_to (SCAN_CLUSTER_CANCEL_ERROR));
+  assert_that (attempts, is_equal_to (0));
+
+  allowed = FALSE;
+  assert_that (create_instance (&response),
+               is_equal_to (SCAN_CLUSTER_READINESS_ABORTED));
+  assert_that (cancel_instance (&response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_ABORTED));
+  assert_that (attempts, is_equal_to (0));
+  assert_that (response, is_null);
+}
+
+Ensure (manage_scan_cluster_request, orchestration_reports_local_failures)
+{
+  builder_failure = GVM_SCAN_NODE_MANAGER_REQUEST_TIMEOUT_MS;
+  gvm_scan_node_manager_response_t *response = NULL;
+
+  assert_that (create_instance (&response),
+               is_equal_to (SCAN_CLUSTER_READINESS_ERROR));
+  assert_that (cancel_instance (&response),
+               is_equal_to (SCAN_CLUSTER_CANCEL_ERROR));
+  assert_that (attempts, is_equal_to (0));
+  assert_that (response, is_null);
+}
+
 int
 main (void)
 {
@@ -851,6 +1114,30 @@ main (void)
                          readiness_validates_inputs_before_requests);
   add_test_with_context (suite, manage_scan_cluster_request,
                          readiness_preserves_responses_on_local_failure);
+  add_test_with_context (
+    suite, manage_scan_cluster_request,
+    creation_classifies_every_initial_state_without_polling);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         creation_replays_keep_the_key_and_terminal_outcome);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         creation_rejects_malformed_responses);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         creation_preserves_identity_on_lifecycle_abort);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         creation_preserves_failure_diagnostics);
+  add_test_with_context (
+    suite, manage_scan_cluster_request,
+    cancellation_accepts_success_without_decoding_or_polling);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         cancellation_records_known_acceptance_after_abort);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         cancellation_exhaustion_preserves_diagnostics);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         cancellation_does_not_accept_failed_transfers);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         orchestration_rejects_invalid_input_without_requests);
+  add_test_with_context (suite, manage_scan_cluster_request,
+                         orchestration_reports_local_failures);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);

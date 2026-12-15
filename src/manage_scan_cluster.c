@@ -584,6 +584,18 @@ typedef enum
 } scan_cluster_request_type_t;
 
 /**
+ * @brief Recognize cancellation acceptance independently of response-body
+ * parsing.
+ */
+static gboolean
+scan_cluster_cancellation_accepted (
+  const gvm_scan_node_manager_response_t *response)
+{
+  return response && response->http_status >= 200 && response->http_status < 300
+         && response->error != GVM_SCAN_NODE_MANAGER_CONNECTION_FAILED;
+}
+
+/**
  * @brief Whether an API error is eligible for a process-local retry.
  *
  * Retry transport failures (including timeouts and TLS errors), HTTP
@@ -648,7 +660,12 @@ scan_cluster_request_wait (gint64 until, gint64 deadline,
       if (deadline)
         duration = MIN (duration, deadline - now);
       if (gvm_usleep ((unsigned int) duration))
-        return SCAN_CLUSTER_REQUEST_ERROR;
+        {
+          g_warning (
+            "%s: failed to sleep during node-manager retry or readiness wait",
+            __func__);
+          return SCAN_CLUSTER_REQUEST_ERROR;
+        }
     }
 }
 
@@ -686,13 +703,36 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
                                    gvm_scan_node_manager_response_t **response)
 {
   if (!response)
-    return SCAN_CLUSTER_REQUEST_ERROR;
+    {
+      g_warning ("%s: response output pointer is NULL", __func__);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
 
   *response = NULL;
-  if (!id || !*id || !lifecycle_check || !scan_cluster_config_ready ()
-      || deadline < 0 || request < SCAN_CLUSTER_REQUEST_CREATE
+  if (!id || !*id)
+    {
+      g_warning (
+        "%s: request %d requires a nonempty instance ID or creation key",
+        __func__, request);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
+  if (!lifecycle_check)
+    {
+      g_warning ("%s: lifecycle callback is NULL", __func__);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
+  if (!scan_cluster_config_ready ())
+    {
+      g_warning ("%s: scan cluster configuration is not loaded", __func__);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
+  if (deadline < 0 || request < SCAN_CLUSTER_REQUEST_CREATE
       || request > SCAN_CLUSTER_REQUEST_CANCEL)
-    return SCAN_CLUSTER_REQUEST_ERROR;
+    {
+      g_warning ("%s: invalid request type %d or deadline %" G_GINT64_FORMAT,
+                 __func__, request, deadline);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
 
   if (!lifecycle_check (lifecycle_context))
     return SCAN_CLUSTER_REQUEST_ABORTED;
@@ -700,7 +740,10 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
   gvm_scan_node_manager_connector_t connector =
     gvm_scan_node_manager_connector_new ();
   if (!connector)
-    return SCAN_CLUSTER_REQUEST_ERROR;
+    {
+      g_warning ("%s: failed to allocate node-manager connector", __func__);
+      return SCAN_CLUSTER_REQUEST_ERROR;
+    }
 
   scan_cluster_request_result_t result = SCAN_CLUSTER_REQUEST_ERROR;
   if (gvm_scan_node_manager_connector_builder (
@@ -717,7 +760,11 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
                                                   GVM_SCAN_NODE_MANAGER_CA_CERT,
                                                   get_node_manager_ca_cert ())
            != GVM_SCAN_NODE_MANAGER_OK)
-    goto out;
+    {
+      g_warning ("%s: failed to configure node-manager URL or TLS credentials",
+                 __func__);
+      goto out;
+    }
 
   gint64 start = g_get_monotonic_time ();
   gint64 retry_window =
@@ -751,7 +798,12 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
           || gvm_scan_node_manager_connector_builder (
                connector, GVM_SCAN_NODE_MANAGER_CONNECT_TIMEOUT_MS, &connect_ms)
                != GVM_SCAN_NODE_MANAGER_OK)
-        break;
+        {
+          g_warning (
+            "%s: failed to configure request/connect timeouts (%ld/%ld ms)",
+            __func__, request_ms, connect_ms);
+          break;
+        }
 
       gvm_scan_node_manager_response_free (*response);
       *response = NULL;
@@ -770,7 +822,11 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
           break;
         }
       if (!*response)
-        break;
+        {
+          g_warning ("%s: node-manager request %d returned no response",
+                     __func__, request);
+          break;
+        }
 
       /* A failed transfer must not expose a partially parsed instance body. */
       if ((*response)->error == GVM_SCAN_NODE_MANAGER_CONNECTION_FAILED
@@ -795,7 +851,10 @@ scan_cluster_node_manager_request (scan_cluster_request_type_t request,
           result = SCAN_CLUSTER_REQUEST_DEADLINE;
           break;
         }
-      if ((*response)->error == GVM_SCAN_NODE_MANAGER_OK)
+      /* Cancellation needs HTTP acceptance, not a decoded instance body. */
+      if ((*response)->error == GVM_SCAN_NODE_MANAGER_OK
+          || (request == SCAN_CLUSTER_REQUEST_CANCEL
+              && scan_cluster_cancellation_accepted (*response)))
         {
           result = SCAN_CLUSTER_REQUEST_COMPLETE;
           break;
@@ -830,25 +889,137 @@ out:
 }
 
 /**
+ * @brief Validate and classify an instance returned by creation or readiness.
+ *
+ * @param[in,out] response     Borrowed response; normalize its ready endpoint.
+ * @param[in]     expected_id  Expected assigned UUID for polling, or NULL for
+ *                            creation.
+ *
+ * @return Readiness outcome; PENDING means queued/starting. No response is
+ *         freed.
+ */
+static scan_cluster_readiness_result_t
+scan_cluster_instance_response_result (
+  gvm_scan_node_manager_response_t *response, const char *expected_id)
+{
+  if (!response)
+    {
+      g_warning ("%s: node manager returned no instance response", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (response->error != GVM_SCAN_NODE_MANAGER_OK)
+    return SCAN_CLUSTER_READINESS_FAILED;
+
+  gvm_scan_cluster_instance_t *instance =
+    response->data_type == GVM_SCAN_NODE_MANAGER_DATA_TYPE_INSTANCE
+      ? response->data.instance
+      : NULL;
+  if (!instance)
+    {
+      g_warning (
+        "%s: node-manager response has no instance payload (data type %d)",
+        __func__, response->data_type);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (!gvm_scan_node_manager_instance_id_valid (instance->instance_id))
+    {
+      g_warning ("%s: instance response ID is not a lowercase UUID", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (expected_id && g_strcmp0 (instance->instance_id, expected_id))
+    {
+      g_warning ("%s: returned instance ID %s does not match assigned ID %s",
+                 __func__, instance->instance_id, expected_id);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (instance->instance_type != GVM_SCAN_CLUSTER_INSTANCE_TYPE_INFRASTRUCTURE)
+    {
+      g_warning ("%s: instance %s has type %s (%d); expected INFRASTRUCTURE",
+                 __func__, instance->instance_id,
+                 gvm_scan_cluster_instance_type_to_str (instance->instance_type),
+                 instance->instance_type);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+
+  switch (instance->state)
+    {
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_AVAILABLE:
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_IDLING:
+      if (!gvm_http_normalize_base_url (instance->base_url,
+                                        GVM_HTTP_SCHEME_HTTPS))
+        {
+          g_warning (
+            "%s: ready instance %s has a missing or invalid HTTPS base URL",
+            __func__, instance->instance_id);
+          return SCAN_CLUSTER_READINESS_ERROR;
+        }
+      return SCAN_CLUSTER_READINESS_READY;
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_QUEUED:
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_STARTING:
+      return SCAN_CLUSTER_READINESS_PENDING;
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_CANCELED:
+      return SCAN_CLUSTER_READINESS_CANCELED;
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPING:
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPED:
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_ERROR:
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_COMPLETED:
+      g_warning ("%s: instance %s cannot start in state %s (%d)", __func__,
+                 instance->instance_id,
+                 gvm_scan_cluster_instance_state_to_str (instance->state),
+                 instance->state);
+      return SCAN_CLUSTER_READINESS_FAILED;
+    case GVM_SCAN_CLUSTER_INSTANCE_STATE_UNDEFINED:
+    default:
+      g_warning ("%s: instance %s has undefined or unknown state %d", __func__,
+                 instance->instance_id, instance->state);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+}
+
+/**
  * @brief Create an infrastructure instance with process-local retries.
  *
- * @param[in]  idempotency_key    Creation idempotency key, unchanged across
+ * Classify the initial state without polling; persist a returned identity
+ * before waiting for readiness. No scan/report status or persistence is
+ * changed.
+ *
+ * @param[in]  idempotency_key    Lowercase creation UUID, unchanged across
  *                                retries.
  * @param[in]  lifecycle_check    Caller lifecycle/ownership check.
  * @param[in]  lifecycle_context  Borrowed lifecycle check context.
  * @param[out] response           Owned last response, possibly NULL on any
  *                                result; inspect/free it on every outcome.
  *
- * @return \ref scan_cluster_request_result_t; COMPLETE includes API failures.
+ * @return \ref scan_cluster_readiness_result_t; never TIMED_OUT.
  */
-scan_cluster_request_result_t
+scan_cluster_readiness_result_t
 scan_cluster_node_manager_create_instance (
   const char *idempotency_key, scan_cluster_request_check_t lifecycle_check,
   gpointer lifecycle_context, gvm_scan_node_manager_response_t **response)
 {
-  return scan_cluster_node_manager_request (SCAN_CLUSTER_REQUEST_CREATE,
-                                            idempotency_key, 0, lifecycle_check,
-                                            lifecycle_context, response);
+  if (!response)
+    {
+      g_warning ("%s: response output pointer is NULL", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+
+  *response = NULL;
+  if (!gvm_scan_node_manager_instance_id_valid (idempotency_key))
+    {
+      g_warning ("%s: creation idempotency key is not a lowercase UUID",
+                 __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+
+  scan_cluster_request_result_t result = scan_cluster_node_manager_request (
+    SCAN_CLUSTER_REQUEST_CREATE, idempotency_key, 0, lifecycle_check,
+    lifecycle_context, response);
+  if (result == SCAN_CLUSTER_REQUEST_ABORTED)
+    return SCAN_CLUSTER_READINESS_ABORTED;
+  if (result != SCAN_CLUSTER_REQUEST_COMPLETE)
+    return SCAN_CLUSTER_READINESS_ERROR;
+
+  return scan_cluster_instance_response_result (*response, NULL);
 }
 
 /**
@@ -875,22 +1046,51 @@ scan_cluster_node_manager_get_instance (
 /**
  * @brief Request instance cancellation with process-local retries.
  *
- * @param[in]  instance_id        Assigned node-manager instance ID.
+ * A completed 2xx response counts as accepted even without a decoded body or
+ * after a lifecycle abort. Callers must still revalidate ownership before
+ * updating persistence. No teardown polling or scan-status changes occur.
+ *
+ * @param[in]  instance_id        Assigned lowercase node-manager instance UUID.
  * @param[in]  lifecycle_check    Caller lifecycle/ownership check.
  * @param[in]  lifecycle_context  Borrowed lifecycle check context.
  * @param[out] response           Owned last response, possibly NULL on any
  *                                result; inspect/free it on every outcome.
  *
- * @return \ref scan_cluster_request_result_t; COMPLETE includes API failures.
+ * @return \ref scan_cluster_cancel_result_t.
  */
-scan_cluster_request_result_t
+scan_cluster_cancel_result_t
 scan_cluster_node_manager_cancel_instance (
   const char *instance_id, scan_cluster_request_check_t lifecycle_check,
   gpointer lifecycle_context, gvm_scan_node_manager_response_t **response)
 {
-  return scan_cluster_node_manager_request (SCAN_CLUSTER_REQUEST_CANCEL,
-                                            instance_id, 0, lifecycle_check,
-                                            lifecycle_context, response);
+  if (!response)
+    {
+      g_warning ("%s: response output pointer is NULL", __func__);
+      return SCAN_CLUSTER_CANCEL_ERROR;
+    }
+
+  *response = NULL;
+  if (!gvm_scan_node_manager_instance_id_valid (instance_id))
+    {
+      g_warning ("%s: instance ID is not a lowercase UUID", __func__);
+      return SCAN_CLUSTER_CANCEL_ERROR;
+    }
+
+  scan_cluster_request_result_t result = scan_cluster_node_manager_request (
+    SCAN_CLUSTER_REQUEST_CANCEL, instance_id, 0, lifecycle_check,
+    lifecycle_context, response);
+  if (scan_cluster_cancellation_accepted (*response))
+    return SCAN_CLUSTER_CANCEL_ACCEPTED;
+  if (result == SCAN_CLUSTER_REQUEST_ABORTED)
+    return SCAN_CLUSTER_CANCEL_ABORTED;
+  if (result != SCAN_CLUSTER_REQUEST_COMPLETE)
+    return SCAN_CLUSTER_CANCEL_ERROR;
+
+  if (*response && (*response)->error == GVM_SCAN_NODE_MANAGER_OK)
+    g_warning ("%s: instance cancellation was not accepted (HTTP %d)", __func__,
+               (*response)->http_status);
+
+  return SCAN_CLUSTER_CANCEL_FAILED;
 }
 
 /**
@@ -918,19 +1118,46 @@ scan_cluster_node_manager_wait_for_readiness (
   gpointer lifecycle_context, gvm_scan_node_manager_response_t **response)
 {
   if (!response)
-    return SCAN_CLUSTER_READINESS_ERROR;
+    {
+      g_warning ("%s: response output pointer is NULL", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
 
   *response = NULL;
   int timeout = get_instance_readiness_timeout ();
   int interval = get_instance_readiness_poll_interval ();
-  if (!gvm_scan_node_manager_instance_id_valid (instance_id) || !lifecycle_check
-      || !scan_cluster_config_ready () || timeout <= 0 || interval <= 0)
-    return SCAN_CLUSTER_READINESS_ERROR;
+  if (!gvm_scan_node_manager_instance_id_valid (instance_id))
+    {
+      g_warning ("%s: assigned instance ID is not a lowercase UUID", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (!lifecycle_check)
+    {
+      g_warning ("%s: lifecycle callback is NULL", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (!scan_cluster_config_ready ())
+    {
+      g_warning ("%s: scan cluster configuration is not loaded", __func__);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (timeout <= 0 || interval <= 0)
+    {
+      g_warning ("%s: readiness timeout (%d s) and polling interval (%d s) "
+                 "must be positive",
+                 __func__, timeout, interval);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
 
   gint64 start = g_get_monotonic_time ();
   gint64 duration = (gint64) timeout * G_TIME_SPAN_SECOND;
   if (start > G_MAXINT64 - duration)
-    return SCAN_CLUSTER_READINESS_ERROR;
+    {
+      g_warning (
+        "%s: adding readiness timeout %d s to monotonic time would overflow",
+        __func__, timeout);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
 
   gint64 deadline = start + duration;
   scan_cluster_request_result_t control;
@@ -943,51 +1170,18 @@ scan_cluster_node_manager_wait_for_readiness (
         lifecycle_context, response);
       if (control != SCAN_CLUSTER_REQUEST_COMPLETE)
         break;
-      if ((*response)->error != GVM_SCAN_NODE_MANAGER_OK)
-        return SCAN_CLUSTER_READINESS_FAILED;
-
-      gvm_scan_cluster_instance_t *instance =
-        (*response)->data_type == GVM_SCAN_NODE_MANAGER_DATA_TYPE_INSTANCE
-          ? (*response)->data.instance
-          : NULL;
-      if (!instance || g_strcmp0 (instance->instance_id, instance_id)
-          || instance->instance_type
-               != GVM_SCAN_CLUSTER_INSTANCE_TYPE_INFRASTRUCTURE)
-        {
-          g_warning ("%s: invalid node-manager instance response", __func__);
-          return SCAN_CLUSTER_READINESS_ERROR;
-        }
-
-      switch (instance->state)
-        {
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_AVAILABLE:
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_IDLING:
-          if (!gvm_http_normalize_base_url (instance->base_url,
-                                            GVM_HTTP_SCHEME_HTTPS))
-            {
-              g_warning ("%s: invalid ready instance endpoint", __func__);
-              return SCAN_CLUSTER_READINESS_ERROR;
-            }
-          return SCAN_CLUSTER_READINESS_READY;
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_CANCELED:
-          return SCAN_CLUSTER_READINESS_CANCELED;
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPING:
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_STOPPED:
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_ERROR:
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_COMPLETED:
-          return SCAN_CLUSTER_READINESS_FAILED;
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_QUEUED:
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_STARTING:
-          break;
-        case GVM_SCAN_CLUSTER_INSTANCE_STATE_UNDEFINED:
-        default:
-          g_warning ("%s: unknown node-manager instance state", __func__);
-          return SCAN_CLUSTER_READINESS_ERROR;
-        }
+      scan_cluster_readiness_result_t readiness =
+        scan_cluster_instance_response_result (*response, instance_id);
+      if (readiness != SCAN_CLUSTER_READINESS_PENDING)
+        return readiness;
 
       gint64 now = g_get_monotonic_time ();
       if (now >= deadline)
-        return SCAN_CLUSTER_READINESS_TIMED_OUT;
+        {
+          g_warning ("%s: instance %s readiness timed out", __func__,
+                     instance_id);
+          return SCAN_CLUSTER_READINESS_TIMED_OUT;
+        }
       gint64 until =
         now + MIN ((gint64) interval * G_TIME_SPAN_SECOND, deadline - now);
       control = scan_cluster_request_wait (until, deadline, lifecycle_check,
@@ -1001,6 +1195,7 @@ scan_cluster_node_manager_wait_for_readiness (
     case SCAN_CLUSTER_REQUEST_ABORTED:
       return SCAN_CLUSTER_READINESS_ABORTED;
     case SCAN_CLUSTER_REQUEST_DEADLINE:
+      g_warning ("%s: instance %s readiness timed out", __func__, instance_id);
       return SCAN_CLUSTER_READINESS_TIMED_OUT;
     case SCAN_CLUSTER_REQUEST_ERROR:
     default:
