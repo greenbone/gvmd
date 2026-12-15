@@ -26,6 +26,11 @@
 #include <unistd.h>
 
 /**
+ * @brief Candidate limit of the asset-identity C API.
+ */
+#define ASSET_IDENTITY_MAX_CANDIDATES 1048576u
+
+/**
  * @brief Free one identifier value set.
  *
  * @param[in] value_set  GHashTable used as set of strings.
@@ -514,7 +519,7 @@ asset_identity_decide (const asset_target_obs_t *observation,
   if (error && *error)
     return FALSE;
   if (!observation || !decision || (!candidates && candidate_count)
-      || candidate_count > G_MAXSIZE)
+      || candidate_count > ASSET_IDENTITY_MAX_CANDIDATES)
     {
       g_set_error_literal (error, asset_identity_error_quark (),
                            GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,

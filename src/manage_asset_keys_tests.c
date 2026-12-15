@@ -1083,9 +1083,17 @@ Ensure (manage_asset_keys, library_rejects_invalid_input_and_policy)
   assert_false (
     asset_identity_decide (observation, NULL, 1, NULL, &result, &error));
   g_clear_error (&error);
-  assert_false (asset_identity_decide (observation, rows, G_MAXSIZE, NULL,
-                                       &result, &error));
-  g_clear_error (&error);
+  size_t invalid_counts[] = {ASSET_IDENTITY_MAX_CANDIDATES + 1u, G_MAXSIZE};
+  for (size_t i = 0; i < G_N_ELEMENTS (invalid_counts); i++)
+    {
+      assert_false (asset_identity_decide (observation, rows, invalid_counts[i],
+                                           NULL, &result, &error));
+      assert_that (result, is_null);
+      assert_that (error, is_not_null);
+      assert_that (error->code,
+                   is_equal_to (GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT));
+      g_clear_error (&error);
+    }
   assert_true (
     asset_identity_decide (observation, rows, 2, NULL, &result, &error));
   asset_identity_api.decision_free (result);
