@@ -303,6 +303,17 @@ Update the path (example, path needs to be adapted accordingly):
 
     gvmd --modify-scanner=<uuid of OpenVAS Default scanner> --scanner-host=<install-prefix>/var/run/ospd/ospd-openvas.sock
 
+## Configuration file
+
+Some of the functions of gvmd below can be confiured using `gvmd.conf`.
+
+Where a setting has a corresponding environment variable, that variable overrides
+the value in the configuration file.
+The sections below list the environment variables for individual settings.
+
+Settings are loaded at startup. Restart gvmd after changing the configuration
+file or its environment for the changes to take effect.
+
 ## Logging Configuration
 
 By default, Manager writes logs to the file
@@ -827,7 +838,12 @@ It can be configured in the `[scan_cluster]` section of
 | `scanner_ca_cert` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT` | Inline PEM scanner CA certificate or bundle |
 | `scanner_ca_cert_path` | `GVMD_SCAN_CLUSTER_SCANNER_CA_CERT_PATH` | Scanner CA certificate PEM file |
 
-To fully enable the integration, set the `node_manager_base_url` to the absolute base URL of the node manager and define the node manager client certificate, client key and CA certificate, and the scanner client certificate, client key and CA certificate.
+To fully enable the integration, set `node_manager_base_url` to the absolute
+base URL of the node manager and provide client certificates, private keys,
+and CA certificates for both the node manager and scanner. A missing or empty
+base URL leaves the scan cluster connection unconfigured and skips its remaining
+options. Invalid settings leave the scan cluster configuration unavailable;
+consult the startup logs for details.
 
 One option for providing the certificates is to set paths for the certificates:
 
@@ -857,6 +873,37 @@ All certificates and private keys must be unencrypted PEM.
 
 The base URL must be an absolute HTTPS URL with a nonempty host and an optional port from 1 to 65535.
 Credentials, queries, fragments, internal whitespace, and control characters are rejected. Surrounding whitespace and trailing slashes are removed.
+
+### Scan cluster timing and retries
+
+The following `[scan_cluster]` options use decimal integer seconds. Defaults
+apply only when an option is absent. Empty, malformed, negative, or out-of-range
+values make the scan cluster configuration unavailable.
+
+| Option | Environment override | Default | Range | Description |
+| --- | --- | ---: | --- | --- |
+| `instance_readiness_poll_interval` | `GVMD_INSTANCE_READINESS_POLL_INTERVAL` | 2 | Positive | Delay between instance readiness checks. |
+| `instance_readiness_timeout` | `GVMD_INSTANCE_READINESS_TIMEOUT` | 300 | Positive | Total time allowed for instance readiness. |
+| `node_manager_connect_timeout` | `GVMD_NODE_MANAGER_CONNECT_TIMEOUT` | 10 | Positive | Connection setup limit per request attempt. |
+| `node_manager_request_timeout` | `GVMD_NODE_MANAGER_REQUEST_TIMEOUT` | 60 | Positive | Total limit per request attempt, including connection setup. |
+| `node_manager_retry_window` | `GVMD_NODE_MANAGER_RETRY_WINDOW` | 60 | Nonnegative | Minimum retry window from the first attempt; zero disables retries. |
+| `node_manager_retry_delay` | `GVMD_NODE_MANAGER_RETRY_DELAY` | 5 | Nonnegative | Minimum retry delay; zero uses only a delay requested by the server. |
+
+The total request timeout includes connection setup; the effective connection
+timeout is capped by the total timeout.
+Readiness requests are additionally capped by the remaining readiness deadline.
+
+Temporary connection or service failures can be retried automatically. The
+delay is the longer of `node_manager_retry_delay` and the delay requested by
+the server. A zero configured delay uses the server's delay alone; if neither
+provides a positive delay, no retry is sent. A zero
+`node_manager_retry_window` disables retries regardless of the delay.
+
+The retry window starts with the first attempt. A retry scheduled before the
+window expires receives its full delay and request timeout, even if it finishes
+after the window; no subsequent retry is scheduled after expiration. The hard
+readiness deadline takes precedence. Stop or deletion requests can interrupt
+further attempts and retry waits.
 
 ## Static code analysis with the Clang Static Analyzer
 

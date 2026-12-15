@@ -84,8 +84,12 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
-  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.19)
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.19)
+  # TODO: Raise these provisional minimum versions to the first gvm-libs release
+  # providing node-manager timeout options and gvm_http_request_unix_with_timeouts.
+  pkg_check_modules(
+    LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.21
+  )
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.21)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -967,6 +971,25 @@ add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  set(SCAN_CLUSTER_REQUEST_TEST_SRC ${EXTRA_SRC})
+  list(REMOVE_ITEM SCAN_CLUSTER_REQUEST_TEST_SRC manage_scan_cluster.c)
+  add_unit_test(
+    manage-scan-cluster-request
+    "${ALL_OBJECTS}"
+    "${SCAN_CLUSTER_REQUEST_TEST_SRC}"
+  )
+  target_link_options(
+    manage-scan-cluster-request-test
+    PRIVATE
+      "-Wl,--wrap=g_get_monotonic_time"
+      "-Wl,--wrap=gvm_usleep"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_new"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_builder"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_free"
+      "-Wl,--wrap=gvm_scan_node_manager_create_instance"
+      "-Wl,--wrap=gvm_scan_node_manager_get_instance"
+      "-Wl,--wrap=gvm_scan_node_manager_cancel_instance"
+  )
   add_unit_test(manage-scan-cluster-openvasd "${ALL_OBJECTS}" "${EXTRA_SRC}")
   target_link_options(
     manage-scan-cluster-openvasd-test
