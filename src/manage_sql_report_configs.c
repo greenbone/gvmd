@@ -710,6 +710,7 @@ restore_report_config (const char *report_config_id)
      "report_format_rowid",                                                 \
      KEYWORD_TYPE_INTEGER,                                                  \
    },                                                                       \
+   { NULL, NULL, KEYWORD_TYPE_UNKNOWN }                                     \
  }
 
 /**
