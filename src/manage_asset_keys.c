@@ -19,18 +19,11 @@
 
 #include "manage_asset_keys.h"
 
+#include <dlfcn.h>
+#include <gvm_asset_identity.h>
 #include <stdlib.h>
 #include <string.h>
-
-/**
- * @brief Score weights.
- *
- * For target assets:
- * - MAC is treated as strong
- * - hostname and IP are treated as weak
- */
-#define SCORE_STRONG 1.0f
-#define SCORE_WEAK   0.4f
+#include <unistd.h>
 
 /**
  * @brief Free one identifier value set.
@@ -198,426 +191,6 @@ asset_candidate_free (asset_candidate_t *candidate)
 }
 
 /**
- * @brief Count values in one set.
- *
- * @param[in] values  GHashTable used as set of strings.
- *
- * @return Number of values.
- */
-static guint
-identifier_value_set_size (GHashTable *values)
-{
-  if (!values)
-    return 0;
-
-  return g_hash_table_size (values);
-}
-
-/**
- * @brief Count all identifier values in a map.
- *
- * @param[in] identifiers  Identifier map.
- *
- * @return Total number of identifier values.
- */
-static guint
-asset_identifier_map_value_count (GHashTable *identifiers)
-{
-  GHashTableIter iter;
-  gpointer key, value;
-  guint count = 0;
-
-  if (!identifiers)
-    return 0;
-
-  g_hash_table_iter_init (&iter, identifiers);
-  while (g_hash_table_iter_next (&iter, &key, &value))
-    count += identifier_value_set_size ((GHashTable *) value);
-
-  return count;
-}
-
-/**
- * @brief Check whether an identifier map has at least one value.
- *
- * @param[in] identifiers  Identifier map.
- *
- * @return TRUE if there is at least one identifier value, else FALSE.
- */
-static gboolean
-asset_identifier_map_has_any (GHashTable *identifiers)
-{
-  return asset_identifier_map_value_count (identifiers) > 0;
-}
-
-/**
- * @brief Count intersection size for one identifier type.
- *
- * @param[in] a                First identifier map.
- * @param[in] b                Second identifier map.
- * @param[in] identifier_type  Identifier type to compare.
- *
- * @return Number of shared values for @p identifier_type.
- */
-static guint
-asset_identifier_map_intersection_count_for_type (GHashTable *a,
-                                                  GHashTable *b,
-                                                  int identifier_type)
-{
-  GHashTable *a_values;
-  GHashTable *b_values;
-  GHashTableIter iter;
-  gpointer key, value;
-  guint count = 0;
-
-  if (!a || !b)
-    return 0;
-
-  a_values = g_hash_table_lookup (a, GINT_TO_POINTER (identifier_type));
-  b_values = g_hash_table_lookup (b, GINT_TO_POINTER (identifier_type));
-
-  if (!a_values || !b_values)
-    return 0;
-
-  g_hash_table_iter_init (&iter, a_values);
-  while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-      const char *identifier_value = key;
-
-      if (g_hash_table_contains (b_values, identifier_value))
-        count++;
-    }
-
-  return count;
-}
-
-/**
- * @brief Check whether all values of one set exist in another set.
- *
- * @param[in] a_values  Candidate subset.
- * @param[in] b_values  Candidate superset.
- *
- * @return TRUE if @p a_values is a subset of @p b_values, else FALSE.
- */
-static gboolean
-identifier_value_set_is_subset (GHashTable *a_values,
-                                GHashTable *b_values)
-{
-  GHashTableIter iter;
-  gpointer key, value;
-
-  if (!a_values || g_hash_table_size (a_values) == 0)
-    return TRUE;
-
-  if (!b_values)
-    return FALSE;
-
-  g_hash_table_iter_init (&iter, a_values);
-  while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-      const char *identifier_value = key;
-
-      if (!g_hash_table_contains (b_values, identifier_value))
-        return FALSE;
-    }
-
-  return TRUE;
-}
-
-/**
- * @brief Check whether one identifier map is a subset of another.
- *
- * Every identifier value in @p a must also exist in @p b under the same
- * identifier type.
- *
- * @param[in] a  Candidate subset.
- * @param[in] b  Candidate superset.
- *
- * @return TRUE if @p a is a subset of @p b, else FALSE.
- */
-static gboolean
-asset_identifier_map_is_subset (GHashTable *a,
-                                GHashTable *b)
-{
-  GHashTableIter iter;
-  gpointer key, value;
-
-  if (!a || asset_identifier_map_value_count (a) == 0)
-    return TRUE;
-
-  if (!b)
-    return FALSE;
-
-  g_hash_table_iter_init (&iter, a);
-  while (g_hash_table_iter_next (&iter, &key, &value))
-    {
-      GHashTable *a_values = value;
-      GHashTable *b_values = g_hash_table_lookup (b, key);
-
-      if (!identifier_value_set_is_subset (a_values, b_values))
-        return FALSE;
-    }
-
-  return TRUE;
-}
-
-/**
- * @brief Compute candidate score for an observation.
- *
- * Scores by number of matching identifiers. MAC matches are strong, hostname
- * and IP matches are weak.
- *
- * @param[in] candidate  Asset candidate.
- * @param[in] obs        Current observation.
- *
- * @return Candidate score.
- */
-static float
-candidate_score (const asset_candidate_t *candidate,
-                 const asset_target_obs_t *obs)
-{
-  float score = 0.0f;
-
-  if (!candidate || !obs)
-    return 0.0f;
-
-  score += (float) asset_identifier_map_intersection_count_for_type (
-    candidate->identifiers,
-    obs->identifiers,
-    ASSET_IDENTIFIER_TYPE_MAC) * SCORE_STRONG;
-
-  score += (float) asset_identifier_map_intersection_count_for_type (
-    candidate->identifiers,
-    obs->identifiers,
-    ASSET_IDENTIFIER_TYPE_HOSTNAME) * SCORE_WEAK;
-
-  score += (float) asset_identifier_map_intersection_count_for_type (
-    candidate->identifiers,
-    obs->identifiers,
-    ASSET_IDENTIFIER_TYPE_IP) * SCORE_WEAK;
-
-  return score;
-}
-
-/**
- * @brief Check whether an observation has at least one usable identifier.
- *
- * @param[in] obs  Observed target identifiers.
- *
- * @return TRUE if the observation has any identifier, else FALSE.
- */
-static gboolean
-obs_has_any_identifier (const asset_target_obs_t *obs)
-{
-  if (!obs)
-    return FALSE;
-
-  return asset_identifier_map_has_any (obs->identifiers);
-}
-
-/**
- * @brief Initialize a merge decision with default values.
- *
- * @param[in,out] out  Decision object to initialize.
- */
-static void
-asset_merge_decision_init (asset_merge_decision_t *out)
-{
-  memset (out, 0, sizeof (*out));
-  out->needs_new_key = 1;
-  out->selected_key = NULL;
-  out->selected_index = 0;
-  out->merge_indices = NULL;
-}
-
-/**
- * @brief Check whether a candidate has a usable asset_key.
- *
- * @param[in] candidate  Candidate to check.
- *
- * @return TRUE if candidate has a non-empty asset_key.
- */
-static gboolean
-asset_candidate_has_key (const asset_candidate_t *candidate)
-{
-  return candidate && candidate->asset_key && *candidate->asset_key;
-}
-
-/**
- * @brief Add a merge index to a merge decision.
- *
- * Creates the merge index array lazily.
- *
- * @param[in,out] out             Merge decision.
- * @param[in]     idx             Candidate index to merge.
- * @param[in]     candidates_len  Number of candidates, used as initial size.
- */
-static void
-asset_merge_decision_add_merge_index (asset_merge_decision_t *out,
-                                      size_t idx,
-                                      size_t candidates_len)
-{
-  if (!out)
-    return;
-
-  if (!out->merge_indices)
-    out->merge_indices =
-      g_array_sized_new (FALSE, FALSE, sizeof (size_t), candidates_len);
-
-  g_array_append_val (out->merge_indices, idx);
-}
-
-/**
- * @brief Remove an empty merge index array from a decision.
- *
- * @param[in,out] out  Merge decision.
- */
-static void
-asset_merge_decision_clear_empty_merges (asset_merge_decision_t *out)
-{
-  if (!out || !out->merge_indices)
-    return;
-
-  if (out->merge_indices->len == 0)
-    {
-      g_array_free (out->merge_indices, TRUE);
-      out->merge_indices = NULL;
-    }
-}
-
-/**
- * @brief Decide the asset_key for a target observation.
- *
- * Rules:
- * - If an existing candidate contains all observed identifiers, reuse the best
- *   matching candidate key.
- * - If the observation also connects other matching candidates, merge those
- *   candidate keys into the selected best match.
- * - Else create a new key and do not merge.
- *
- * @param[in]     obs             Observed identifiers (ip/hostname/mac).
- * @param[in]     candidates      Candidate asset_keys.
- * @param[in]     candidates_len  Number of entries in @p candidates.
- * @param[in,out] out             Output decision.
- */
-void
-asset_keys_target_merge_decide (const asset_target_obs_t *obs,
-                                const asset_candidate_t *candidates,
-                                size_t candidates_len,
-                                asset_merge_decision_t *out)
-{
-  float best_score = -1.0f;
-  time_t best_last_seen = (time_t) 0;
-  size_t best_idx = 0;
-  gboolean found_containing_candidate = FALSE;
-
-  if (!out)
-    return;
-
-  asset_merge_decision_init (out);
-
-  if (!obs_has_any_identifier (obs))
-    return;
-
-  if (!candidates || candidates_len == 0)
-    return;
-
-  /*
-   * An existing candidate contains all identifiers from the new observation.
-   * Reuse the best matching existing candidate asset_key.
-   */
-  for (size_t i = 0; i < candidates_len; i++)
-    {
-      const asset_candidate_t *candidate = &candidates[i];
-      float score;
-
-      if (!asset_candidate_has_key (candidate))
-        continue;
-
-      if (!asset_identifier_map_is_subset (obs->identifiers,
-                                           candidate->identifiers))
-        continue;
-
-      score = candidate_score (candidate, obs);
-
-      if (!found_containing_candidate
-          || score > best_score
-          || (score == best_score && candidate->last_seen > best_last_seen))
-        {
-          found_containing_candidate = TRUE;
-          best_score = score;
-          best_last_seen = candidate->last_seen;
-          best_idx = i;
-        }
-    }
-
-  if (found_containing_candidate)
-    {
-      const asset_candidate_t *selected = &candidates[best_idx];
-
-      out->needs_new_key = 0;
-      out->selected_index = best_idx;
-      out->selected_key = selected->asset_key;
-
-      /*
-       * Merge equivalent or narrower candidates into the selected key.
-       * This covers the exact-same-identifiers case too.
-       */
-      for (size_t i = 0; i < candidates_len; i++)
-        {
-          const asset_candidate_t *candidate = &candidates[i];
-
-          if (i == best_idx)
-            continue;
-
-          if (!asset_candidate_has_key (candidate))
-            continue;
-
-          if (g_strcmp0 (candidate->asset_key, selected->asset_key) == 0)
-            continue;
-
-          if (asset_identifier_map_is_subset (candidate->identifiers,
-                                              selected->identifiers))
-            asset_merge_decision_add_merge_index (out, i, candidates_len);
-        }
-
-      asset_merge_decision_clear_empty_merges (out);
-      return;
-    }
-
-  /*
-   * The new observation contains one or more old candidates.
-   * Caller creates a new key and merges those candidates into it.
-   */
-  for (size_t i = 0; i < candidates_len; i++)
-    {
-      const asset_candidate_t *candidate = &candidates[i];
-
-      if (!asset_candidate_has_key (candidate))
-        continue;
-
-      if (asset_identifier_map_is_subset (candidate->identifiers,
-                                          obs->identifiers))
-        asset_merge_decision_add_merge_index (out, i, candidates_len);
-    }
-
-  if (out->merge_indices && out->merge_indices->len > 0)
-    {
-      out->needs_new_key = 1;
-      out->selected_key = NULL;
-      out->selected_index = 0;
-      return;
-    }
-
-  /*
-   * There is no full containment. Create a new key and do not merge.
-   */
-  out->needs_new_key = 1;
-  out->selected_key = NULL;
-  out->selected_index = 0;
-}
-
-/**
  * @brief Free heap-allocated fields inside a merge decision.
  *
  * @param[in,out] d  Decision to free/reset.
@@ -635,4 +208,440 @@ asset_merge_decision_reset (asset_merge_decision_t *d)
   d->selected_key = NULL;
   d->selected_index = 0;
   d->needs_new_key = 0;
+}
+
+/*
+ * Load Go in the worker after fork. A child cannot use an inherited runtime.
+ * Call initialization serially. These variables track library loading only.
+ */
+static void *asset_identity_handle; ///< Retain the library until process exit.
+static pid_t asset_identity_pid; ///< Reject calls from children of this worker.
+static gboolean asset_identity_ready; ///< All symbols and the ABI were checked.
+
+/* Resolve symbols after fork. */
+static struct
+{
+  /**
+   * @brief Check the library ABI.
+   *
+   * @return Library ABI version.
+   */
+  guint32
+  (*abi_version) (void);
+
+  /**
+   * @brief Create an identifier owned by its observation or candidate.
+   *
+   * @param[in] type  Library identifier type.
+   * @param[in] value  Raw value to copy.
+   *
+   * @return Owned identifier. Transfer it to an observation or candidate.
+   */
+  gvm_asset_identity_identifier_t *
+  (*identifier_new) (
+    gvm_asset_identity_identifier_type_t type, const gchar *value);
+
+  /**
+   * @brief Create a library observation.
+   *
+   * @return Owned empty observation.
+   */
+  gvm_asset_identity_observation_t *
+  (*observation_new) (void);
+
+  /**
+   * @brief Free the observation and its identifiers.
+   *
+   * @param[in] observation  Observation to free. NULL is allowed.
+   */
+  void
+  (*observation_free) (gvm_asset_identity_observation_t *observation);
+
+  /**
+   * @brief Create a library candidate.
+   *
+   * @param[in] asset_key  Asset key to copy.
+   *
+   * @return Owned empty candidate with the copied key.
+   */
+  gvm_asset_identity_candidate_t *
+  (*candidate_new) (const gchar *asset_key);
+
+  /**
+   * @brief Free the candidate and its identifiers.
+   *
+   * @param[in] candidate  Candidate to free. NULL is allowed.
+   */
+  void
+  (*candidate_free) (gvm_asset_identity_candidate_t *candidate);
+
+  /**
+   * @brief Get the library default policy.
+   *
+   * @param[out] error  Optional error output. Must be empty on entry.
+   *
+   * @return Owned default policy, or NULL on failure.
+   */
+  gvm_asset_identity_policy_t *
+  (*policy_new_default) (GError **error);
+
+  /**
+   * @brief Free the policy.
+   *
+   * @param[in] policy  Policy to free. NULL is allowed.
+   */
+  void
+  (*policy_free) (gvm_asset_identity_policy_t *policy);
+
+  /**
+   * @brief Match the converted inputs.
+   *
+   * @param[in] observation  Borrowed incoming identifiers.
+   * @param[in] candidates  Borrowed stored snapshots.
+   * @param[in] policy  Borrowed matching policy. Must not be NULL.
+   * @param[out] decision  Owned result. NULL on failure.
+   * @param[out] error  Optional error output. Must be empty on entry.
+   *
+   * @return TRUE on success, FALSE on failure.
+   */
+  gboolean
+  (*decide) (const gvm_asset_identity_observation_t *observation,
+             const GPtrArray *candidates,
+             const gvm_asset_identity_policy_t *policy,
+             gvm_asset_identity_decision_t **decision, GError **error);
+
+  /**
+   * @brief Free the library decision.
+   *
+   * @param[in] decision  Decision to free. NULL is allowed.
+   */
+  void
+  (*decision_free) (gvm_asset_identity_decision_t *decision);
+} asset_identity_api;
+
+/**
+ * @brief Get the library error domain without linking to Go.
+ *
+ * @return Library error domain.
+ */
+static GQuark
+asset_identity_error_quark (void)
+{
+  return g_quark_from_static_string ("gvm-asset-identity-error");
+}
+
+/**
+ * @brief Load and check the library once per worker.
+ *
+ * Keep the library loaded until exit, even if initialization fails.
+ * Reject inherited runtimes and incomplete loads.
+ *
+ * @param[out] error  Optional error destination, initially empty.
+ * @return TRUE if ready, FALSE on failure.
+ */
+static gboolean
+asset_identity_load (GError **error)
+{
+  if (error && *error)
+    return FALSE;
+  if (asset_identity_handle)
+    {
+      if (asset_identity_pid != getpid () || !asset_identity_ready)
+        {
+          g_set_error_literal (
+            error, asset_identity_error_quark (),
+            GVM_ASSET_IDENTITY_ERROR_INTERNAL,
+            "Asset identity runtime was inherited across fork "
+            "or failed to initialize");
+          return FALSE;
+        }
+      return TRUE;
+    }
+  asset_identity_handle =
+    dlopen (GVM_ASSET_IDENTITY_LIBRARY, RTLD_NOW | RTLD_LOCAL);
+  if (!asset_identity_handle)
+    {
+      g_set_error (error, asset_identity_error_quark (),
+                   GVM_ASSET_IDENTITY_ERROR_INTERNAL,
+                   "Cannot load asset identity library: %s", dlerror ());
+      return FALSE;
+    }
+  asset_identity_pid = getpid ();
+
+  /* Resolve a symbol and copy its address to the function pointer. */
+#define LOAD_IDENTITY_SYMBOL(member)                                           \
+  do                                                                           \
+    {                                                                          \
+      void *symbol;                                                            \
+      const char *message;                                                     \
+      dlerror ();                                                              \
+      symbol = dlsym (asset_identity_handle, "gvm_asset_identity_" #member);   \
+      message = dlerror ();                                                    \
+      if (message || !symbol)                                                  \
+        {                                                                      \
+          g_set_error (error, asset_identity_error_quark (),                   \
+                       GVM_ASSET_IDENTITY_ERROR_INTERNAL,                      \
+                       "Cannot resolve asset identity symbol %s: %s", #member, \
+                       message ? message : "NULL symbol");                     \
+          return FALSE;                                                        \
+        }                                                                      \
+      G_STATIC_ASSERT (sizeof (asset_identity_api.member) == sizeof symbol);   \
+      memcpy (&asset_identity_api.member, &symbol, sizeof symbol);             \
+    }                                                                          \
+  while (0)
+
+  LOAD_IDENTITY_SYMBOL (abi_version);
+  LOAD_IDENTITY_SYMBOL (identifier_new);
+  LOAD_IDENTITY_SYMBOL (observation_new);
+  LOAD_IDENTITY_SYMBOL (observation_free);
+  LOAD_IDENTITY_SYMBOL (candidate_new);
+  LOAD_IDENTITY_SYMBOL (candidate_free);
+  LOAD_IDENTITY_SYMBOL (policy_new_default);
+  LOAD_IDENTITY_SYMBOL (policy_free);
+  LOAD_IDENTITY_SYMBOL (decide);
+  LOAD_IDENTITY_SYMBOL (decision_free);
+#undef LOAD_IDENTITY_SYMBOL
+
+  if (asset_identity_api.abi_version () != GVM_ASSET_IDENTITY_ABI_VERSION)
+    {
+      g_set_error_literal (error, asset_identity_error_quark (),
+                           GVM_ASSET_IDENTITY_ERROR_INTERNAL,
+                           "Incompatible asset identity library ABI");
+      return FALSE;
+    }
+  asset_identity_ready = TRUE;
+  return TRUE;
+}
+
+/**
+ * @brief Convert GVMD identifiers to library identifiers.
+ *
+ * The two enums use different values. Converted identifiers have no scope.
+ * Reject unsupported types. The caller frees the output, including on error.
+ *
+ * @param[in] source          GVMD identifier map. NULL means no identifiers.
+ * @param[in,out] identifiers  Library array to append to. Owns added values.
+ * @param[out] error          Optional error output. Must be empty on entry.
+ *
+ * @return TRUE on success, FALSE for an unsupported type.
+ */
+static gboolean
+asset_identifiers_to_library (GHashTable *source, GPtrArray *identifiers,
+                              GError **error)
+{
+  GHashTableIter iter;
+  gpointer key, value;
+
+  if (!source)
+    return TRUE;
+
+  g_hash_table_iter_init (&iter, source);
+  while (g_hash_table_iter_next (&iter, &key, &value))
+    {
+      gvm_asset_identity_identifier_type_t type;
+      switch (GPOINTER_TO_INT (key))
+        {
+        case ASSET_IDENTIFIER_TYPE_IP:
+          type = GVM_ASSET_IDENTITY_IP;
+          break;
+        case ASSET_IDENTIFIER_TYPE_HOSTNAME:
+          type = GVM_ASSET_IDENTITY_HOSTNAME;
+          break;
+        case ASSET_IDENTIFIER_TYPE_MAC:
+          type = GVM_ASSET_IDENTITY_MAC;
+          break;
+        case ASSET_IDENTIFIER_TYPE_AGENT_ID:
+          type = GVM_ASSET_IDENTITY_AGENT_ID;
+          break;
+        case ASSET_IDENTIFIER_TYPE_CONTAINER_DIGEST:
+          g_set_error_literal (
+            error, asset_identity_error_quark (),
+            GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,
+            "Container digest identifiers are unsupported by "
+            "the installed asset identity library");
+          return FALSE;
+        default:
+          g_set_error (error, asset_identity_error_quark (),
+                       GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,
+                       "Unsupported gvmd asset identifier type %d",
+                       GPOINTER_TO_INT (key));
+          return FALSE;
+        }
+
+      if (value)
+        {
+          GList *values = g_hash_table_get_keys (value);
+          values = g_list_sort (values, (GCompareFunc) g_strcmp0);
+          for (GList *item = values; item; item = item->next)
+            g_ptr_array_add (identifiers, asset_identity_api.identifier_new (
+                               type, item->data));
+          g_list_free (values);
+        }
+    }
+  return TRUE;
+}
+
+/**
+ * @brief Convert inputs and call the library.
+ *
+ * Borrow inputs and policy. NULL policy uses library defaults.
+ * Free temporary data here. The caller frees the returned library decision.
+ * On failure, return FALSE with a NULL decision and an error.
+ *
+ * @param[in] observation      Incoming snapshot identifiers.
+ * @param[in] candidates       Stored scan snapshots.
+ * @param[in] candidate_count  Snapshot count. Zero permits NULL candidates.
+ * @param[in] policy           Borrowed policy. NULL uses library defaults.
+ * @param[out] decision        Owned library decision. NULL on failure.
+ * @param[out] error           Optional error output. Must be empty on entry.
+ *
+ * @return TRUE on success, FALSE on failure.
+ */
+static gboolean
+asset_identity_decide (const asset_target_obs_t *observation,
+                       const asset_candidate_t *candidates,
+                       size_t candidate_count,
+                       const gvm_asset_identity_policy_t *policy,
+                       gvm_asset_identity_decision_t **decision, GError **error)
+{
+  gvm_asset_identity_observation_t *converted_observation;
+  gvm_asset_identity_policy_t *default_policy = NULL;
+  GPtrArray *converted_candidates;
+  gboolean success = FALSE;
+
+  if (decision)
+    *decision = NULL;
+  if (error && *error)
+    return FALSE;
+  if (!observation || !decision || (!candidates && candidate_count)
+      || candidate_count > G_MAXSIZE)
+    {
+      g_set_error_literal (error, asset_identity_error_quark (),
+                           GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,
+                           "Invalid asset reconciliation inputs or output");
+      return FALSE;
+    }
+
+  if (!asset_identity_load (error))
+    return FALSE;
+
+  if (!policy)
+    {
+      default_policy = asset_identity_api.policy_new_default (error);
+      if (!default_policy)
+        return FALSE;
+      policy = default_policy;
+    }
+
+  converted_observation = asset_identity_api.observation_new ();
+  converted_candidates = g_ptr_array_new_with_free_func (
+    (GDestroyNotify) asset_identity_api.candidate_free);
+  if (!asset_identifiers_to_library (observation->identifiers,
+                                     converted_observation->identifiers, error))
+    goto cleanup;
+
+  for (size_t i = 0; i < candidate_count; i++)
+    {
+      gvm_asset_identity_candidate_t *candidate;
+      gint64 seconds = (gint64) candidates[i].last_seen;
+
+      if ((time_t) seconds != candidates[i].last_seen
+          || ((time_t) -1 > (time_t) 0 && seconds < 0))
+        {
+          g_set_error (error, asset_identity_error_quark (),
+                       GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,
+                       "Candidate %zu timestamp cannot be represented", i);
+          goto cleanup;
+        }
+      candidate = asset_identity_api.candidate_new (candidates[i].asset_key);
+      candidate->last_seen =
+        (gvm_asset_identity_timestamp_t){seconds != 0, seconds, 0};
+      g_ptr_array_add (converted_candidates, candidate);
+      if (!asset_identifiers_to_library (candidates[i].identifiers,
+                                         candidate->identifiers, error))
+        goto cleanup;
+    }
+
+  success = asset_identity_api.decide (
+    converted_observation, converted_candidates, policy, decision, error);
+cleanup:
+  g_ptr_array_unref (converted_candidates);
+  asset_identity_api.observation_free (converted_observation);
+  asset_identity_api.policy_free (default_policy);
+  return success;
+}
+
+/**
+ * @brief Match target snapshots and return a GVMD decision.
+ *
+ * @param[in] observation      Incoming snapshot identifiers.
+ * @param[in] candidates       Eligible snapshots in caller order.
+ * @param[in] candidate_count  Snapshot count. Zero permits NULL candidates.
+ * @param[out] decision        New or reset output. Empty on failure.
+ * @param[out] error           Optional error output. Must be empty on entry.
+ * @return TRUE on success, FALSE on failure.
+ */
+gboolean
+asset_keys_target_merge_decide (const asset_target_obs_t *observation,
+                                const asset_candidate_t *candidates,
+                                size_t candidate_count,
+                                asset_merge_decision_t *decision,
+                                GError **error)
+{
+  gvm_asset_identity_decision_t *result = NULL;
+  gboolean success = FALSE;
+
+  if (decision)
+    *decision = (asset_merge_decision_t){0};
+  if (error && *error)
+    return FALSE;
+  if (!decision)
+    {
+      g_set_error_literal (error, asset_identity_error_quark (),
+                           GVM_ASSET_IDENTITY_ERROR_INVALID_INPUT,
+                           "Missing asset merge decision output");
+      return FALSE;
+    }
+  if (!asset_identity_decide (observation, candidates, candidate_count, NULL,
+                              &result, error))
+    return FALSE;
+
+  /* Check keys and indices before returning the result. */
+  if (!result || !result->merge_indices
+      || (result->action != GVM_ASSET_IDENTITY_CREATE
+          && result->action != GVM_ASSET_IDENTITY_REUSE)
+      || result->needs_new_key != (result->action == GVM_ASSET_IDENTITY_CREATE)
+      || result->has_selected_index != !result->needs_new_key
+      || (result->has_selected_index
+          && (result->selected_index >= candidate_count
+              || g_strcmp0 (result->selected_key,
+                            candidates[result->selected_index].asset_key))))
+    goto invalid_result;
+  for (guint i = 0; i < result->merge_indices->len; i++)
+    if (g_array_index (result->merge_indices, gsize, i) >= candidate_count)
+      goto invalid_result;
+
+  decision->needs_new_key = result->needs_new_key;
+  if (result->has_selected_index)
+    {
+      decision->selected_index = result->selected_index;
+      decision->selected_key = candidates[result->selected_index].asset_key;
+    }
+  decision->merge_indices = g_array_sized_new (FALSE, FALSE, sizeof (size_t),
+                                               result->merge_indices->len);
+  for (guint i = 0; i < result->merge_indices->len; i++)
+    {
+      size_t index = g_array_index (result->merge_indices, gsize, i);
+      g_array_append_val (decision->merge_indices, index);
+    }
+  success = TRUE;
+  goto cleanup;
+
+invalid_result:
+  g_set_error_literal (error, asset_identity_error_quark (),
+                       GVM_ASSET_IDENTITY_ERROR_INTERNAL,
+                       "Invalid asset identity library decision");
+cleanup:
+  asset_identity_api.decision_free (result);
+  return success;
 }

@@ -16,6 +16,7 @@ Prerequisites:
 * gpgme
 * [gvm-libs](https://github.com/greenbone/gvm-libs/) >= 23.21.0
 * [gvm-auth-lib](https://github.com/greenbone/gvm-auth-lib/) >= 0.5 
+* [asset-identity](https://github.com/greenbone/asset-identity/) >= 0.5 (`libgvm_asset_identity`)
 * libical >= 3.0.11
 * libbsd
 * libcurl >= 7.83.0

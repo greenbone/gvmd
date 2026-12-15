@@ -18,6 +18,17 @@ pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.21)
 pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
 pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
+pkg_check_modules(LIBGVM_ASSET_IDENTITY REQUIRED libgvm_asset_identity>=0.5)
+
+find_library(
+  GVM_ASSET_IDENTITY_LIBRARY NAMES gvm_asset_identity
+  HINTS ${LIBGVM_ASSET_IDENTITY_LIBRARY_DIRS} REQUIRED
+)
+set_property(
+  SOURCE manage_asset_keys.c manage_asset_keys_tests.c APPEND
+  PROPERTY COMPILE_DEFINITIONS
+    GVM_ASSET_IDENTITY_LIBRARY="${GVM_ASSET_IDENTITY_LIBRARY}"
+)
 
 pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
 pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.9)
@@ -168,6 +179,7 @@ endif(WITH_LIBTHEIA)
 include_directories(
   ${CURL_INCLUDE_DIRS}
   ${LIBGVM_AD_CONNECTOR_INCLUDE_DIRS}
+  ${LIBGVM_ASSET_IDENTITY_INCLUDE_DIRS}
   ${LIBGVM_AGENT_CONTROLLER_INCLUDE_DIRS}
   ${LIBGVM_GMP_INCLUDE_DIRS}
   ${LIBGVM_HTTP_INCLUDE_DIRS}
@@ -546,6 +558,7 @@ target_link_libraries(
   ${LIBGVM_SECURITY_INTELLIGENCE_LDFLAGS}
   ${LIBGVM_WEB_APPLICATION_SCANNER_LDFLAGS}
   ${LIBGVM_AD_CONNECTOR_LDFLAGS}
+  ${CMAKE_DL_LIBS}
   ${LIBICAL_LDFLAGS}
   ${LINKER_HARDENING_FLAGS}
   ${OPT_THEIA_TGT}
