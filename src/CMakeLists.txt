@@ -21,13 +21,17 @@ pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 pkg_check_modules(LIBGVM_ASSET_IDENTITY REQUIRED libgvm_asset_identity>=0.5)
 
 find_library(
-  GVM_ASSET_IDENTITY_LIBRARY NAMES gvm_asset_identity
-  HINTS ${LIBGVM_ASSET_IDENTITY_LIBRARY_DIRS} REQUIRED
+  GVM_ASSET_IDENTITY_LIBRARY
+  NAMES gvm_asset_identity
+  HINTS ${LIBGVM_ASSET_IDENTITY_LIBRARY_DIRS}
+  REQUIRED
 )
 set_property(
-  SOURCE manage_asset_keys.c manage_asset_keys_tests.c APPEND
-  PROPERTY COMPILE_DEFINITIONS
-    GVM_ASSET_IDENTITY_LIBRARY="${GVM_ASSET_IDENTITY_LIBRARY}"
+  SOURCE manage_asset_keys.c manage_asset_keys_tests.c
+  APPEND
+  PROPERTY
+    COMPILE_DEFINITIONS
+      GVM_ASSET_IDENTITY_LIBRARY="${GVM_ASSET_IDENTITY_LIBRARY}"
 )
 
 pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
