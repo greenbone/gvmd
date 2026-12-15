@@ -45,7 +45,32 @@ static const gchar *environment[] = {
   "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_CERT_PATH",
   "GVMD_SCAN_CLUSTER_SCANNER_CLIENT_KEY_PATH",
   "GVMD_SCAN_CLUSTER_SCANNER_CA_CERT_PATH",
-  "GVMD_ENABLE_SCAN_CLUSTER"};
+  "GVMD_ENABLE_SCAN_CLUSTER",
+  "GVMD_INSTANCE_READINESS_POLL_INTERVAL",
+  "GVMD_INSTANCE_READINESS_TIMEOUT",
+  "GVMD_NODE_MANAGER_CONNECT_TIMEOUT",
+  "GVMD_NODE_MANAGER_REQUEST_TIMEOUT",
+  "GVMD_NODE_MANAGER_RETRY_WINDOW",
+  "GVMD_NODE_MANAGER_RETRY_DELAY"};
+static const struct
+{
+  const char *key, *env;
+  int (*get) (void);
+  int default_value, minimum;
+} timing_cases[] = {
+  {"instance_readiness_poll_interval", "GVMD_INSTANCE_READINESS_POLL_INTERVAL",
+   get_instance_readiness_poll_interval, 2, 1},
+  {"instance_readiness_timeout", "GVMD_INSTANCE_READINESS_TIMEOUT",
+   get_instance_readiness_timeout, 300, 1},
+  {"node_manager_connect_timeout", "GVMD_NODE_MANAGER_CONNECT_TIMEOUT",
+   get_node_manager_connect_timeout, 10, 1},
+  {"node_manager_request_timeout", "GVMD_NODE_MANAGER_REQUEST_TIMEOUT",
+   get_node_manager_request_timeout, 60, 1},
+  {"node_manager_retry_window", "GVMD_NODE_MANAGER_RETRY_WINDOW",
+   get_node_manager_retry_window, 60, 0},
+  {"node_manager_retry_delay", "GVMD_NODE_MANAGER_RETRY_DELAY",
+   get_node_manager_retry_delay, 5, 0},
+};
 static gchar *previous_environment[G_N_ELEMENTS (environment)];
 static gchar *directory, *config_path, *pem_path;
 static gchar *certificate, *private_key;
@@ -148,6 +173,8 @@ static void
 assert_unconfigured (void)
 {
   assert_that (scan_cluster_config_ready (), is_false);
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    assert_that (timing_cases[i].get (), is_equal_to (0));
   assert_that (get_node_manager_base_url (), is_null);
   assert_that (get_node_manager_client_cert (), is_null);
   assert_that (get_node_manager_client_key (), is_null);
@@ -220,12 +247,14 @@ Ensure (manage_scan_cluster, missing_or_empty_url_skips_remaining_options)
   for (guint i = 0; i < 3; i++)
     {
       set_valid_options ();
+      remove_option ("node_manager_retry_window");
       assert_that (load_scan_cluster_config (), is_equal_to (0));
       assert_that (scan_cluster_config_ready (), is_true);
       /* Neither malformed inline PEM nor paths may be inspected. */
       g_key_file_set_value (get_gvmd_config (), "scan_cluster", options[1],
                             "\\q");
       set_option (options[8], "/nonexistent/private-key.pem");
+      set_option ("node_manager_retry_window", "invalid and ignored");
       if (i == 0)
         remove_option (options[0]);
       else if (i == 1)
@@ -276,6 +305,15 @@ Ensure (manage_scan_cluster, inline_file_strings_and_environment_are_equivalent)
   assert_that (load_scan_cluster_config (), is_equal_to (0));
   assert_that (get_node_manager_base_url (),
                is_equal_to_string ("https://env.test"));
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    {
+      assert_that (timing_cases[i].get (),
+                   is_equal_to (timing_cases[i].default_value));
+      g_setenv (timing_cases[i].env, "31", TRUE);
+    }
+  assert_that (load_scan_cluster_config (), is_equal_to (0));
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    assert_that (timing_cases[i].get (), is_equal_to (31));
   assert_that (get_node_manager_client_cert (),
                is_equal_to_string (certificate));
   assert_that (get_node_manager_client_key (),
@@ -681,6 +719,100 @@ Ensure (manage_scan_cluster, snapshots_are_owned_and_cleanup_is_idempotent)
   assert_unconfigured ();
 }
 
+Ensure (manage_scan_cluster, timing_defaults_and_selected_overrides_are_atomic)
+{
+  set_valid_options ();
+  assert_that (load_scan_cluster_config (), is_equal_to (0));
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    assert_that (timing_cases[i].get (),
+                 is_equal_to (timing_cases[i].default_value));
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    {
+      set_option (timing_cases[i].key, " 17 ");
+      assert_that (load_scan_cluster_config (), is_equal_to (0));
+      assert_that (timing_cases[i].get (), is_equal_to (17));
+      g_setenv (timing_cases[i].env, "19", TRUE);
+      assert_that (load_scan_cluster_config (), is_equal_to (0));
+      assert_that (timing_cases[i].get (), is_equal_to (19));
+      /* Settings remain a startup snapshot until the next successful load. */
+      g_setenv (timing_cases[i].env, "23", TRUE);
+      assert_that (timing_cases[i].get (), is_equal_to (19));
+      g_unsetenv (timing_cases[i].env);
+      gchar *minimum = g_strdup_printf ("%d", timing_cases[i].minimum);
+      set_option (timing_cases[i].key, minimum);
+      assert_that (load_scan_cluster_config (), is_equal_to (0));
+      assert_that (timing_cases[i].get (),
+                   is_equal_to (timing_cases[i].minimum));
+      g_free (minimum);
+      remove_option (timing_cases[i].key);
+    }
+  cleanup_scan_cluster_config ();
+  assert_unconfigured ();
+}
+
+Ensure (manage_scan_cluster, invalid_selected_timings_do_not_fall_back)
+{
+  const char *bad[] = {
+    "", " ", "-1", "+5", "1.5", "2x", "999999999999999999999"};
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    for (guint j = 0; j < G_N_ELEMENTS (bad); j++)
+      for (int env = 0; env <= 1; env++)
+        {
+          set_valid_options ();
+          set_option (timing_cases[i].key, "15");
+          assert_that (load_scan_cluster_config (), is_equal_to (0));
+          if (env)
+            g_setenv (timing_cases[i].env, bad[j], TRUE);
+          else
+            set_option (timing_cases[i].key, bad[j]);
+          assert_that (load_scan_cluster_config (), is_equal_to (-1));
+          assert_unconfigured ();
+          assert_that (messages->str, contains_string (timing_cases[i].key));
+          g_unsetenv (timing_cases[i].env);
+          remove_option (timing_cases[i].key);
+        }
+  set_valid_options ();
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    {
+      set_option (timing_cases[i].key, "0");
+      assert_that (load_scan_cluster_config (),
+                   is_equal_to (timing_cases[i].minimum ? -1 : 0));
+      remove_option (timing_cases[i].key);
+    }
+}
+
+Ensure (manage_scan_cluster, timing_limits_and_decoding_errors_are_rejected)
+{
+  set_valid_options ();
+
+  for (guint i = 0; i < G_N_ELEMENTS (timing_cases); i++)
+    {
+      gint64 maximum =
+        g_str_has_suffix (timing_cases[i].key, "_timeout")
+            && g_str_has_prefix (timing_cases[i].key, "node_manager_")
+          ? MIN (G_MAXINT, LONG_MAX / 1000)
+          : G_MAXINT;
+      gchar *limit = g_strdup_printf ("%" G_GINT64_FORMAT, maximum);
+      set_option (timing_cases[i].key, limit);
+      assert_that (load_scan_cluster_config (), is_equal_to (0));
+      assert_that (timing_cases[i].get (), is_equal_to (maximum));
+      g_free (limit);
+
+      gchar *overflow = g_strdup_printf ("%" G_GINT64_FORMAT, maximum + 1);
+      g_setenv (timing_cases[i].env, overflow, TRUE);
+      assert_that (load_scan_cluster_config (), is_equal_to (-1));
+      assert_unconfigured ();
+      g_free (overflow);
+      g_unsetenv (timing_cases[i].env);
+
+      g_key_file_set_value (get_gvmd_config (), "scan_cluster",
+                            timing_cases[i].key, "\\q");
+      assert_that (load_scan_cluster_config (), is_equal_to (-1));
+      assert_unconfigured ();
+      remove_option (timing_cases[i].key);
+    }
+}
+
 /**
  * @brief Run the scan cluster configuration suite.
  * @return Cgreen test-suite status, zero on success.
@@ -726,6 +858,12 @@ main (void)
                          failed_configuration_preserves_enabled_feature);
   add_test_with_context (suite, manage_scan_cluster,
                          snapshots_are_owned_and_cleanup_is_idempotent);
+  add_test_with_context (suite, manage_scan_cluster,
+                         timing_defaults_and_selected_overrides_are_atomic);
+  add_test_with_context (suite, manage_scan_cluster,
+                         invalid_selected_timings_do_not_fall_back);
+  add_test_with_context (suite, manage_scan_cluster,
+                         timing_limits_and_decoding_errors_are_rejected);
   ret = run_test_suite (suite, reporter);
   destroy_reporter (reporter);
   destroy_test_suite (suite);
