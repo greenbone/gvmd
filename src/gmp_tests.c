@@ -1976,6 +1976,40 @@ Ensure (gmp, refresh_token_rejects_invalid_renew)
 }
 #endif /* ENABLE_JWT_AUTH */
 
+static void
+run_get_command_with_conflicting_id (const gchar *command,
+                                     const gchar *id_attribute)
+{
+  const gchar *attribute_names[] = { id_attribute, "nvt_oid", "filter",
+                                     "filt_id", "filter_replace", NULL };
+  const gchar *attribute_values[] = { "0e5b2fb2-8e11-4b1a-a5f3-6f2b1a9f6cd1",
+                                      "1.3.6.1.4.1.25623.1.0.100001",
+                                      "rows=10", "0", "severity", NULL };
+  gmp_parser_t gmp_parser = { 0 };
+  GError *error = NULL;
+
+  gmp_parser.client_writer = capture_client_writer;
+  g_string_truncate (captured_output, 0);
+  client_state = CLIENT_AUTHENTIC;
+  gmp_xml_handle_start_element (NULL, command, attribute_names,
+                                attribute_values, &gmp_parser, &error);
+  gmp_xml_handle_end_element (NULL, command, &gmp_parser, &error);
+
+  assert_that (error, is_null);
+  assert_that (captured_output->str, contains_string ("status=\"400\""));
+  assert_that (client_state, is_equal_to (CLIENT_AUTHENTIC));
+}
+
+Ensure (gmp, get_notes_reset_frees_embedded_get_data)
+{
+  run_get_command_with_conflicting_id ("get_notes", "note_id");
+}
+
+Ensure (gmp, get_overrides_reset_frees_embedded_get_data)
+{
+  run_get_command_with_conflicting_id ("get_overrides", "override_id");
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2063,6 +2097,10 @@ main (int argc, char **argv)
     (suite, gmp, move_task_without_slave_id_restores_authenticated_state);
   add_test_with_context
     (suite, gmp, move_task_without_task_id_restores_authenticated_state);
+  add_test_with_context
+    (suite, gmp, get_notes_reset_frees_embedded_get_data);
+  add_test_with_context
+    (suite, gmp, get_overrides_reset_frees_embedded_get_data);
 
 #if ENABLE_JWT_AUTH
   add_test_with_context
