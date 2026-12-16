@@ -795,6 +795,16 @@ if(ENABLE_SCAN_CLUSTER)
   target_link_options(
     manage-scan-handler-test
     PRIVATE
+      "-Wl,--wrap=scan_cluster_handler_owned"
+      "-Wl,--wrap=scan_cluster_handler_complete_queue"
+      "-Wl,--wrap=scan_cluster_handler_yield_owned"
+      "-Wl,--wrap=scan_cluster_handler_cleanup"
+      "-Wl,--wrap=scan_cluster_handler_finish_owned"
+      "-Wl,--wrap=scan_cluster_handler_claim_queued"
+      "-Wl,--wrap=scan_cluster_handler_fork_failed"
+      "-Wl,--wrap=scan_cluster_handler_release"
+      "-Wl,--wrap=fork"
+      "-Wl,--wrap=pipe"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
   )
@@ -1044,6 +1054,19 @@ if(ENABLE_SCAN_CLUSTER)
   target_link_options(
     manage-scan-cluster-openvasd-test
     PRIVATE
+      "-Wl,--wrap=set_task_run_status_no_notify"
+      "-Wl,--wrap=notify_task_run_status_changed"
+      "-Wl,--wrap=make_result"
+      "-Wl,--wrap=report_add_result"
+      "-Wl,--wrap=sql_table_shared_lock_wait"
+      "-Wl,--wrap=scan_cluster_operation_for_report"
+      "-Wl,--wrap=set_task_interrupted"
+      "-Wl,--wrap=scan_cluster_handler_begin_update"
+      "-Wl,--wrap=scan_cluster_handler_prepare_instance"
+      "-Wl,--wrap=scan_cluster_handler_owned"
+      "-Wl,--wrap=scan_cluster_handler_started"
+      "-Wl,--wrap=scan_cluster_handler_cleanup"
+      "-Wl,--wrap=scan_cluster_handler_finish_owned"
       "-Wl,--wrap=delete_http_scanner_scan_with_retry"
       "-Wl,--wrap=delete_task"
       "-Wl,--wrap=get_max_active_scan_handlers"
@@ -1075,6 +1098,7 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=sql_table_lock_wait"
       "-Wl,--wrap=task_run_status"
       "-Wl,--wrap=task_running_report"
+      "-Wl,--wrap=task_last_report_any_status"
       "-Wl,--wrap=task_scanner"
       "-Wl,--wrap=update_report_modification_time"
   )

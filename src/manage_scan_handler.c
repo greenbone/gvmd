@@ -16,6 +16,7 @@
 #include "manage_scan_handler.h"
 #include "manage_openvasd.h"
 #include "manage_scan_cluster_openvasd.h"
+#include "manage_scan_cluster.h"
 #include "manage_users.h"
 #include <gvm/base/gvm_sentry.h>
 #include <unistd.h>
@@ -249,6 +250,9 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
       set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
     }
 
+#if ENABLE_SCAN_CLUSTER
+handle_again:
+#endif
   rc = handle_queued_scan (report_id, report, task, scanner, start_from);
 
   if (rc == SCAN_LIFECYCLE_ACTIVE)
@@ -257,6 +261,24 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
                report_id, report, task);
       global_current_report = 0;
       current_scanner_task = 0;
+#if ENABLE_SCAN_CLUSTER
+      if (scanner_type (scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+        {
+          if (scan_cluster_handler_yield_owned ())
+            return 0;
+          /* Stop/deletion can arrive after polling returns ACTIVE. Re-enter
+           * the backend to honor it instead of yielding terminal work. */
+          global_current_report = report;
+          current_scanner_task = task;
+          task_status_t status = task_run_status (task);
+          if (task_status_stopping (status) || task_status_deleting (status))
+            goto handle_again;
+          g_warning ("%s: could not commit queue yield for report %llu",
+                     __func__, report);
+          scan_cluster_handler_release ();
+          return -1;
+        }
+#endif
       scan_queue_move_to_end (report);
     }
   else
@@ -264,6 +286,34 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
       g_debug ("Scan %s (%llu) for task %llu ended with return code %d",
                report_id, report, task, rc);
 
+#if ENABLE_SCAN_CLUSTER
+      if (scanner_type (scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+          && scan_cluster_handler_owned (report))
+        {
+          gchar *preference = rc == SCAN_LIFECYCLE_FINISHED
+                                ? task_preference_value (task, "in_assets")
+                                : NULL;
+          int in_assets = preference ? atoi (preference) : 0;
+          g_free (preference);
+          if (!scan_cluster_handler_complete_queue (
+                rc == SCAN_LIFECYCLE_FINISHED,
+                rc == SCAN_LIFECYCLE_STOPPED || rc == SCAN_LIFECYCLE_DELETED,
+                in_assets))
+            {
+              task_status_t status = task_run_status (task);
+              if (task_status_stopping (status)
+                  || task_status_deleting (status))
+                goto handle_again;
+              g_warning ("%s: could not finalize queued report %llu", __func__,
+                         report);
+              scan_cluster_handler_release ();
+              return -1;
+            }
+          global_current_report = 0;
+          current_scanner_task = 0;
+          return 0;
+        }
+#endif
       scan_queue_remove (report);
       global_current_report = 0;
       current_scanner_task = 0;
@@ -294,7 +344,7 @@ handle_scan_queue_entry (const char *report_id, report_t report, task_t task,
  * @param[in]  start_from 0 start from beginning, 1 continue from stopped,
  *                        2 continue if stopped else start from beginning.
  *
- * @return The PID of the new handler process or -1 on error.
+ * @return Handler PID, -1 on error, or -2 if a cluster owner still holds its lock.
  */
 pid_t
 fork_scan_handler (const char *report_id, report_t report, task_t task,
@@ -307,8 +357,30 @@ fork_scan_handler (const char *report_id, report_t report, task_t task,
   struct sigaction action;
   int ret;
 
+#if ENABLE_SCAN_CLUSTER
+  if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      scan_cluster_handler_result_t acquired =
+        scan_cluster_handler_claim_queued (task, report);
+      switch (acquired)
+        {
+        case SCAN_CLUSTER_HANDLER_ACQUIRED:
+        case SCAN_CLUSTER_HANDLER_NOT_FOUND:
+          break;
+        case SCAN_CLUSTER_HANDLER_BUSY:
+          return -2;
+        case SCAN_CLUSTER_HANDLER_ERROR:
+        default:
+          return -1;
+        }
+    }
+#endif
+
   if (pipe (pipe_fds))
     {
+#if ENABLE_SCAN_CLUSTER
+      scan_cluster_handler_fork_failed ();
+#endif
       g_warning ("%s: Failed to create pipe: %s",
                  __func__, strerror (errno));
       return -1;
@@ -351,11 +423,20 @@ fork_scan_handler (const char *report_id, report_t report, task_t task,
                 exit (EXIT_SUCCESS);
               case -1:
                 // Child on error
+                grandchild_pid = -1;
+                ret =
+                  write (pipe_fds[1], &grandchild_pid, sizeof (grandchild_pid));
                 close (pipe_fds[1]);
+#if ENABLE_SCAN_CLUSTER
+                scan_cluster_handler_release ();
+#endif
                 g_warning ("%s: fork failed: %s", __func__, strerror (errno));
                 exit (EXIT_FAILURE);
               default:
                 // Child on success
+#if ENABLE_SCAN_CLUSTER
+                scan_cluster_handler_release ();
+#endif
                 ret = write (pipe_fds[1],
                              &grandchild_pid,
                              sizeof (grandchild_pid));
@@ -381,6 +462,9 @@ fork_scan_handler (const char *report_id, report_t report, task_t task,
       case -1:
         {
           // Parent on error
+#if ENABLE_SCAN_CLUSTER
+          scan_cluster_handler_fork_failed ();
+#endif
           close (pipe_fds[0]);
           close (pipe_fds[1]);
           g_warning ("%s: fork failed: %s", __func__, strerror (errno));
@@ -410,10 +494,21 @@ fork_scan_handler (const char *report_id, report_t report, task_t task,
                            __func__, nbytes, sizeof (grandchild_pid));
 
               close (pipe_fds[0]); // Close input side of pipe
+#if ENABLE_SCAN_CLUSTER
+              /* A child may have forked successfully before losing the pipe;
+               * retain HANDLING for crash recovery rather than reassign it. */
+              scan_cluster_handler_release ();
+#endif
               return -1;
             }
 
           close (pipe_fds[0]); // Close input side of pipe
+#if ENABLE_SCAN_CLUSTER
+          if (grandchild_pid < 0)
+            scan_cluster_handler_fork_failed ();
+          else
+            scan_cluster_handler_release ();
+#endif
 
           /*  Wait to prevent zombie, then return. */
           while (waitpid (child_pid, &status, 0) < 0)

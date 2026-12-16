@@ -14,12 +14,17 @@
 #define TEST_SCAN_ID "scan-id"
 
 static task_status_t task_status, report_status, status_during_sleep;
-static report_t running_report;
+static report_t latest_report;
+static gboolean report_ended;
 static gboolean discovery;
 static int progress, sleeps, change_at_sleep, sleep_error, report_missing;
 static int task_missing;
 static int starts, ends, modifications, queue_length, cleared_end_time;
 static int finalizer_calls;
+static gboolean handler_owned, instance_transaction, stop_during_cleanup;
+static scan_cluster_readiness_result_t setup_result;
+static int instance_finishes, error_results;
+static gboolean own_after_setup, existing_operation, stop_before_operation;
 static int delete_calls, delete_result, hidden, deletion_begins;
 static int deletion_commits, deletion_rollbacks, lock_calls, lock_result;
 static gboolean deleted_ultimate, transaction_open, wrong_report_task;
@@ -32,12 +37,110 @@ static GArray *progress_updates;
 scan_lifecycle_result_t
 __real_handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 
+/* Instance ownership is exercised by manage-scan-cluster-instances-test. These
+ * tests retain their focus on backend lifecycle and shared deletion behavior.
+ */
+scan_cluster_readiness_result_t
+__wrap_scan_cluster_handler_prepare_instance (task_t task, report_t report,
+                                              const char **error)
+{
+  assert_that (task, is_equal_to (TEST_TASK));
+  assert_that (report, is_equal_to (TEST_REPORT));
+  handler_owned = own_after_setup;
+  if (stop_before_operation)
+    task_status = report_status = TASK_STATUS_STOP_REQUESTED;
+  *error = "Scan cluster instance setup failed.";
+  return setup_result;
+}
+
+void
+__wrap_set_task_interrupted (task_t task, const gchar *message)
+{
+  assert_that (task, is_equal_to (TEST_TASK));
+  assert_that (message, is_non_null);
+  task_status = TASK_STATUS_INTERRUPTED;
+  error_results++;
+}
+
+void
+__wrap_set_task_run_status_no_notify (task_t task, task_status_t status)
+{
+  assert_that (task, is_equal_to (TEST_TASK));
+  task_status = status;
+}
+void
+__wrap_notify_task_run_status_changed (task_t task, task_status_t status)
+{
+  (void) status;
+  assert_that (task, is_equal_to (TEST_TASK));
+  assert_that (transaction_open, is_false);
+}
+result_t
+__wrap_make_result (task_t task, const char *subnet, const char *host,
+                    const char *hostname, const char *port, const char *type,
+                    const char *description, const char *oid)
+{
+  (void) subnet;
+  (void) host;
+  (void) hostname;
+  (void) port;
+  (void) oid;
+  assert_that (task, is_equal_to (TEST_TASK));
+  assert_that (type, is_equal_to_string ("Error Message"));
+  assert_that (description, is_non_null);
+  error_results++;
+  return 1;
+}
+void
+__wrap_report_add_result (report_t report, result_t result)
+{
+  assert_that (report, is_equal_to (TEST_REPORT));
+  assert_that (result, is_equal_to (1));
+}
+
+gboolean
+__wrap_scan_cluster_handler_begin_update (gboolean stopping)
+{
+  (void) stopping;
+  assert_that (transaction_open, is_false);
+  transaction_open = instance_transaction = TRUE;
+  return TRUE;
+}
+gboolean
+__wrap_scan_cluster_handler_started (void)
+{
+  return __wrap_scan_cluster_handler_begin_update (FALSE);
+}
+gboolean
+__wrap_scan_cluster_handler_owned (report_t report)
+{
+  (void) report;
+  return handler_owned;
+}
+void
+__wrap_scan_cluster_handler_cleanup (void)
+{
+  if (stop_during_cleanup)
+    {
+      task_status = report_status = TASK_STATUS_STOP_REQUESTED;
+      stop_during_cleanup = FALSE;
+    }
+}
+void
+__wrap_scan_cluster_handler_finish_owned (gboolean canceled)
+{
+  (void) canceled;
+  handler_owned = FALSE;
+  instance_finishes++;
+}
+
 Describe (manage_scan_cluster_openvasd);
 BeforeEach (manage_scan_cluster_openvasd)
 {
   task_status = report_status = TASK_STATUS_REQUESTED;
   status_during_sleep = TASK_STATUS_STOP_REQUESTED;
-  running_report = global_current_report = TEST_REPORT;
+  latest_report = global_current_report = TEST_REPORT;
+  report_ended = FALSE;
   current_scanner_task = TEST_TASK;
   discovery = TRUE;
   progress = -1;
@@ -45,6 +148,11 @@ BeforeEach (manage_scan_cluster_openvasd)
   task_missing = 0;
   starts = ends = modifications = queue_length = cleared_end_time = 0;
   finalizer_calls = 0;
+  handler_owned = own_after_setup = TRUE;
+  existing_operation = stop_before_operation = FALSE;
+  instance_transaction = stop_during_cleanup = FALSE;
+  setup_result = SCAN_CLUSTER_READINESS_READY;
+  instance_finishes = error_results = 0;
   delete_calls = delete_result = hidden = deletion_begins = 0;
   deletion_commits = deletion_rollbacks = lock_calls = 0;
   lock_result = 1;
@@ -84,7 +192,9 @@ __wrap_sql_commit (void)
 {
   assert_that (transaction_open, is_true);
   transaction_open = FALSE;
-  deletion_commits++;
+  if (!instance_transaction)
+    deletion_commits++;
+  instance_transaction = FALSE;
 }
 
 void
@@ -127,6 +237,24 @@ __wrap_sql_table_lock_wait (const char *table, int timeout)
   assert_that (deletion_locks->len, is_equal_to (0));
   lock_calls++;
   return lock_result;
+}
+
+int
+__wrap_sql_table_shared_lock_wait (const char *table, int timeout)
+{
+  (void) timeout;
+  assert_that (transaction_open, is_true);
+  assert_that (table, is_equal_to_string ("reports"));
+  lock_calls++;
+  return 1;
+}
+scan_cluster_sql_result_t
+__wrap_scan_cluster_operation_for_report (report_t report,
+                                          scan_cluster_operation_t *operation)
+{
+  (void) operation;
+  assert_that (report, is_equal_to (TEST_REPORT));
+  return existing_operation ? SCAN_CLUSTER_SQL_OK : SCAN_CLUSTER_SQL_NOT_FOUND;
 }
 
 int
@@ -230,6 +358,8 @@ __wrap_handle_openvasd_scan_end (task_t task, scan_lifecycle_result_t rc,
   assert_that (discovery_scan, is_equal_to (discovery));
   assert_that (global_current_report, is_equal_to (TEST_REPORT));
   finalizer_calls++;
+  task_status = report_status = TASK_STATUS_DONE;
+  report_ended = TRUE;
   global_current_report = current_scanner_task = 0;
   return rc;
 }
@@ -266,7 +396,20 @@ report_t
 __wrap_task_running_report (task_t task)
 {
   assert_that (task, is_equal_to (TEST_TASK));
-  return running_report;
+  return !report_ended
+             && (task_status == TASK_STATUS_REQUESTED
+                 || task_status == TASK_STATUS_RUNNING
+                 || task_status == TASK_STATUS_QUEUED)
+           ? latest_report
+           : 0;
+}
+
+int
+__wrap_task_last_report_any_status (task_t task, report_t *report)
+{
+  assert_that (task, is_equal_to (TEST_TASK));
+  *report = task_missing || report_missing ? 0 : latest_report;
+  return 0;
 }
 
 void
@@ -319,6 +462,7 @@ void
 __wrap_set_scan_end_time_epoch (report_t report, time_t timestamp)
 {
   (void) timestamp;
+  report_ended = TRUE;
   assert_that (report, is_equal_to (TEST_REPORT));
   ends++;
 }
@@ -496,7 +640,8 @@ reset_deletion_case (task_status_t status, scanner_type_t type)
   deletion_scanner_type = type;
   task_missing = report_missing = hidden = 0;
   current_scanner_task = TEST_TASK;
-  global_current_report = running_report = TEST_REPORT;
+  global_current_report = latest_report = TEST_REPORT;
+  report_ended = FALSE;
   sleeps = change_at_sleep = starts = ends = 0;
   delete_calls = deletion_begins = deletion_commits = deletion_rollbacks = 0;
   lock_calls = remote_stops = 0;
@@ -712,7 +857,7 @@ Ensure (manage_scan_cluster_openvasd, missing_or_replaced_report_is_not_updated)
                  TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
                is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
   task_missing = 0;
-  running_report = TEST_REPORT + 1;
+  latest_report = TEST_REPORT + 1;
   assert_that (
     handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
     is_equal_to (SCAN_LIFECYCLE_INVALID_CONTEXT));
@@ -796,10 +941,118 @@ Ensure (manage_scan_cluster_openvasd, unsuccessful_end_preserves_outcome_and_cod
       }
 }
 
+Ensure (manage_scan_cluster_openvasd,
+        setup_cancellation_and_failure_preserve_outcomes)
+{
+  const scan_cluster_readiness_result_t results[] = {
+    SCAN_CLUSTER_READINESS_CANCELED, SCAN_CLUSTER_READINESS_FAILED,
+    SCAN_CLUSTER_READINESS_TIMED_OUT, SCAN_CLUSTER_READINESS_ERROR};
+  for (size_t i = 0; i < G_N_ELEMENTS (results); i++)
+    for (int queued = 0; queued <= 1; queued++)
+      {
+        task_status = report_status = TASK_STATUS_REQUESTED;
+        setup_result = results[i];
+        instance_finishes = error_results = sleeps = 0;
+        handler_owned = TRUE;
+        scan_lifecycle_result_t rc = handle_scan_cluster_openvasd_scan_start (
+          TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery);
+        gboolean canceled = setup_result == SCAN_CLUSTER_READINESS_CANCELED;
+        assert_that (rc, is_equal_to (canceled ? SCAN_LIFECYCLE_STOPPED
+                                               : SCAN_LIFECYCLE_START_FAILED));
+        assert_that (task_status,
+                     is_equal_to (canceled ? TASK_STATUS_STOPPED
+                                           : TASK_STATUS_INTERRUPTED));
+        assert_that (report_status, is_equal_to (task_status));
+        assert_that (error_results, is_equal_to (!canceled));
+        assert_that (sleeps, is_equal_to (0));
+        assert_that (instance_finishes, is_equal_to (!queued));
+      }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        stop_during_cleanup_prevents_synchronous_processing)
+{
+  task_status = report_status = TASK_STATUS_RUNNING;
+  stop_during_cleanup = TRUE;
+  assert_that (handle_scan_cluster_openvasd_scan_end (
+                 TEST_TASK, SCAN_LIFECYCLE_FINISHED, FALSE),
+               is_equal_to (SCAN_LIFECYCLE_STOPPED));
+  assert_that (finalizer_calls, is_equal_to (0));
+  assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
+  assert_that (instance_finishes, is_equal_to (1));
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        ownership_failure_only_interrupts_an_unclaimed_start)
+{
+  own_after_setup = FALSE;
+  setup_result = SCAN_CLUSTER_READINESS_ERROR;
+  for (int other_owner = 0; other_owner <= 1; other_owner++)
+    {
+      existing_operation = other_owner;
+      task_status = report_status = TASK_STATUS_REQUESTED;
+      error_results = 0;
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                   is_equal_to (other_owner ? SCAN_LIFECYCLE_INVALID_CONTEXT
+                                            : SCAN_LIFECYCLE_START_FAILED));
+      assert_that (task_status,
+                   is_equal_to (other_owner ? TASK_STATUS_REQUESTED
+                                            : TASK_STATUS_INTERRUPTED));
+      assert_that (error_results, is_equal_to (!other_owner));
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        stop_before_operation_is_not_a_setup_error)
+{
+  own_after_setup = FALSE;
+  stop_before_operation = TRUE;
+  setup_result = SCAN_CLUSTER_READINESS_ABORTED;
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STOPPED));
+  assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
+  assert_that (error_results, is_equal_to (0));
+  assert_that (sleeps, is_equal_to (0));
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        completed_report_reaches_processing_and_operation_finish)
+{
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
+  assert_that (
+    handle_scan_cluster_openvasd_scan (TEST_TASK, TEST_REPORT, TEST_SCAN_ID, 0),
+    is_equal_to (SCAN_LIFECYCLE_FINISHED));
+  assert_that (report_ended, is_true);
+  assert_that (task_running_report (TEST_TASK), is_equal_to (0));
+  assert_that (handle_scan_cluster_openvasd_scan_end (
+                 TEST_TASK, SCAN_LIFECYCLE_FINISHED, discovery),
+               is_equal_to (SCAN_LIFECYCLE_FINISHED));
+  assert_that (finalizer_calls, is_equal_to (1));
+  assert_that (instance_finishes, is_equal_to (1));
+  assert_that (task_status, is_equal_to (TASK_STATUS_DONE));
+  assert_that (report_status, is_equal_to (TASK_STATUS_DONE));
+}
+
 int
 main (void)
 {
   TestSuite *suite = create_test_suite ();
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         completed_report_reaches_processing_and_operation_finish);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         stop_before_operation_is_not_a_setup_error);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         ownership_failure_only_interrupts_an_unclaimed_start);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         stop_during_cleanup_prevents_synchronous_processing);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         setup_cancellation_and_failure_preserve_outcomes);
   TestReporter *reporter = create_text_reporter ();
   int result;
 

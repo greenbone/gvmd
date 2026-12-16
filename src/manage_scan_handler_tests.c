@@ -15,6 +15,91 @@ static gboolean mocked_discovery, saved_discovery;
 static int start_calls, scan_calls, discovery_calls, expected_start_from;
 static int osp_result;
 
+#if ENABLE_SCAN_CLUSTER
+static scan_cluster_handler_result_t acquisition_result;
+static int claim_rollbacks, descriptor_releases;
+static gboolean fail_pipe, fail_grandchild;
+static int fork_calls, fork_attempts;
+gboolean
+__wrap_scan_cluster_handler_owned (report_t report)
+{
+  assert_that (report, is_equal_to (84));
+  return TRUE;
+}
+gboolean
+__wrap_scan_cluster_handler_complete_queue (gboolean processing,
+                                            gboolean canceled, int assets)
+{
+  assert_that (processing,
+               is_equal_to (scan_result == SCAN_LIFECYCLE_FINISHED));
+  assert_that (canceled,
+               is_equal_to (scan_result == SCAN_LIFECYCLE_STOPPED
+                            || scan_result == SCAN_LIFECYCLE_DELETED));
+  removed++;
+  if (processing)
+    {
+      assert_that (assets, is_equal_to (in_assets));
+      processing_calls++;
+    }
+  return TRUE;
+}
+gboolean
+__wrap_scan_cluster_handler_yield_owned (void)
+{
+  requeued++;
+  return TRUE;
+}
+void
+__wrap_scan_cluster_handler_cleanup (void)
+{
+}
+void
+__wrap_scan_cluster_handler_finish_owned (gboolean canceled)
+{
+  (void) canceled;
+}
+scan_cluster_handler_result_t
+__wrap_scan_cluster_handler_claim_queued (task_t task, report_t report)
+{
+  assert_that (task, is_equal_to (42));
+  assert_that (report, is_equal_to (84));
+  return acquisition_result;
+}
+void
+__wrap_scan_cluster_handler_fork_failed (void)
+{
+  claim_rollbacks++;
+}
+void
+__wrap_scan_cluster_handler_release (void)
+{
+  descriptor_releases++;
+}
+pid_t
+__real_fork (void);
+pid_t
+__wrap_fork (void)
+{
+  fork_attempts++;
+  if (fail_grandchild && fork_calls++ == 0)
+    return __real_fork ();
+  errno = EAGAIN;
+  return -1;
+}
+int
+__real_pipe (int[2]);
+int
+__wrap_pipe (int fds[2])
+{
+  if (fail_pipe)
+    {
+      errno = EMFILE;
+      return -1;
+    }
+  return __real_pipe (fds);
+}
+#endif
+
 Describe (manage_scan_handler);
 BeforeEach (manage_scan_handler)
 {
@@ -26,6 +111,12 @@ BeforeEach (manage_scan_handler)
   mocked_discovery = saved_discovery = FALSE;
   start_calls = scan_calls = discovery_calls = expected_start_from = 0;
   osp_result = 0;
+#if ENABLE_SCAN_CLUSTER
+  acquisition_result = SCAN_CLUSTER_HANDLER_ACQUIRED;
+  claim_rollbacks = descriptor_releases = 0;
+  fail_pipe = fail_grandchild = FALSE;
+  fork_calls = fork_attempts = 0;
+#endif
 }
 AfterEach (manage_scan_handler)
 {
@@ -91,7 +182,8 @@ __wrap_handle_openvasd_scan_start (task_t task, target_t target,
                                    gboolean *discovery)
 {
   assert_that (mocked_scanner_type == SCANNER_TYPE_OPENVASD
-               || mocked_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR, is_true);
+                 || mocked_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR,
+               is_true);
   assert_that (task, is_equal_to (42));
   assert_that (target, is_equal_to (77));
   assert_that (scan_id, is_equal_to_string ("report-uuid"));
@@ -154,7 +246,8 @@ __wrap_handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
                              time_t yield_time)
 {
   assert_that (mocked_scanner_type == SCANNER_TYPE_OPENVASD
-               || mocked_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR, is_true);
+                 || mocked_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR,
+               is_true);
   assert_that (task, is_equal_to (42));
   assert_that (report, is_equal_to (84));
   assert_that (scan_id, is_equal_to_string ("report-uuid"));
@@ -281,7 +374,8 @@ Ensure (manage_scan_handler, queue_completion_only_processes_successful_scans)
 Ensure (manage_scan_handler, queue_start_shares_discovery_and_handover)
 {
   const scanner_type_t types[] = {
-    SCANNER_TYPE_OPENVASD, SCANNER_TYPE_OPENVASD_SENSOR,
+    SCANNER_TYPE_OPENVASD,
+    SCANNER_TYPE_OPENVASD_SENSOR,
 #if ENABLE_SCAN_CLUSTER
     SCANNER_TYPE_SCAN_CLUSTER_OPENVASD,
 #endif
@@ -363,10 +457,59 @@ Ensure (manage_scan_handler,
       }
 }
 
+#if ENABLE_SCAN_CLUSTER
+Ensure (manage_scan_handler, missing_cluster_operation_allows_first_dispatch)
+{
+  mocked_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+  acquisition_result = SCAN_CLUSTER_HANDLER_NOT_FOUND;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-1));
+  assert_that (fork_attempts, is_equal_to (1));
+}
+
+Ensure (manage_scan_handler, queue_grandchild_failure_restores_cluster_claim)
+{
+  mocked_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+  fail_grandchild = TRUE;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-1));
+  assert_that (claim_rollbacks, is_equal_to (1));
+}
+
+Ensure (manage_scan_handler, queue_fork_failures_restore_cluster_claim)
+{
+  mocked_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
+  fail_pipe = TRUE;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-1));
+  assert_that (claim_rollbacks, is_equal_to (1));
+  fail_pipe = FALSE;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-1));
+  assert_that (claim_rollbacks, is_equal_to (2));
+  acquisition_result = SCAN_CLUSTER_HANDLER_BUSY;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-2));
+  assert_that (claim_rollbacks, is_equal_to (2));
+  acquisition_result = SCAN_CLUSTER_HANDLER_ERROR;
+  assert_that (fork_scan_handler ("report-uuid", 84, 42, 7, 0),
+               is_equal_to (-1));
+  assert_that (claim_rollbacks, is_equal_to (2));
+}
+#endif
+
 int
 main (void)
 {
   TestSuite *suite = create_test_suite ();
+#if ENABLE_SCAN_CLUSTER
+  add_test_with_context (suite, manage_scan_handler,
+                         queue_fork_failures_restore_cluster_claim);
+  add_test_with_context (suite, manage_scan_handler,
+                         queue_grandchild_failure_restores_cluster_claim);
+  add_test_with_context (suite, manage_scan_handler,
+                         missing_cluster_operation_allows_first_dispatch);
+#endif
   TestReporter *reporter = create_text_reporter ();
   add_test_with_context (suite, manage_scan_handler,
                          queue_completion_only_processes_successful_scans);

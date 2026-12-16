@@ -13,9 +13,11 @@
 
 #include "manage.h"
 #include "manage_openvasd.h"
+#include "manage_scan_cluster.h"
 #include "manage_scan_queue.h"
 #include "manage_sql.h"
 #include "manage_sql_report_common.h"
+#include "manage_sql_scan_cluster.h"
 #include "utils.h"
 
 /**
@@ -29,16 +31,32 @@
  * @param[in]  task    Task to update.
  * @param[in]  report  Report to update.
  * @param[in]  status  Terminal status to set on the task and report.
+ * @param[in]  error   Optional error result for Interrupted scans.
  */
 static void
 finish_scan_cluster_openvasd_scan (task_t task, report_t report,
-                                   task_status_t status)
+                                   task_status_t status, const char *error)
 {
+  gboolean owned = scan_cluster_handler_owned (report);
+  if (owned
+      && !scan_cluster_handler_begin_update (status == TASK_STATUS_STOPPED))
+    return;
+
   time_t now = time (NULL);
-  set_task_run_status (task, status);
+  set_task_run_status_no_notify (task, status);
+  if (status == TASK_STATUS_INTERRUPTED)
+    {
+      result_t result = make_result (
+        task, "", "", "", "", "Error Message",
+        error ? error : "Scan cluster instance handling failed.", NULL);
+      report_add_result (report, result);
+    }
   set_report_scan_run_status (report, status);
   set_task_end_time_epoch (task, now);
   set_scan_end_time_epoch (report, now);
+  if (owned)
+    sql_commit ();
+  notify_task_run_status_changed (task, status);
 }
 
 /**
@@ -61,7 +79,11 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
   task_status_t task_status = task_run_status (task), report_status;
 
   if (task_status_deleting (task_status))
-    return handle_pending_openvasd_task_deletion (task, report);
+    {
+      if (scan_cluster_handler_owned (report))
+        scan_cluster_handler_cleanup ();
+      return handle_pending_openvasd_task_deletion (task, report);
+    }
 
   if (!resource_with_id_exists ("report", report))
     return SCAN_LIFECYCLE_INVALID_CONTEXT;
@@ -73,19 +95,22 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
     return SCAN_LIFECYCLE_STOPPED;
   if (task_status_stopping (task_status) || task_status_stopping (report_status))
     {
-      finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_STOPPED);
+      finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_STOPPED,
+                                         NULL);
       return SCAN_LIFECYCLE_STOPPED;
     }
   if (task_status == TASK_STATUS_DONE && report_status == TASK_STATUS_DONE)
     return SCAN_LIFECYCLE_ALREADY_DONE;
 
+  report_t latest_report;
   if ((task_status != TASK_STATUS_REQUESTED
        && task_status != TASK_STATUS_RUNNING
        && task_status != TASK_STATUS_QUEUED)
       || (report_status != TASK_STATUS_REQUESTED
           && report_status != TASK_STATUS_RUNNING
           && report_status != TASK_STATUS_QUEUED)
-      || task_running_report (task) != report)
+      || task_last_report_any_status (task, &latest_report)
+      || latest_report != report)
     return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
   return SCAN_LIFECYCLE_CONTINUE;
@@ -114,10 +139,55 @@ wait_scan_cluster_openvasd_dummy_step (task_t task, report_t report)
     return rc;
   if (sleep_rc)
     {
-      finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_INTERRUPTED);
+      finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_INTERRUPTED,
+                                         NULL);
       return SCAN_LIFECYCLE_INTERRUPTED;
     }
   return SCAN_LIFECYCLE_CONTINUE;
+}
+
+/**
+ * @brief Fail a start that could not publish an operation without changing an owner.
+ *
+ * Acquire task/report locks and verify that no operation exists before recording
+ * the local failure. A competing operation or a stop/deletion request wins.
+ */
+static gboolean
+fail_unowned_scan_cluster_start (task_t task, report_t report,
+                                 const char *error)
+{
+  sql_begin_immediate ();
+  if (sql_table_shared_lock_wait ("reports", LOCK_TIMEOUT) != 1)
+    goto fail;
+  sql ("SELECT id FROM tasks WHERE id=%llu FOR UPDATE;", task);
+  sql ("SELECT id FROM reports WHERE id=%llu FOR UPDATE;", report);
+  scan_cluster_operation_t operation;
+  task_t owner;
+  report_t latest_report;
+  task_status_t status;
+  if (scan_cluster_operation_for_report (report, &operation)
+        != SCAN_CLUSTER_SQL_NOT_FOUND
+      || report_task (report, &owner) || owner != task
+      || task_last_report_any_status (task, &latest_report)
+      || latest_report != report
+      || task_run_status (task) != TASK_STATUS_REQUESTED
+      || report_scan_run_status (report, &status)
+      || status != TASK_STATUS_REQUESTED)
+    goto fail;
+  set_task_run_status_no_notify (task, TASK_STATUS_INTERRUPTED);
+  result_t result =
+    make_result (task, "", "", "", "", "Error Message", error, NULL);
+  report_add_result (report, result);
+  set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
+  time_t now = time (NULL);
+  set_task_end_time_epoch (task, now);
+  set_scan_end_time_epoch (report, now);
+  sql_commit ();
+  notify_task_run_status_changed (task, TASK_STATUS_INTERRUPTED);
+  return TRUE;
+fail:
+  sql_rollback ();
+  return FALSE;
 }
 
 /**
@@ -141,30 +211,99 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
                                          gboolean wait_until_active,
                                          gboolean *discovery_out)
 {
-  /* Dummy start: wait five seconds instead of creating an instance and
-   * submitting the scan to openvasd. It always becomes active before returning
-   * and produces no discovery results. */
+  /* Keep the assigned instance unused while dummy scan execution runs. */
   (void) target;
   (void) scan_id;
   (void) from;
-  (void) wait_until_active;
   *discovery_out = FALSE;
   report_t report = global_current_report;
   scan_lifecycle_result_t rc =
-    wait_scan_cluster_openvasd_dummy_step (task, report);
+    scan_cluster_openvasd_scan_lifecycle (task, report);
   if (rc != SCAN_LIFECYCLE_CONTINUE)
     return rc == SCAN_LIFECYCLE_ALREADY_DONE ? SCAN_LIFECYCLE_INVALID_CONTEXT
                                              : rc;
 
-  /* TODO: Make lifecycle checks and updates atomic with the shared lifecycle
-   * locking in the acceptance step; a stop can still race these writes. */
+  const char *setup_error;
+  scan_cluster_readiness_result_t setup =
+    scan_cluster_handler_prepare_instance (task, report, &setup_error);
+  if (setup != SCAN_CLUSTER_READINESS_READY)
+    {
+      /* Failure to acquire ownership must not change another handler's run. */
+      if (!scan_cluster_handler_owned (report))
+        {
+          scan_cluster_operation_t operation;
+          if (scan_cluster_operation_for_report (report, &operation)
+              == SCAN_CLUSTER_SQL_NOT_FOUND)
+            {
+              rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+              if (rc != SCAN_LIFECYCLE_CONTINUE)
+                return rc == SCAN_LIFECYCLE_ALREADY_DONE
+                         ? SCAN_LIFECYCLE_INVALID_CONTEXT
+                         : rc;
+              if (setup == SCAN_CLUSTER_READINESS_ERROR
+                  && fail_unowned_scan_cluster_start (task, report,
+                                                      setup_error))
+                return SCAN_LIFECYCLE_START_FAILED;
+            }
+          return SCAN_LIFECYCLE_INVALID_CONTEXT;
+        }
+      rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+      if (rc == SCAN_LIFECYCLE_CONTINUE)
+        {
+          if (setup == SCAN_CLUSTER_READINESS_CANCELED)
+            {
+              finish_scan_cluster_openvasd_scan (task, report,
+                                                 TASK_STATUS_STOPPED, NULL);
+              rc = SCAN_LIFECYCLE_STOPPED;
+            }
+          else
+            {
+              finish_scan_cluster_openvasd_scan (
+                task, report, TASK_STATUS_INTERRUPTED, setup_error);
+              rc = SCAN_LIFECYCLE_START_FAILED;
+            }
+        }
+      if (!wait_until_active)
+        scan_cluster_handler_finish_owned (rc == SCAN_LIFECYCLE_STOPPED
+                                           || rc == SCAN_LIFECYCLE_DELETED);
+      return rc;
+    }
+
+  rc = wait_scan_cluster_openvasd_dummy_step (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
+    {
+      if (!wait_until_active)
+        scan_cluster_handler_finish_owned (rc == SCAN_LIFECYCLE_STOPPED
+                                           || rc == SCAN_LIFECYCLE_DELETED);
+      return rc == SCAN_LIFECYCLE_ALREADY_DONE ? SCAN_LIFECYCLE_INVALID_CONTEXT
+                                               : rc;
+    }
+
+  if (!scan_cluster_handler_started ())
+    {
+      rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+      if (rc == SCAN_LIFECYCLE_CONTINUE)
+        {
+          finish_scan_cluster_openvasd_scan (task, report,
+                                             TASK_STATUS_INTERRUPTED, NULL);
+          rc = SCAN_LIFECYCLE_START_FAILED;
+        }
+      if (!wait_until_active)
+        scan_cluster_handler_finish_owned (rc == SCAN_LIFECYCLE_STOPPED);
+      return rc;
+    }
+
+  /* The ownership helper holds the lifecycle rows through this handoff. */
   time_t now = time (NULL);
   set_report_slave_progress (report, 0);
   set_task_end_time (task, NULL);
   set_task_start_time_epoch (task, now);
   set_scan_start_time_epoch (report, now);
-  set_task_run_status (task, TASK_STATUS_RUNNING);
+  set_task_run_status_no_notify (task, TASK_STATUS_RUNNING);
   set_report_scan_run_status (report, TASK_STATUS_RUNNING);
+  sql_commit ();
+  notify_task_run_status_changed (task, TASK_STATUS_RUNNING);
+  g_message ("%s: report %llu running at 0%%", __func__, report);
   return SCAN_LIFECYCLE_STARTED;
 }
 
@@ -184,6 +323,12 @@ scan_lifecycle_result_t
 handle_scan_cluster_openvasd_scan (task_t task, report_t report,
                                    const char *scan_id, time_t yield_time)
 {
+  if (!scan_cluster_handler_owned (report))
+    {
+      g_warning ("%s: report %llu has no owned instance assignment", __func__,
+                 report);
+      return SCAN_LIFECYCLE_INVALID_CONTEXT;
+    }
   /* Dummy handling: advance progress by 25 percentage points after each
    * five-second wait until the scan finishes or is stopped. */
   (void) scan_id;
@@ -194,11 +339,17 @@ handle_scan_cluster_openvasd_scan (task_t task, report_t report,
       if (rc != SCAN_LIFECYCLE_CONTINUE)
         return rc == SCAN_LIFECYCLE_ALREADY_DONE ? SCAN_LIFECYCLE_FINISHED : rc;
 
-      /* TODO: Apply the same atomic lifecycle protection as scan start. */
+      if (!scan_cluster_handler_begin_update (FALSE))
+        {
+          rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+          return rc == SCAN_LIFECYCLE_CONTINUE ? SCAN_LIFECYCLE_INVALID_CONTEXT
+                                               : rc;
+        }
       int progress = report_progress (report);
       progress = MIN (MAX (progress, 0) + 25, 100);
       set_report_slave_progress (report, progress);
       update_report_modification_time (report);
+      g_message ("%s: report %llu running at %d%%", __func__, report, progress);
       if (progress == 100)
         {
           /* Leave the run status for the caller's processing handoff. The
@@ -206,8 +357,10 @@ handle_scan_cluster_openvasd_scan (task_t task, report_t report,
           time_t now = time (NULL);
           set_task_end_time_epoch (task, now);
           set_scan_end_time_epoch (report, now);
+          sql_commit ();
           return SCAN_LIFECYCLE_FINISHED;
         }
+      sql_commit ();
       if (yield_time && time (NULL) >= yield_time
           && scan_queue_length () > get_max_active_scan_handlers ())
         return SCAN_LIFECYCLE_ACTIVE;
@@ -227,8 +380,34 @@ scan_lifecycle_result_t
 handle_scan_cluster_openvasd_scan_end (
   task_t task, scan_lifecycle_result_t handle_progress_rc, gboolean discovery)
 {
+  report_t report = global_current_report;
+  if (scan_cluster_handler_owned (report))
+    scan_cluster_handler_cleanup ();
+  if (scan_cluster_handler_owned (report)
+      && resource_with_id_exists ("task", task)
+      && task_status_deleting (task_run_status (task)))
+    handle_progress_rc = scan_cluster_openvasd_scan_lifecycle (task, report);
   if (handle_progress_rc == SCAN_LIFECYCLE_FINISHED)
-    return handle_openvasd_scan_end (task, handle_progress_rc, discovery);
+    {
+      scan_lifecycle_result_t lifecycle =
+        scan_cluster_openvasd_scan_lifecycle (task, report);
+      if (lifecycle != SCAN_LIFECYCLE_CONTINUE
+          && lifecycle != SCAN_LIFECYCLE_ALREADY_DONE)
+        handle_progress_rc = lifecycle;
+      /* TODO: Shared processing claims in step 13 must close the remaining
+       * race with stop/deletion writers after this lifecycle recheck. */
+    }
+  if (handle_progress_rc == SCAN_LIFECYCLE_FINISHED)
+    {
+      scan_lifecycle_result_t result =
+        handle_openvasd_scan_end (task, handle_progress_rc, discovery);
+      scan_cluster_handler_finish_owned (FALSE);
+      return result;
+    }
+  if (scan_cluster_handler_owned (report))
+    scan_cluster_handler_finish_owned (
+      handle_progress_rc == SCAN_LIFECYCLE_STOPPED
+      || handle_progress_rc == SCAN_LIFECYCLE_DELETED);
 
   /* Dummy lifecycle handling already records stop/error outcomes and preserves
    * deletion states. Do not reinterpret these codes through the direct
@@ -241,8 +420,8 @@ handle_scan_cluster_openvasd_scan_end (
 /**
  * @brief Cancel setup or stop and delete the scanner scan before task deletion.
  *
- * Preserve the task's pending deletion status and leave instance release to
- * periodic cleanup.
+ * Preserve pending deletion status. The owning handler cancels the unused
+ * instance; cancellation failures do not prevent local task deletion.
  *
  * @param[in]  task    Task being deleted.
  * @param[in]  report  Report associated with the scan.
@@ -252,10 +431,10 @@ handle_scan_cluster_openvasd_scan_end (
 int
 quiesce_scan_cluster_openvasd_scan (task_t task, report_t report)
 {
-  /* Dummy scans have no remote work to cancel. Real handling will cancel setup
-   * or stop the assigned scanner here, leaving instance release to cleanup. */
+  /* Control-request processes leave cancellation to the owning handler. */
   (void) task;
-  (void) report;
+  if (scan_cluster_handler_owned (report))
+    scan_cluster_handler_cleanup ();
   return 0;
 }
 
