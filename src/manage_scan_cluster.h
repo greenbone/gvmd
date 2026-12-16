@@ -171,8 +171,18 @@ gboolean
 scan_cluster_handler_owned (report_t);
 void
 scan_cluster_handler_release (void);
+scan_cluster_readiness_result_t
+scan_cluster_handler_prepare_instance (task_t, report_t, const char **);
+gboolean
+scan_cluster_handler_started (void);
 gboolean
 scan_cluster_handler_begin_update (gboolean);
+void
+scan_cluster_handler_cleanup (void);
+void
+scan_cluster_handler_finish_owned (gboolean);
+gboolean
+scan_cluster_handler_complete_queue (gboolean, gboolean, int);
 gboolean
 scan_cluster_handler_yield_owned (void);
 void
