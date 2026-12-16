@@ -914,6 +914,12 @@ task_status_t
 task_run_status (task_t);
 
 void
+set_task_run_status_no_notify (task_t, task_status_t);
+
+void
+notify_task_run_status_changed (task_t, task_status_t);
+
+void
 set_task_run_status (task_t, task_status_t);
 
 int
