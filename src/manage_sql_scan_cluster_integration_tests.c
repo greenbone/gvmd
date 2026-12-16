@@ -5,6 +5,7 @@
 /* Native PostgreSQL accessor tests. Run only against an isolated test server.
  */
 #include "ipc.h"
+#include "manage_sql.h"
 #include "manage_sql_scan_cluster.c"
 
 #include <cgreen/cgreen.h>
@@ -41,7 +42,8 @@ BeforeEach (manage_sql_scan_cluster)
   sql ("CREATE TABLE tasks (id SERIAL PRIMARY KEY, run_status integer);");
   sql ("CREATE TABLE reports (id SERIAL PRIMARY KEY, task integer REFERENCES "
        "tasks(id),"
-       " scan_run_status integer, processing_required integer DEFAULT 0);");
+       " scan_run_status integer, processing_required integer DEFAULT 0,"
+       " end_time text);");
   sql (
     "CREATE TABLE scan_queue (report integer UNIQUE,queued_time_secs integer,"
     " queued_time_nano integer,handler_pid integer);");
@@ -325,6 +327,43 @@ Ensure (manage_sql_scan_cluster,
                is_equal_to (SCAN_CLUSTER_SQL_NOT_FOUND));
 }
 
+Ensure (manage_sql_scan_cluster,
+        ended_report_keeps_its_identity_through_finalization)
+{
+  create_ready_assignment ();
+  assert_that (scan_cluster_start_finish (operation,
+                                          SCAN_CLUSTER_START_SCAN_START,
+                                          SCAN_CLUSTER_START_HANDED_OVER),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  sql ("UPDATE tasks SET run_status=%d;", TASK_STATUS_RUNNING);
+  sql ("UPDATE reports SET scan_run_status=%d,end_time='2026-12-16T12:00:00Z';",
+       TASK_STATUS_RUNNING);
+  assert_that (task_running_report (1), is_equal_to (0));
+  report_t latest;
+  assert_that (task_last_report_any_status (1, &latest), is_equal_to (0));
+  assert_that (latest, is_equal_to (1));
+
+  assert_that (scan_cluster_cleanup_require (operation),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  assert_that (scan_cluster_cleanup_begin (operation),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  assert_that (
+    scan_cluster_cleanup_finish (operation, SCAN_CLUSTER_CLEANUP_ACCEPTED),
+    is_equal_to (SCAN_CLUSTER_SQL_OK));
+  /* An end timestamp alone does not permit finishing handler ownership. */
+  assert_that (
+    scan_cluster_handler_finish (operation, SCAN_CLUSTER_START_HANDED_OVER),
+    is_equal_to (SCAN_CLUSTER_SQL_CONFLICT));
+  sql ("UPDATE tasks SET run_status=%d;", TASK_STATUS_DONE);
+  sql ("UPDATE reports SET scan_run_status=%d;", TASK_STATUS_DONE);
+  assert_that (
+    scan_cluster_handler_finish (operation, SCAN_CLUSTER_START_HANDED_OVER),
+    is_equal_to (SCAN_CLUSTER_SQL_OK));
+  assert_that (
+    sql_int ("SELECT handler_state FROM scan_cluster_start_operations;"),
+    is_equal_to (SCAN_CLUSTER_HANDLER_FINISHED));
+}
+
 Ensure (manage_sql_scan_cluster, invalid_state_values_are_rejected_by_accessors)
 {
   create_operation ();
@@ -469,6 +508,8 @@ main (void)
       return 77;
     }
   TestSuite *suite = create_test_suite ();
+  add_test_with_context (suite, manage_sql_scan_cluster,
+                         ended_report_keeps_its_identity_through_finalization);
   add_test_with_context (
     suite, manage_sql_scan_cluster,
     schema_and_create_preserve_existing_records_and_uniqueness);
