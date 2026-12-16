@@ -10,6 +10,7 @@
 #include "manage.h"
 #include "manage_scan_cluster.h"
 #include "manage_scan_locks.h"
+#include "manage_scan_queue.h"
 #include "manage_sql.h"
 #include "manage_sql_report_common.h"
 #include "manage_sql_scan_cluster.h"
@@ -265,6 +266,190 @@ scan_cluster_handler_is_current_run (void)
 }
 
 /**
+ * @brief Check whether an owned operation may continue a node-manager request.
+ *
+ * Setup requires the current Requested task/report run; cleanup only requires
+ * operation ownership.
+ */
+static gboolean
+scan_cluster_handler_request_allowed (gpointer cleanup)
+{
+  if (!scan_cluster_handler_begin_transaction ())
+    return FALSE;
+
+  task_status_t status;
+  gboolean valid =
+    cleanup != NULL
+    || (scan_cluster_handler->operation.report
+        && resource_with_id_exists ("task", scan_cluster_handler->scan.task)
+        && scan_cluster_handler_is_current_run ()
+        && !report_scan_run_status (scan_cluster_handler->scan.report, &status)
+        && status == TASK_STATUS_REQUESTED
+        && task_run_status (scan_cluster_handler->scan.task)
+             == TASK_STATUS_REQUESTED);
+  sql_commit ();
+  return valid;
+}
+
+/**
+ * @brief Describe setup failure without exposing server response bodies.
+ */
+static const char *
+scan_cluster_instance_setup_error_message (
+  scan_cluster_readiness_result_t result,
+  const gvm_scan_node_manager_response_t *response)
+{
+  if (result == SCAN_CLUSTER_READINESS_TIMED_OUT)
+    return "Scan cluster instance readiness timed out.";
+  if (!response)
+    return "Could not prepare scan cluster instance setup.";
+  switch (response->error)
+    {
+    case GVM_SCAN_NODE_MANAGER_TOO_MANY_REQUESTS:
+    case GVM_SCAN_NODE_MANAGER_SERVICE_UNAVAILABLE:
+      return "Scan cluster capacity is unavailable.";
+    case GVM_SCAN_NODE_MANAGER_CONNECTION_FAILED:
+      return "Could not connect to the scan cluster node manager.";
+    case GVM_SCAN_NODE_MANAGER_ACCESS_DENIED:
+      return "Scan cluster node manager authentication or authorization "
+             "failed.";
+    case GVM_SCAN_NODE_MANAGER_NOT_FOUND:
+      return "The assigned scan cluster instance is unavailable.";
+    case GVM_SCAN_NODE_MANAGER_INVALID_RESPONSE:
+      return "Invalid response from the scan cluster node manager.";
+    default:
+      return "Scan cluster instance setup failed.";
+    }
+}
+
+/**
+ * @brief Create, persist, and wait for an instance without submitting a scan.
+ *
+ * @param[in]  task    Task being started.
+ * @param[in]  report  Requested report.
+ * @param[out] error   Optional borrowed error message, valid after return.
+ *
+ * @return Classified readiness outcome. Once acquired, ownership remains held
+ *         until the caller yields or finalizes, including on setup failure.
+ */
+scan_cluster_readiness_result_t
+scan_cluster_handler_prepare_instance (task_t task, report_t report,
+                                       const char **error)
+{
+  if (error)
+    *error = "Could not prepare scan cluster instance setup.";
+  scan_cluster_handler_result_t acquired =
+    scan_cluster_handler_create (task, report);
+  if (acquired != SCAN_CLUSTER_HANDLER_ACQUIRED)
+    {
+      if (acquired == SCAN_CLUSTER_HANDLER_BUSY)
+        return SCAN_CLUSTER_READINESS_ABORTED;
+      g_warning (
+        "%s: could not acquire instance setup ownership for report %llu",
+        __func__, report);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+  if (!scan_cluster_handler_begin_transaction ())
+    return SCAN_CLUSTER_READINESS_ERROR;
+  gboolean fresh = scan_cluster_handler->operation.start_state
+                     == SCAN_CLUSTER_START_INSTANCE_SETUP
+                   && !*scan_cluster_handler->operation.instance_id;
+  sql_commit ();
+  if (!fresh)
+    {
+      g_warning ("%s: report %llu already has an instance or completed setup",
+                 __func__, report);
+      return SCAN_CLUSTER_READINESS_ERROR;
+    }
+
+  gvm_scan_node_manager_response_t *response = NULL;
+  scan_cluster_readiness_result_t result =
+    scan_cluster_node_manager_create_instance (
+      scan_cluster_handler->operation.idempotency_key,
+      scan_cluster_handler_request_allowed, NULL, &response);
+  gvm_scan_cluster_instance_t *instance =
+    response && response->data_type == GVM_SCAN_NODE_MANAGER_DATA_TYPE_INSTANCE
+      ? response->data.instance
+      : NULL;
+  if (instance
+      && gvm_scan_node_manager_instance_id_valid (instance->instance_id))
+    {
+      g_message ("%s: report %llu received instance %s in state %s", __func__,
+                 report, instance->instance_id,
+                 gvm_scan_cluster_instance_state_to_str (instance->state));
+      if (!scan_cluster_handler_begin_transaction ())
+        result = SCAN_CLUSTER_READINESS_ERROR;
+      else if (scan_cluster_start_store_instance (
+                 scan_cluster_handler->operation.id, instance)
+               != SCAN_CLUSTER_SQL_OK)
+        {
+          sql_rollback ();
+          g_warning (
+            "%s: could not persist instance %s for report %llu; canceling it",
+            __func__, instance->instance_id, report);
+          gvm_scan_node_manager_response_t *cancellation = NULL;
+          scan_cluster_cancel_result_t canceled =
+            scan_cluster_node_manager_cancel_instance (
+              instance->instance_id, scan_cluster_handler_request_allowed,
+              GINT_TO_POINTER (1), &cancellation);
+          if (canceled != SCAN_CLUSTER_CANCEL_ACCEPTED)
+            g_warning ("%s: cancellation of unpersisted instance %s failed; "
+                       "relying on TTL",
+                       __func__, instance->instance_id);
+          gvm_scan_node_manager_response_free (cancellation);
+          result = SCAN_CLUSTER_READINESS_ERROR;
+        }
+      else
+        {
+          sql_commit ();
+          g_strlcpy (scan_cluster_handler->operation.instance_id,
+                     instance->instance_id,
+                     sizeof (scan_cluster_handler->operation.instance_id));
+        }
+    }
+
+  if (result == SCAN_CLUSTER_READINESS_PENDING)
+    {
+      gchar *id = g_strdup (scan_cluster_handler->operation.instance_id);
+      gvm_scan_node_manager_response_free (response);
+      response = NULL;
+      result = scan_cluster_node_manager_wait_for_readiness (
+        id, scan_cluster_handler_request_allowed, NULL, &response);
+      g_free (id);
+      instance =
+        response
+            && response->data_type == GVM_SCAN_NODE_MANAGER_DATA_TYPE_INSTANCE
+          ? response->data.instance
+          : NULL;
+    }
+  if (result == SCAN_CLUSTER_READINESS_READY)
+    {
+      if (!scan_cluster_handler_request_allowed (NULL)
+          || !scan_cluster_handler_begin_transaction ())
+        result = SCAN_CLUSTER_READINESS_ABORTED;
+      else if (scan_cluster_start_mark_ready (
+                 scan_cluster_handler->operation.id, instance)
+               != SCAN_CLUSTER_SQL_OK)
+        {
+          sql_rollback ();
+          result = SCAN_CLUSTER_READINESS_ERROR;
+        }
+      else
+        {
+          sql_commit ();
+          scan_cluster_handler->operation.start_state =
+            SCAN_CLUSTER_START_SCAN_START;
+          g_message ("%s: report %llu instance %s is ready", __func__, report,
+                     scan_cluster_handler->operation.instance_id);
+        }
+    }
+  if (error)
+    *error = scan_cluster_instance_setup_error_message (result, response);
+  gvm_scan_node_manager_response_free (response);
+  return result;
+}
+
+/**
  * @brief Lock and recheck the current run before a scan-status update.
  *
  * @param[in] stopping  Allow a stop request while recording a stopped outcome.
@@ -300,6 +485,228 @@ scan_cluster_handler_begin_update (gboolean stopping)
    * stop_scan_cluster_openvasd_scan uses set_task_run_status(), whose current
    * report update precedes its task update. Align that writer's lock order to
    * avoid report/task lock inversions with this handler. */
+  return TRUE;
+}
+
+/**
+ * @brief Prepare setup handoff under locked lifecycle checks.
+ *
+ * On success the caller publishes Running and commits the open transaction.
+ */
+gboolean
+scan_cluster_handler_started (void)
+{
+  if (!scan_cluster_handler_begin_update (FALSE))
+    return FALSE;
+  if (scan_cluster_start_finish (scan_cluster_handler->operation.id,
+                                 SCAN_CLUSTER_START_SCAN_START,
+                                 SCAN_CLUSTER_START_HANDED_OVER)
+      != SCAN_CLUSTER_SQL_OK)
+    {
+      sql_rollback ();
+      return FALSE;
+    }
+  scan_cluster_handler->operation.start_state = SCAN_CLUSTER_START_HANDED_OVER;
+  return TRUE;
+}
+
+/**
+ * @brief Cancel the owned instance once; failures never change scan status.
+ */
+void
+scan_cluster_handler_cleanup (void)
+{
+  if (!scan_cluster_handler_begin_transaction ())
+    return;
+  scan_cluster_operation_t *operation = &scan_cluster_handler->operation;
+  if (!*operation->instance_id
+      || operation->cleanup_state == SCAN_CLUSTER_CLEANUP_ACCEPTED
+      || operation->cleanup_state == SCAN_CLUSTER_CLEANUP_FAILED)
+    {
+      sql_commit ();
+      return;
+    }
+  if (scan_cluster_cleanup_require (operation->id) != SCAN_CLUSTER_SQL_OK
+      || scan_cluster_cleanup_begin (operation->id) != SCAN_CLUSTER_SQL_OK)
+    {
+      sql_rollback ();
+      g_warning ("%s: could not claim instance cleanup for operation %llu",
+                 __func__, operation->id);
+      return;
+    }
+  sql_commit ();
+
+  gvm_scan_node_manager_response_t *response = NULL;
+  scan_cluster_cancel_result_t result =
+    scan_cluster_node_manager_cancel_instance (
+      operation->instance_id, scan_cluster_handler_request_allowed,
+      GINT_TO_POINTER (1), &response);
+  gvm_scan_node_manager_response_free (response);
+  g_message ("%s: cancellation of instance %s %s", __func__,
+             operation->instance_id,
+             result == SCAN_CLUSTER_CANCEL_ACCEPTED ? "accepted" : "failed");
+  if (!scan_cluster_handler_begin_transaction ())
+    return;
+  if (scan_cluster_cleanup_finish (operation->id,
+                                   result == SCAN_CLUSTER_CANCEL_ACCEPTED
+                                     ? SCAN_CLUSTER_CLEANUP_ACCEPTED
+                                     : SCAN_CLUSTER_CLEANUP_FAILED)
+      != SCAN_CLUSTER_SQL_OK)
+    {
+      sql_rollback ();
+      g_warning ("%s: could not persist cleanup outcome for operation %llu",
+                 __func__, operation->id);
+      return;
+    }
+  sql_commit ();
+}
+
+/**
+ * @brief Finish operation state in the caller's locked transaction.
+ */
+static gboolean
+scan_cluster_handler_finish_transaction (gboolean canceled)
+{
+  scan_cluster_operation_t *operation = &scan_cluster_handler->operation;
+  scan_cluster_start_state_t state = operation->start_state;
+  if (state == SCAN_CLUSTER_START_INSTANCE_SETUP
+      || state == SCAN_CLUSTER_START_SCAN_START)
+    {
+      state =
+        canceled ? SCAN_CLUSTER_START_CANCELED : SCAN_CLUSTER_START_FAILED;
+      scan_cluster_sql_result_t result = scan_cluster_start_finish (
+        operation->id, operation->start_state, state);
+      if (result != SCAN_CLUSTER_SQL_OK)
+        {
+          g_warning (
+            "%s: could not change operation %llu setup state from %s "
+            "(%d) to %s (%d) (report %llu, SQL result %s (%d))",
+            __func__, operation->id,
+            scan_cluster_start_state_description (operation->start_state),
+            operation->start_state,
+            scan_cluster_start_state_description (state), state,
+            scan_cluster_handler->scan.report,
+            scan_cluster_sql_result_description (result), result);
+          return FALSE;
+        }
+    }
+  scan_cluster_sql_result_t result =
+    scan_cluster_handler_finish (operation->id, state);
+  if (result != SCAN_CLUSTER_SQL_OK)
+    g_warning (
+      "%s: could not mark operation %llu FINISHED (report %llu, "
+      "SQL result %s (%d), start_state %s (%d), handler_state %s (%d), "
+      "cleanup_state %s (%d), instance %s)",
+      __func__, operation->id, scan_cluster_handler->scan.report,
+      scan_cluster_sql_result_description (result), result,
+      scan_cluster_start_state_description (state), state,
+      scan_cluster_handler_state_description (operation->handler_state),
+      operation->handler_state,
+      scan_cluster_cleanup_state_description (operation->cleanup_state),
+      operation->cleanup_state,
+      *operation->instance_id ? operation->instance_id : "none");
+  return result == SCAN_CLUSTER_SQL_OK;
+}
+
+/**
+ * @brief Finish owned work after outcome/processing handoff and cleanup commit.
+ *
+ * The caller has persisted terminal scan status or processing handoff already.
+ */
+void
+scan_cluster_handler_finish_owned (gboolean canceled)
+{
+  if (!scan_cluster_handler)
+    {
+      g_debug ("%s: skipping finalization without an active handler", __func__);
+      return;
+    }
+  g_debug ("%s: finalizing operation %llu (task %llu, report %llu, "
+           "start_state %s (%d), handler_state %s (%d), cleanup_state %s (%d), "
+           "canceled %s)",
+           __func__, scan_cluster_handler->operation.id,
+           scan_cluster_handler->scan.task, scan_cluster_handler->scan.report,
+           scan_cluster_start_state_description (
+             scan_cluster_handler->operation.start_state),
+           scan_cluster_handler->operation.start_state,
+           scan_cluster_handler_state_description (
+             scan_cluster_handler->operation.handler_state),
+           scan_cluster_handler->operation.handler_state,
+           scan_cluster_cleanup_state_description (
+             scan_cluster_handler->operation.cleanup_state),
+           scan_cluster_handler->operation.cleanup_state,
+           canceled ? "true" : "false");
+  scan_cluster_handler_cleanup ();
+  if (scan_cluster_handler_begin_transaction ())
+    {
+      if (scan_cluster_handler_finish_transaction (canceled))
+        {
+          sql_commit ();
+          g_debug ("%s: committed finalization of operation %llu", __func__,
+                   scan_cluster_handler->operation.id);
+        }
+      else
+        {
+          sql_rollback ();
+          g_warning ("%s: rolled back finalization of operation %llu "
+                     "(task %llu, report %llu); releasing handler ownership",
+                     __func__, scan_cluster_handler->operation.id,
+                     scan_cluster_handler->scan.task,
+                     scan_cluster_handler->scan.report);
+        }
+    }
+  else
+    g_warning ("%s: could not lock or validate operation %llu for finalization "
+               "(task %llu, report %llu); releasing handler ownership",
+               __func__, scan_cluster_handler->operation.id,
+               scan_cluster_handler->scan.task,
+               scan_cluster_handler->scan.report);
+  scan_cluster_handler_release ();
+}
+
+/**
+ * @brief Commit queue removal, processing handoff, and ownership completion.
+ *
+ * @param[in] processing  Request the existing periodic report processing.
+ * @param[in] canceled    Setup ended because of stop/deletion/cancellation.
+ * @param[in] in_assets   Existing task preference for processing.
+ *
+ * @return TRUE on committed completion; FALSE leaves ownership held so the
+ *         caller can honor a stop/deletion that arrived during cleanup.
+ */
+gboolean
+scan_cluster_handler_complete_queue (gboolean processing, gboolean canceled,
+                                     int in_assets)
+{
+  scan_cluster_handler_cleanup ();
+  if (!scan_cluster_handler_begin_transaction ())
+    return FALSE;
+  report_t report = scan_cluster_handler->scan.report;
+  if (processing)
+    {
+      task_status_t status;
+      if (!scan_cluster_handler->operation.report
+          || report_scan_run_status (report, &status)
+          || status != TASK_STATUS_RUNNING
+          || task_run_status (scan_cluster_handler->scan.task)
+               != TASK_STATUS_RUNNING
+          || !scan_cluster_handler_is_current_run ())
+        {
+          sql_rollback ();
+          return FALSE;
+        }
+      /* TODO: Shared report-processing claims in step 13 must also serialize
+       * the periodic processor and the direct backend's completion path. */
+      report_set_processing_required (report, 1, in_assets);
+    }
+  scan_queue_remove (report);
+  if (!scan_cluster_handler_finish_transaction (canceled))
+    {
+      sql_rollback ();
+      return FALSE;
+    }
+  sql_commit ();
+  scan_cluster_handler_release ();
   return TRUE;
 }
 

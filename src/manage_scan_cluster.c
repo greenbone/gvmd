@@ -1019,7 +1019,13 @@ scan_cluster_node_manager_create_instance (
   if (result != SCAN_CLUSTER_REQUEST_COMPLETE)
     return SCAN_CLUSTER_READINESS_ERROR;
 
-  return scan_cluster_instance_response_result (*response, NULL);
+  scan_cluster_readiness_result_t readiness =
+    scan_cluster_instance_response_result (*response, NULL);
+  if (readiness == SCAN_CLUSTER_READINESS_READY
+      || readiness == SCAN_CLUSTER_READINESS_PENDING)
+    g_info ("%s: instance creation succeeded for %s", __func__,
+            (*response)->data.instance->instance_id);
+  return readiness;
 }
 
 /**
@@ -1080,7 +1086,10 @@ scan_cluster_node_manager_cancel_instance (
     SCAN_CLUSTER_REQUEST_CANCEL, instance_id, 0, lifecycle_check,
     lifecycle_context, response);
   if (scan_cluster_cancellation_accepted (*response))
-    return SCAN_CLUSTER_CANCEL_ACCEPTED;
+    {
+      g_info ("%s: instance cancellation accepted for %s", __func__, instance_id);
+      return SCAN_CLUSTER_CANCEL_ACCEPTED;
+    }
   if (result == SCAN_CLUSTER_REQUEST_ABORTED)
     return SCAN_CLUSTER_CANCEL_ABORTED;
   if (result != SCAN_CLUSTER_REQUEST_COMPLETE)
@@ -1161,6 +1170,7 @@ scan_cluster_node_manager_wait_for_readiness (
 
   gint64 deadline = start + duration;
   scan_cluster_request_result_t control;
+  int previous_state = GVM_SCAN_CLUSTER_INSTANCE_STATE_UNDEFINED;
   for (;;)
     {
       gvm_scan_node_manager_response_free (*response);
@@ -1170,8 +1180,21 @@ scan_cluster_node_manager_wait_for_readiness (
         lifecycle_context, response);
       if (control != SCAN_CLUSTER_REQUEST_COMPLETE)
         break;
+      if ((*response)->error == GVM_SCAN_NODE_MANAGER_OK
+          && (*response)->data_type == GVM_SCAN_NODE_MANAGER_DATA_TYPE_INSTANCE
+          && (*response)->data.instance
+          && (int) (*response)->data.instance->state != previous_state)
+        {
+          previous_state = (*response)->data.instance->state;
+          g_message ("%s: instance %s readiness state %s", __func__,
+                     instance_id,
+                     gvm_scan_cluster_instance_state_to_str (previous_state));
+        }
       scan_cluster_readiness_result_t readiness =
         scan_cluster_instance_response_result (*response, instance_id);
+      if (readiness == SCAN_CLUSTER_READINESS_READY)
+        g_info ("%s: instance %s is ready at %s", __func__, instance_id,
+                (*response)->data.instance->base_url);
       if (readiness != SCAN_CLUSTER_READINESS_PENDING)
         return readiness;
 
