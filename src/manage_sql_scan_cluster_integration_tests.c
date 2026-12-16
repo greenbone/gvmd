@@ -215,6 +215,24 @@ Ensure (manage_sql_scan_cluster,
   assert_that (
     sql_int ("SELECT handler_state FROM scan_cluster_start_operations;"),
     is_equal_to (SCAN_CLUSTER_HANDLER_HANDLING));
+  assert_that (scan_cluster_handler_unclaim (operation),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  assert_that (scan_cluster_handler_claim (operation, 1, 1),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  scan_cluster_operation_t snapshot;
+  assert_that (scan_cluster_operation_for_report (1, &snapshot),
+               is_equal_to (SCAN_CLUSTER_SQL_OK));
+  assert_that (snapshot.id, is_equal_to (operation));
+  assert_that (snapshot.report, is_equal_to (1));
+  assert_that (snapshot.instance_id, is_equal_to_string (INSTANCE_UUID));
+  assert_that (snapshot.start_state,
+               is_equal_to (SCAN_CLUSTER_START_HANDED_OVER));
+  assert_that (snapshot.handler_state,
+               is_equal_to (SCAN_CLUSTER_HANDLER_HANDLING));
+  assert_that (snapshot.cleanup_state, is_equal_to (-1));
+  assert_that (scan_cluster_operation_for_report (999, &snapshot),
+               is_equal_to (SCAN_CLUSTER_SQL_NOT_FOUND));
+  assert_that (snapshot.id, is_equal_to (0));
 }
 
 Ensure (manage_sql_scan_cluster,

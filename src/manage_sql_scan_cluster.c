@@ -17,6 +17,108 @@
 #include "sql.h"
 
 /**
+ * @brief Describe persisted scan cluster setup progress.
+ *
+ * @param[in]  state  Setup state to describe.
+ *
+ * @return Borrowed description, including an explicit fallback for unknown values.
+ */
+const char *
+scan_cluster_start_state_description (scan_cluster_start_state_t state)
+{
+  switch (state)
+    {
+    case SCAN_CLUSTER_START_INSTANCE_SETUP:
+      return "instance setup";
+    case SCAN_CLUSTER_START_SCAN_START:
+      return "scan start";
+    case SCAN_CLUSTER_START_HANDED_OVER:
+      return "handed over";
+    case SCAN_CLUSTER_START_FAILED:
+      return "failed";
+    case SCAN_CLUSTER_START_CANCELED:
+      return "canceled";
+    default:
+      return "unknown start state";
+    }
+}
+
+/**
+ * @brief Describe persisted scan cluster handler ownership.
+ *
+ * @param[in]  state  Handler state to describe.
+ *
+ * @return Borrowed description, including an explicit fallback for unknown values.
+ */
+const char *
+scan_cluster_handler_state_description (scan_cluster_handler_state_t state)
+{
+  switch (state)
+    {
+    case SCAN_CLUSTER_HANDLER_WAITING:
+      return "waiting for handler";
+    case SCAN_CLUSTER_HANDLER_HANDLING:
+      return "handling";
+    case SCAN_CLUSTER_HANDLER_FINISHED:
+      return "finished";
+    default:
+      return "unknown handler state";
+    }
+}
+
+/**
+ * @brief Describe a persisted instance cleanup outcome or absence of cleanup.
+ *
+ * @param[in]  state  Cleanup state, or -1 for SQL NULL (not required).
+ *
+ * @return Borrowed description, including an explicit fallback for unknown values.
+ */
+const char *
+scan_cluster_cleanup_state_description (int state)
+{
+  switch (state)
+    {
+    case -1:
+      return "not required";
+    case SCAN_CLUSTER_CLEANUP_PENDING:
+      return "pending";
+    case SCAN_CLUSTER_CLEANUP_IN_PROGRESS:
+      return "in progress";
+    case SCAN_CLUSTER_CLEANUP_ACCEPTED:
+      return "accepted";
+    case SCAN_CLUSTER_CLEANUP_FAILED:
+      return "failed";
+    default:
+      return "unknown cleanup state";
+    }
+}
+
+/**
+ * @brief Describe a scan cluster SQL accessor result.
+ *
+ * @param[in]  result  Accessor result to describe.
+ *
+ * @return Borrowed description, including an explicit fallback for unknown values.
+ */
+const char *
+scan_cluster_sql_result_description (scan_cluster_sql_result_t result)
+{
+  switch (result)
+    {
+    case SCAN_CLUSTER_SQL_OK:
+      return "success";
+    case SCAN_CLUSTER_SQL_NOT_FOUND:
+      return "report or operation not found";
+    case SCAN_CLUSTER_SQL_CONFLICT:
+      return "association, state, or uniqueness conflict";
+    case SCAN_CLUSTER_SQL_ERROR:
+      return "invalid input or SQL failure";
+    default:
+      return "unknown SQL result";
+    }
+}
+
+/**
  * @brief Create the scan cluster tables.
  *
  * Always creates the tables idempotently, independently of feature flags.
@@ -460,6 +562,37 @@ scan_cluster_handler_yield (resource_t operation, task_t task, report_t report)
 }
 
 /**
+ * @brief Restore WAITING after a known fork failure, preserving stop/deletion.
+ *
+ * @param[in] operation  Claimed operation whose file lock is held.
+ *
+ * @return \ref scan_cluster_sql_result_t result.
+ */
+scan_cluster_sql_result_t
+scan_cluster_handler_unclaim (resource_t operation)
+{
+  scan_cluster_sql_result_t result = lock_scan_cluster_operation (operation);
+  if (result != SCAN_CLUSTER_SQL_OK)
+    return result;
+
+  long long ignored;
+  int rc = sql_int64_ps (
+    &ignored,
+    "UPDATE scan_cluster_start_operations o SET handler_state=$2,"
+    "modification_time=$3 WHERE id=$1 AND handler_state=$4"
+    " AND start_state=$5 AND EXISTS"
+    " (SELECT 1 FROM scan_queue q WHERE q.report=o.report) RETURNING o.id;",
+    SQL_RESOURCE_PARAM (operation),
+    SQL_INT_PARAM (SCAN_CLUSTER_HANDLER_WAITING),
+    SQL_RESOURCE_PARAM ((gint64) time (NULL)),
+    SQL_INT_PARAM (SCAN_CLUSTER_HANDLER_HANDLING),
+    SQL_INT_PARAM (SCAN_CLUSTER_START_HANDED_OVER), NULL);
+  return rc == 0   ? SCAN_CLUSTER_SQL_OK
+         : rc == 1 ? SCAN_CLUSTER_SQL_CONFLICT
+                   : SCAN_CLUSTER_SQL_ERROR;
+}
+
+/**
  * @brief Retire only detached finished records after final cleanup.
  */
 static scan_cluster_sql_result_t
@@ -653,6 +786,80 @@ scan_cluster_detach_report (report_t report)
     return SCAN_CLUSTER_SQL_ERROR;
 
   return retire_operation (operation);
+}
+
+/**
+ * @brief Load an operation snapshot without retaining iterator storage.
+ *
+ * @param[in]  operation  Operation to load.
+ * @param[out] snapshot   Owned snapshot, cleared when no row exists.
+ *
+ * @return \ref scan_cluster_sql_result_t result.
+ */
+scan_cluster_sql_result_t
+scan_cluster_operation_get (resource_t operation,
+                            scan_cluster_operation_t *snapshot)
+{
+  if (!snapshot)
+    return SCAN_CLUSTER_SQL_ERROR;
+
+  memset (snapshot, 0, sizeof (*snapshot));
+  iterator_t iterator;
+  init_iterator (
+    &iterator,
+    "SELECT o.id,coalesce(o.report,0),o.uuid,o.idempotency_key,"
+    "coalesce(i.instance_id,''),o.start_state,o.handler_state,"
+    "coalesce(i.cleanup_state,-1)"
+    " FROM scan_cluster_start_operations o LEFT JOIN"
+    " scan_cluster_instances i ON i.id=o.instance WHERE o.id=%llu;",
+    operation);
+  if (!next (&iterator))
+    {
+      cleanup_iterator (&iterator);
+      return SCAN_CLUSTER_SQL_NOT_FOUND;
+    }
+
+  snapshot->id = iterator_int64 (&iterator, 0);
+  snapshot->report = iterator_int64 (&iterator, 1);
+  g_strlcpy (snapshot->uuid, iterator_string (&iterator, 2),
+             sizeof (snapshot->uuid));
+  g_strlcpy (snapshot->idempotency_key, iterator_string (&iterator, 3),
+             sizeof (snapshot->idempotency_key));
+  g_strlcpy (snapshot->instance_id, iterator_string (&iterator, 4),
+             sizeof (snapshot->instance_id));
+  snapshot->start_state = iterator_int (&iterator, 5);
+  snapshot->handler_state = iterator_int (&iterator, 6);
+  snapshot->cleanup_state = iterator_int (&iterator, 7);
+  cleanup_iterator (&iterator);
+
+  return SCAN_CLUSTER_SQL_OK;
+}
+
+/**
+ * @brief Find the immutable operation associated with a report.
+ *
+ * @param[in]  report    Report to look up.
+ * @param[out] snapshot  Owned operation snapshot.
+ *
+ * @return \ref scan_cluster_sql_result_t result.
+ */
+scan_cluster_sql_result_t
+scan_cluster_operation_for_report (report_t report,
+                                   scan_cluster_operation_t *snapshot)
+{
+  if (!snapshot)
+    return SCAN_CLUSTER_SQL_ERROR;
+
+  memset (snapshot, 0, sizeof (*snapshot));
+  long long operation;
+  int rc = sql_int64_ps (&operation,
+                         "SELECT id FROM scan_cluster_start_operations"
+                         " WHERE report=$1;",
+                         SQL_RESOURCE_PARAM (report), NULL);
+  if (rc)
+    return rc == 1 ? SCAN_CLUSTER_SQL_NOT_FOUND : SCAN_CLUSTER_SQL_ERROR;
+
+  return scan_cluster_operation_get (operation, snapshot);
 }
 
 /**

@@ -59,6 +59,15 @@ typedef enum
   SCAN_CLUSTER_SQL_ERROR = -1, /**< Invalid input or SQL failure; roll back. */
 } scan_cluster_sql_result_t;
 
+const char *
+scan_cluster_start_state_description (scan_cluster_start_state_t);
+const char *
+scan_cluster_handler_state_description (scan_cluster_handler_state_t);
+const char *
+scan_cluster_cleanup_state_description (int);
+const char *
+scan_cluster_sql_result_description (scan_cluster_sql_result_t);
+
 void
 create_scan_cluster_tables (void);
 void
@@ -91,6 +100,7 @@ scan_cluster_sql_result_t scan_cluster_handler_claim (resource_t, task_t,
                                                       report_t);
 scan_cluster_sql_result_t scan_cluster_handler_yield (resource_t, task_t,
                                                       report_t);
+scan_cluster_sql_result_t scan_cluster_handler_unclaim (resource_t);
 scan_cluster_sql_result_t
   scan_cluster_handler_finish (resource_t, scan_cluster_start_state_t);
 scan_cluster_sql_result_t scan_cluster_cleanup_require (resource_t);
@@ -99,7 +109,27 @@ scan_cluster_sql_result_t
   scan_cluster_cleanup_finish (resource_t, scan_cluster_cleanup_state_t);
 scan_cluster_sql_result_t scan_cluster_detach_report (report_t);
 
+/**
+ * @brief Owned operation snapshot for handler dispatch and finalization.
+ */
+typedef struct
+{
+  resource_t id;
+  report_t report;
+  gchar uuid[37];
+  gchar idempotency_key[37];
+  gchar instance_id[37];
+  scan_cluster_start_state_t start_state;
+  scan_cluster_handler_state_t handler_state;
+  int cleanup_state; /**< -1 means cleanup is not required. */
+} scan_cluster_operation_t;
+
 /* Read-only accessors. No mutation locking requirements apply. */
+
+scan_cluster_sql_result_t
+scan_cluster_operation_for_report (report_t, scan_cluster_operation_t *);
+scan_cluster_sql_result_t
+scan_cluster_operation_get (resource_t, scan_cluster_operation_t *);
 
 scan_cluster_sql_result_t
 scan_cluster_instance_for_report (report_t, gvm_scan_cluster_instance_t **);
