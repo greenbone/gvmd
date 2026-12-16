@@ -191,6 +191,86 @@ Ensure (manage_utils, icalendar_is_window_active_returns_false_when_inactive)
    assert_that (icalendar_is_window_active (ical_string, now, "UTC"), is_false);
 }
 
+Ensure (manage_utils, icalendar_open_ended_window_starts_and_stays_active)
+{
+  const time_t start = 1577836800; /* 2020-01-01T00:00:00Z */
+  const char *ical_string =
+    "BEGIN:VCALENDAR\n"
+    "PRODID:-//Greenbone.net//NONSGML Greenbone Security Assistant\n"
+    "VERSION:2.0\n"
+    "BEGIN:VEVENT\n"
+    "UID:open-ended-window\n"
+    "DTSTART:20200101T000000Z\n"
+    "END:VEVENT\n"
+    "END:VCALENDAR\n";
+
+  assert_that (icalendar_is_window_active (ical_string, start - 1, "UTC"),
+               is_false);
+  assert_that (icalendar_is_window_active (ical_string, start, "UTC"), is_true);
+  assert_that (icalendar_is_window_active (ical_string, start + 86400, "UTC"),
+               is_true);
+}
+
+Ensure (manage_utils, icalendar_explicit_zero_duration_window_is_open_ended)
+{
+  const time_t after_start = 1577836801; /* 2020-01-01T00:00:01Z */
+  const char *ical_string =
+    "BEGIN:VEVENT\n"
+    "UID:zero-duration-window\n"
+    "DTSTART:20200101T000000Z\n"
+    "DURATION:PT0S\n"
+    "END:VEVENT\n";
+
+  assert_that (icalendar_is_window_active (ical_string, after_start, "UTC"),
+               is_true);
+}
+
+Ensure (manage_utils, icalendar_negative_duration_window_is_inactive)
+{
+  const time_t after_start = 1577836801; /* 2020-01-01T00:00:01Z */
+  const char *ical_string =
+    "BEGIN:VEVENT\n"
+    "UID:negative-duration-window\n"
+    "DTSTART:20200101T000000Z\n"
+    "DTEND:20191231T230000Z\n"
+    "END:VEVENT\n";
+
+  assert_that (icalendar_is_window_active (ical_string, after_start, "UTC"),
+               is_false);
+}
+
+Ensure (manage_utils, icalendar_open_ended_daily_window_stays_active)
+{
+  const time_t start = 1577836800; /* 2020-01-01T00:00:00Z */
+  const char *ical_string =
+    "BEGIN:VEVENT\n"
+    "UID:open-ended-daily-window\n"
+    "DTSTART:20200101T000000Z\n"
+    "RRULE:FREQ=DAILY\n"
+    "END:VEVENT\n";
+
+  assert_that (icalendar_is_window_active (ical_string, start - 1, "UTC"),
+               is_false);
+  assert_that (icalendar_is_window_active (ical_string, start, "UTC"), is_true);
+  assert_that (icalendar_is_window_active (ical_string, start + 86401, "UTC"),
+               is_true);
+}
+
+Ensure (manage_utils, icalendar_window_with_end_time_ends_at_boundary)
+{
+  const time_t end = 1577840400; /* 2020-01-01T01:00:00Z */
+  const char *ical_string =
+    "BEGIN:VEVENT\n"
+    "UID:window-with-end-time\n"
+    "DTSTART:20200101T000000Z\n"
+    "DTEND:20200101T010000Z\n"
+    "END:VEVENT\n";
+
+  assert_that (icalendar_is_window_active (ical_string, end - 1, "UTC"),
+               is_true);
+  assert_that (icalendar_is_window_active (ical_string, end, "UTC"), is_false);
+}
+
 /* clean_hosts tests */
 
 Ensure (manage_utils, clean_hosts_simple_host)
@@ -456,6 +536,16 @@ main (int argc, char **argv)
                          icalendar_is_window_active_returns_true_when_active);
   add_test_with_context (suite, manage_utils,
                          icalendar_is_window_active_returns_false_when_inactive);
+  add_test_with_context (suite, manage_utils,
+                         icalendar_open_ended_window_starts_and_stays_active);
+  add_test_with_context (suite, manage_utils,
+                         icalendar_open_ended_daily_window_stays_active);
+  add_test_with_context (suite, manage_utils,
+                         icalendar_explicit_zero_duration_window_is_open_ended);
+  add_test_with_context (suite, manage_utils,
+                         icalendar_negative_duration_window_is_inactive);
+  add_test_with_context (suite, manage_utils,
+                         icalendar_window_with_end_time_ends_at_boundary);
 
   add_test_with_context (suite, manage_utils, clean_hosts_string_zeroes);
 
