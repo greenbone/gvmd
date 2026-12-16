@@ -12,6 +12,8 @@
 #define _GVMD_MANAGE_SCAN_CLUSTER_H
 
 #if ENABLE_SCAN_CLUSTER
+#include "manage_resources_types.h"
+
 #include <glib.h>
 #include <gvm/scan_cluster/node_manager.h>
 
@@ -144,6 +146,37 @@ scan_cluster_readiness_result_t
 scan_cluster_node_manager_wait_for_readiness (
   const char *, scan_cluster_request_check_t, gpointer,
   gvm_scan_node_manager_response_t **);
+
+/* Operation ownership and normal-path instance coordination. */
+
+/**
+ * @brief Operation creation/claim outcomes, independent of scan status.
+ */
+typedef enum
+{
+  SCAN_CLUSTER_HANDLER_ACQUIRED = 0, /**< Operation ownership acquired. */
+  SCAN_CLUSTER_HANDLER_BUSY =
+    1, /**< File lock or this process already has an owner. */
+  SCAN_CLUSTER_HANDLER_NOT_FOUND =
+    2, /**< No operation to claim; no ownership acquired. */
+  SCAN_CLUSTER_HANDLER_ERROR =
+    -1, /**< Lock, database, or association failure. */
+} scan_cluster_handler_result_t;
+
+scan_cluster_handler_result_t
+scan_cluster_handler_create (task_t, report_t);
+scan_cluster_handler_result_t
+scan_cluster_handler_claim_queued (task_t, report_t);
+gboolean
+scan_cluster_handler_owned (report_t);
+void
+scan_cluster_handler_release (void);
+gboolean
+scan_cluster_handler_begin_update (gboolean);
+gboolean
+scan_cluster_handler_yield_owned (void);
+void
+scan_cluster_handler_fork_failed (void);
 
 #endif /* ENABLE_SCAN_CLUSTER */
 
