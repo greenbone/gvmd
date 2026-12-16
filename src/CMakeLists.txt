@@ -257,6 +257,7 @@ set(
   manage_permissions.c
   manage_pg.c
   manage_scan_handler.c
+  manage_scan_locks.c
   manage_scan_queue.c
   manage_scanner_relays.c
   manage_schedules.c
@@ -752,6 +753,19 @@ target_link_options(
     "-Wl,--wrap=task_scanner"
     "-Wl,--wrap=update_http_scanner_scan"
     "-Wl,--wrap=update_report_modification_time"
+)
+add_unit_test(manage-scan-locks "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+target_link_options(
+  manage-scan-locks-test
+  PRIVATE
+    "-Wl,--wrap=lockfile_lock_nb"
+    "-Wl,--wrap=fcntl"
+    "-Wl,--wrap=fcntl64"
+    "-Wl,--wrap=sql"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_rollback"
+    "-Wl,--wrap=sql_table_shared_lock_wait"
 )
 add_unit_test(manage-scan-handler "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 target_link_options(
