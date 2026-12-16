@@ -6325,13 +6325,15 @@ set_report_scheduled (report_t report)
 }
 
 /**
- * @brief Set the run state of a task.
+ * @brief Set the run state of a task without logging or notifications.
+ *
+ * Transaction owners notify after commit with notify_task_run_status_changed().
  *
  * @param[in]  task    Task.
  * @param[in]  status  New run status.
  */
-static void
-set_task_run_status_internal (task_t task, task_status_t status)
+void
+set_task_run_status_no_notify (task_t task, task_status_t status)
 {
   if ((task == current_scanner_task) && global_current_report)
     {
@@ -6348,20 +6350,18 @@ set_task_run_status_internal (task_t task, task_status_t status)
 }
 
 /**
- * @brief Set the run state of a task.
+ * @brief Log and notify a committed task run-state change.
  *
- * Logs and generates event.
+ * May run alerts; call outside transactions and only after a committed update.
  *
- * @param[in]  task    Task.
- * @param[in]  status  New run status.
+ * @param[in]  task    Task whose status changed.
+ * @param[in]  status  Committed run status.
  */
 void
-set_task_run_status (task_t task, task_status_t status)
+notify_task_run_status_changed (task_t task, task_status_t status)
 {
   char *uuid;
   char *name;
-
-  set_task_run_status_internal (task, status);
 
   task_uuid (task, &uuid);
   name = task_name (task);
@@ -6375,6 +6375,21 @@ set_task_run_status (task_t task, task_status_t status)
          (void*) status,
          task,
          (task == current_scanner_task) ? global_current_report : 0);
+}
+
+/**
+ * @brief Set the run state of a task.
+ *
+ * Logs and generates event.
+ *
+ * @param[in]  task    Task.
+ * @param[in]  status  New run status.
+ */
+void
+set_task_run_status (task_t task, task_status_t status)
+{
+  set_task_run_status_no_notify (task, status);
+  notify_task_run_status_changed (task, status);
 }
 
 /**
@@ -18331,7 +18346,7 @@ make_task (char* name, char* comment, int in_assets, int event)
   if (event)
     set_task_run_status (task, TASK_STATUS_NEW);
   else
-    set_task_run_status_internal (task, TASK_STATUS_NEW);
+    set_task_run_status_no_notify (task, TASK_STATUS_NEW);
   sql ("INSERT INTO task_preferences (task, name, value)"
        " VALUES (%llu, 'in_assets', '%s')",
        task,
