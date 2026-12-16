@@ -307,6 +307,7 @@ if(ENABLE_SCAN_CLUSTER)
   list(
     APPEND ALL_MANAGE_SRC
     manage_scan_cluster.c
+    manage_scan_cluster_instances.c
     manage_scan_cluster_openvasd.c
   )
 endif()
@@ -1003,6 +1004,29 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=gvm_scan_node_manager_create_instance"
       "-Wl,--wrap=gvm_scan_node_manager_get_instance"
       "-Wl,--wrap=gvm_scan_node_manager_cancel_instance"
+  )
+  add_unit_test(manage-scan-cluster-instances "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  target_link_options(
+    manage-scan-cluster-instances-test
+    PRIVATE
+      "-Wl,--wrap=sql_begin_immediate"
+      "-Wl,--wrap=sql_commit"
+      "-Wl,--wrap=sql_rollback"
+      "-Wl,--wrap=sql_table_shared_lock_wait"
+      "-Wl,--wrap=sql"
+      "-Wl,--wrap=scan_cluster_handler_unclaim"
+      "-Wl,--wrap=lockfile_lock_nb"
+      "-Wl,--wrap=scan_cluster_operation_for_report"
+      "-Wl,--wrap=scan_cluster_operation_get"
+      "-Wl,--wrap=scan_cluster_start_create"
+      "-Wl,--wrap=scan_cluster_handler_claim"
+      "-Wl,--wrap=scan_cluster_handler_yield"
+      "-Wl,--wrap=report_task"
+      "-Wl,--wrap=report_scan_run_status"
+      "-Wl,--wrap=resource_with_id_exists"
+      "-Wl,--wrap=task_running_report"
+      "-Wl,--wrap=task_last_report_any_status"
+      "-Wl,--wrap=task_run_status"
   )
   add_unit_test(manage-scan-cluster-openvasd "${ALL_OBJECTS}" "${EXTRA_SRC}")
   target_link_options(
