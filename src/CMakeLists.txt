@@ -888,6 +888,11 @@ target_link_options(
   manage-sql-secinfo-test
   PRIVATE "-Wl,--wrap=sql" "-Wl,--wrap=sql_int64_0"
 )
+add_unit_test(
+  manage-sql-report-configs
+  "${ALL_OBJECTS}"
+  "${ALL_MANAGE_SQL_SRC}"
+)
 
 set(
   ALL_OBJECTS
