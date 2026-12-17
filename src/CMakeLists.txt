@@ -86,6 +86,7 @@ endif(ENABLE_AD_INTEGRATION)
 if(ENABLE_SCAN_CLUSTER)
   pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
   pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
+  pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=23.22)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -995,6 +996,18 @@ set(EXTRA_SRC ${ALL_MANAGE_SRC})
 add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 
 if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(manage-http-scanner "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  target_link_options(
+    manage-http-scanner-test
+    PRIVATE
+      "-Wl,--wrap=scan_cluster_config_ready"
+      "-Wl,--wrap=get_scan_cluster_scanner_client_cert"
+      "-Wl,--wrap=get_scan_cluster_scanner_client_key"
+      "-Wl,--wrap=get_scan_cluster_scanner_ca_cert"
+      "-Wl,--wrap=http_scanner_connector_new"
+      "-Wl,--wrap=http_scanner_connector_builder"
+      "-Wl,--wrap=http_scanner_connector_free"
+  )
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
   set(SCAN_CLUSTER_REQUEST_TEST_SRC ${EXTRA_SRC})
   list(REMOVE_ITEM SCAN_CLUSTER_REQUEST_TEST_SRC manage_scan_cluster.c)

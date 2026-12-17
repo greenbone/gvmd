@@ -14,6 +14,12 @@
 #include "manage_sql.h"
 #include "manage_scan_queue.h"
 
+#if ENABLE_SCAN_CLUSTER
+#include "manage_scan_cluster.h"
+
+#include <gvm/http/httputils.h>
+#endif
+
 #undef G_LOG_DOMAIN
 /**
  * @brief GLib log domain.
@@ -124,6 +130,77 @@ http_scanner_connect (scanner_t scanner, const char *scan_id)
 
   return connection;
 }
+
+#if ENABLE_SCAN_CLUSTER
+/**
+ * @brief Build an HTTPS scanner connection for an assigned instance.
+ *
+ * Borrows the instance and copies its endpoint and configured scanner TLS
+ * credentials. The returned server certificate is metadata, not a trust source.
+ * Performs no instance requests or scanner-record/relay lookups.
+ *
+ * @param[in]  instance  Assigned instance with an absolute HTTPS base URL.
+ * @param[in]  scan_id   Report UUID used as the scanner scan ID.
+ *
+ * @return Owned connector, or NULL for invalid input, unavailable
+ * configuration, or connector setup failure. Free with
+ * http_scanner_connector_free().
+ */
+http_scanner_connector_t
+http_scanner_connect_instance (const gvm_scan_cluster_instance_t *instance,
+                               const char *scan_id)
+{
+  if (!instance || !instance->base_url || !scan_id || !*scan_id)
+    {
+      g_warning ("%s: missing instance endpoint or scan ID", __func__);
+      return NULL;
+    }
+  if (!scan_cluster_config_ready ())
+    {
+      g_warning ("%s: scan cluster configuration is unavailable", __func__);
+      return NULL;
+    }
+
+  gchar *base_url = g_strdup (instance->base_url);
+  if (!gvm_http_normalize_base_url (base_url, GVM_HTTP_SCHEME_HTTPS))
+    {
+      g_warning ("%s: invalid HTTPS instance endpoint", __func__);
+      g_free (base_url);
+      return NULL;
+    }
+
+  http_scanner_connector_t connector = http_scanner_connector_new ();
+  if (!connector)
+    g_warning ("%s: could not allocate scanner connector", __func__);
+  else if (http_scanner_connector_builder (connector, HTTP_SCANNER_BASE_URL,
+                                           base_url)
+             != HTTP_SCANNER_OK
+           || http_scanner_connector_builder (connector, HTTP_SCANNER_SCAN_ID,
+                                              scan_id)
+                != HTTP_SCANNER_OK
+           || http_scanner_connector_builder (
+                connector, HTTP_SCANNER_CERT,
+                get_scan_cluster_scanner_client_cert ())
+                != HTTP_SCANNER_OK
+           || http_scanner_connector_builder (
+                connector, HTTP_SCANNER_KEY,
+                get_scan_cluster_scanner_client_key ())
+                != HTTP_SCANNER_OK
+           || http_scanner_connector_builder (
+                connector, HTTP_SCANNER_CA_CERT,
+                get_scan_cluster_scanner_ca_cert ())
+                != HTTP_SCANNER_OK)
+    {
+      g_warning ("%s: could not configure instance scanner connector",
+                 __func__);
+      http_scanner_connector_free (connector);
+      connector = NULL;
+    }
+
+  g_free (base_url);
+  return connector;
+}
+#endif /* ENABLE_SCAN_CLUSTER */
 
 /**
  * @brief Prepare a report for resuming an HTTP scanner scan
