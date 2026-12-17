@@ -176,13 +176,6 @@ __wrap_task_run_status (task_t task)
   return mocked_task_status;
 }
 
-char *
-__wrap_task_owner_uuid (task_t task)
-{
-  assert_that (task, is_equal_to (42));
-  return g_strdup ("task-owner-uuid");
-}
-
 int
 __wrap_task_uuid (task_t task, char **uuid)
 {
@@ -191,10 +184,10 @@ __wrap_task_uuid (task_t task, char **uuid)
   return 0;
 }
 
-int
-__wrap_scans_blocked_by_maintenance_window (const char *uuid)
+gboolean
+__wrap_task_blocked_by_maintenance_window (task_t task)
 {
-  assert_that (uuid, is_equal_to_string ("task-owner-uuid"));
+  assert_that (task, is_equal_to (42));
   maintenance_checks++;
   return maintenance_active;
 }

@@ -72,10 +72,7 @@ static gboolean
 interrupt_queued_scan_for_maintenance (task_t task, report_t report,
                                        const char *scan_id)
 {
-  gchar *owner_uuid = task_owner_uuid (task);
-  gboolean blocked =
-    owner_uuid && scans_blocked_by_maintenance_window (owner_uuid);
-  g_free (owner_uuid);
+  gboolean blocked = task_blocked_by_maintenance_window (task);
 
   if (blocked)
     {
@@ -84,12 +81,12 @@ interrupt_queued_scan_for_maintenance (task_t task, report_t report,
 
       task_uuid (task, &task_id);
       g_message ("Interrupting queued scan for task %s (report %s)"
-                 " during maintenance window",
+                 " during the task owner's maintenance window",
                  task_id ? task_id : "unknown", scan_id);
       g_free (task_id);
 
       set_task_interrupted (task, "Task cannot be started or resumed"
-                                  " in maintenance window");
+                                  " during the task owner's maintenance window");
       set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
       set_task_end_time_epoch (task, now);
       set_scan_end_time_epoch (report, now);

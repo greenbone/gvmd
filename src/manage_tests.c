@@ -27,6 +27,8 @@ static int handler_exit_status;
 static scan_lifecycle_result_t start_result, poll_result, finalizer_result;
 static int start_calls, poll_calls, finalizer_calls, reinit_calls, session_calls;
 static int sentry_closes;
+static gboolean mock_owner_window;
+static const char *active_window_user;
 #if ENABLE_SCAN_CLUSTER
 static gboolean mocked_cluster_config_ready;
 static int cluster_readiness_checks;
@@ -54,6 +56,8 @@ BeforeEach (manage)
   poll_result = finalizer_result = SCAN_LIFECYCLE_FINISHED;
   start_calls = poll_calls = finalizer_calls = reinit_calls = session_calls = 0;
   sentry_closes = 0;
+  mock_owner_window = FALSE;
+  active_window_user = NULL;
 #if ENABLE_SCAN_CLUSTER
   mocked_cluster_config_ready = TRUE;
   cluster_readiness_checks = 0;
@@ -86,6 +90,12 @@ AfterEach (manage)
 
 int __real_run_osp_scan_get_report (task_t, int, char **);
 gboolean __real_find_resource_no_acl (const char *, const char *, resource_t *);
+gboolean __real_find_resource_with_permission (const char *, const char *,
+                                              resource_t *, const char *, int);
+gchar *__real_resource_uuid (const gchar *, resource_t);
+char *__real_task_owner_uuid (task_t);
+char *__real_setting_maintenance_window_for_user (const char *);
+char *__real_setting_timezone_for_user (const char *);
 void __real_scan_queue_add (report_t);
 void __real_set_task_run_status (task_t, task_status_t);
 void __real_set_report_scan_run_status (report_t, task_status_t);
@@ -157,6 +167,57 @@ __wrap_run_osp_scan_get_report (task_t task, int from, char **uuid)
   global_current_report = 84 + queued_reports;
   *uuid = g_strdup_printf ("report-%d", queued_reports);
   return 0;
+}
+
+gboolean
+__wrap_find_resource_with_permission (const char *type, const char *uuid,
+                                      resource_t *resource,
+                                      const char *permission, int trash)
+{
+  if (!mock_owner_window)
+    return __real_find_resource_with_permission (type, uuid, resource,
+                                                 permission, trash);
+  *resource = 0;
+  if (strcmp (type, "task") == 0)
+    *resource = 42;
+  else if (strcmp (type, "scanner") == 0)
+    *resource = 12;
+  return FALSE;
+}
+
+gchar *
+__wrap_resource_uuid (const gchar *type, resource_t resource)
+{
+  if (!mock_owner_window)
+    return __real_resource_uuid (type, resource);
+  return g_strdup ("scanner-uuid");
+}
+
+char *
+__wrap_task_owner_uuid (task_t task)
+{
+  if (!mock_owner_window)
+    return __real_task_owner_uuid (task);
+  return g_strdup ("task-owner");
+}
+
+char *
+__wrap_setting_timezone_for_user (const char *uuid)
+{
+  if (!mock_owner_window)
+    return __real_setting_timezone_for_user (uuid);
+  return g_strdup ("UTC");
+}
+
+char *
+__wrap_setting_maintenance_window_for_user (const char *uuid)
+{
+  if (!mock_owner_window)
+    return __real_setting_maintenance_window_for_user (uuid);
+  if (g_strcmp0 (uuid, active_window_user) != 0)
+    return NULL;
+  return g_strdup ("BEGIN:VEVENT\nUID:active-maintenance-window\n"
+                   "DTSTART:20200101T000000Z\nEND:VEVENT\n");
 }
 
 gboolean
@@ -1523,6 +1584,37 @@ Ensure (manage, get_certificate_info_returns_serial)
 //
 // Should be easier to do after splitting Manager source code up.
 
+Ensure (manage, run_task_checks_only_the_task_owner_window)
+{
+  const char *requester_uuid = "requester";
+  gchar *saved_user_uuid = current_credentials.uuid;
+
+  mock_scan_setup = mock_owner_window = TRUE;
+  mocked_scanner_type = SCANNER_TYPE_OPENVAS;
+  set_use_scan_queue (TRUE);
+  current_credentials.uuid = g_strdup (requester_uuid);
+
+  for (expected_start_from = 0; expected_start_from <= 1; expected_start_from++)
+    {
+      char *report_id = NULL;
+      queued_reports = 0;
+
+      active_window_user = "task-owner";
+      assert_that (run_task ("shared-task", &report_id, expected_start_from),
+                   is_equal_to (RUN_TASK_MAINTENANCE));
+      assert_that (queued_reports, is_equal_to (0));
+
+      active_window_user = requester_uuid;
+      assert_that (run_task ("shared-task", &report_id, expected_start_from),
+                   is_equal_to (RUN_TASK_OK_REQUESTED));
+      assert_that (queued_reports, is_equal_to (1));
+      g_free (report_id);
+    }
+
+  g_free (current_credentials.uuid);
+  current_credentials.uuid = saved_user_uuid;
+}
+
 /* Test suite. */
 
 int
@@ -1533,6 +1625,9 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage,
+                         run_task_checks_only_the_task_owner_window);
 
   add_test_with_context (suite, manage,
                          disabled_openvasd_stop_preserves_task_and_context);
