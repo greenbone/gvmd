@@ -1019,6 +1019,9 @@ find_task_with_permission (const char*, task_t*, const char *);
 gboolean
 find_trash_task_with_permission (const char*, task_t*, const char *);
 
+char *
+task_owner_uuid (task_t);
+
 void
 reset_task (task_t);
 
@@ -1149,6 +1152,9 @@ run_status_name (task_status_t);
 
 void
 set_task_interrupted (task_t, const gchar *);
+
+int
+scans_blocked_by_maintenance_window (const char *);
 
 run_task_return_t
 start_task (const char *, char**);

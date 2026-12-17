@@ -221,9 +221,6 @@ static void report_severity_data (report_t, const char *, const get_data_t *,
 
 static int cache_report_counts (report_t, int, int, severity_data_t*);
 
-static char*
-task_owner_uuid (task_t);
-
 static int
 user_ensure_in_db (const gchar *, const gchar *);
 
@@ -5725,13 +5722,13 @@ task_owner_name (task_t task)
 }
 
 /**
- * @brief Return the name of the owner of a task.
+ * @brief Return the UUID of the owner of a task.
  *
  * @param[in]  task  Task.
  *
- * @return Newly allocated user name.
+ * @return Newly allocated owner UUID, or NULL if the task has no owner.
  */
-static char*
+char *
 task_owner_uuid (task_t task)
 {
   return sql_string ("SELECT uuid FROM users WHERE id ="
