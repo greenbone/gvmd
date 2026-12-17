@@ -148,22 +148,73 @@ target_openvasd_add_credentials (openvasd_target_t *openvasd_target,
 #endif /* ENABLE_CREDENTIAL_STORES */
 
 /**
- * @brief Launch an OpenVAS via openvasd task.
+ * @brief Send scan creation and start requests, checking both responses.
+ *
+ * @param[in]  connector    Borrowed report-selected scanner connector.
+ * @param[in]  scan_config  Borrowed JSON scan configuration.
+ * @param[out] error        Allocated diagnostic on failure; caller frees it.
+ *
+ * @return \ref scan_lifecycle_result_t submission outcome, STARTED or START_FAILED.
+ */
+static scan_lifecycle_result_t
+create_and_start_openvasd_scan (http_scanner_connector_t connector,
+                                char *scan_config, char **error)
+{
+  if (!scan_config)
+    {
+      *error = g_strdup ("Could not build scanner scan configuration.");
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  const char *action = "create";
+  http_scanner_resp_t response =
+    http_scanner_create_scan (connector, scan_config);
+  if (response && response->code >= 200 && response->code < 300)
+    {
+      http_scanner_response_cleanup (response);
+      action = "start";
+      response = http_scanner_start_scan (connector);
+    }
+
+  scan_lifecycle_result_t outcome = SCAN_LIFECYCLE_STARTED;
+  if (!response)
+    {
+      *error =
+        g_strdup_printf ("No response to scanner scan %s request.", action);
+      outcome = SCAN_LIFECYCLE_START_FAILED;
+    }
+  else if (response->code < 200 || response->code >= 300)
+    {
+      *error = g_strdup_printf ("Scanner scan %s failed (response code %ld).",
+                                action, response->code);
+      outcome = SCAN_LIFECYCLE_START_FAILED;
+    }
+  http_scanner_response_cleanup (response);
+  return outcome;
+}
+
+/**
+ * @brief Prepare and submit an OpenVAS scan through its report-selected connector.
+ *
+ * Does not record a local start outcome or wait for scanner activation. The
+ * caller coordinates ownership, lifecycle checks, and status changes. Existing
+ * resume preparation may trim the partial report when a restart is required.
  *
  * @param[in]   task           The task.
  * @param[in]   target         The target.
  * @param[in]   scan_id        The scan uuid.
  * @param[in]   from           0 start from beginning, 1 continue from stopped,
  *                             2 continue if stopped else start from beginning.
- * @param[out]  error          Error return.
+ * @param[out]  error          Allocated diagnostic when available; caller frees it.
  * @param[out]  discovery_out  Returns TRUE if all OIDs are labeled
  *                             as discovery in the used scan config.
  *
- * @return An http code on success, -1 if error.
+ * @return \ref scan_lifecycle_result_t submission outcome. An existing
+ *         resumable scan also returns STARTED without submitting another scan.
  */
-static int
-launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
-                         int from, char **error, gboolean *discovery_out)
+scan_lifecycle_result_t
+submit_openvasd_scan (task_t task, target_t target, const char *scan_id,
+                      int from, char **error, gboolean *discovery_out)
 {
   http_scanner_connector_t connector;
   char *hosts_str, *ports_str, *exclude_hosts_str, *finished_hosts_str;
@@ -175,10 +226,12 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
   GHashTable *vts_hash_table;
   gchar *max_checks, *max_hosts;
   GHashTable *scanner_options;
-  http_scanner_resp_t response;
   int ret, empty;
   config_t config;
   iterator_t scanner_prefs_iter, families, prefs;
+
+  assert (error);
+  *error = NULL;
 
   connector = NULL;
   config = task_config (task);
@@ -192,9 +245,9 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
     {
       ret = prepare_openvasd_scan_for_resume (task, scan_id, error);
       if (ret == 0)
-        return 0;
+        return SCAN_LIFECYCLE_STARTED;
       else if (ret == -1)
-        return -1;
+        return SCAN_LIFECYCLE_START_FAILED;
       finished_hosts_str = report_finished_hosts_str (global_current_report);
       clean_finished_hosts_str = clean_hosts_string (finished_hosts_str);
     }
@@ -282,7 +335,7 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
         g_warning ("%s: Error adding credentials to OpenVASD target: %s",
                    __func__, *error);
       g_slist_free_full (openvasd_targets, (GDestroyNotify) openvasd_target_free);
-      return -1;
+      return SCAN_LIFECYCLE_START_FAILED;
     }
 
 #else
@@ -357,7 +410,7 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
     // Credentials are freed with target
     g_slist_free_full (vts, (GDestroyNotify) openvasd_vt_single_free);
     g_hash_table_destroy (vts_hash_table);
-    return -1;
+    return SCAN_LIFECYCLE_START_FAILED;
   }
 
   /* Setup general scanner preferences */
@@ -482,33 +535,25 @@ launch_openvasd_openvas_task (task_t task, target_t target, const char *scan_id,
       // Credentials are freed with target
       g_slist_free_full (vts, (GDestroyNotify) openvasd_vt_single_free);
       g_hash_table_destroy (scanner_options);
-      return -1;
+      return SCAN_LIFECYCLE_START_FAILED;
     }
 
   gchar *scan_config = NULL;
   scan_config =
     openvasd_build_scan_config_json(openvasd_target, scanner_options, vts);
 
-  response = http_scanner_create_scan (connector, scan_config);
-  if (response->code >= 200 && response->code < 300)
-    {
-      http_scanner_response_cleanup (response);
-      response = http_scanner_start_scan (connector);
-    }
-  else
-    g_warning ("%s: Failed to create scan: %ld", __func__, response->code);
+  scan_lifecycle_result_t outcome =
+    create_and_start_openvasd_scan (connector, scan_config, error);
 
   g_slist_free_full (openvasd_targets,
                      (GDestroyNotify) openvasd_target_free);
   // Credentials are freed with target
   g_slist_free_full (vts, (GDestroyNotify) openvasd_vt_single_free);
   g_hash_table_destroy (scanner_options);
-  ret = response->code;
-  http_scanner_response_cleanup (response);
   http_scanner_connector_free (connector);
   g_free (scan_config);
 
-  return ret;
+  return outcome;
 }
 
 /**
@@ -543,6 +588,119 @@ map_http_scanner_progress_to_lifecycle_result (int result)
 }
 
 /**
+ * @brief Wait for a submitted scan to become queued, running, or finished.
+ *
+ * Uses shared HTTP status/result handling without submitting another scan or
+ * recording submission-failure status. Callers perform their own handover
+ * first.
+ *
+ * @param[in]  task     Task associated with the submitted scan.
+ * @param[in]  report   Report used for status updates and result ingestion.
+ * @param[in]  scan_id  UUID of the scan report.
+ *
+ * @return \ref scan_lifecycle_result_t activation outcome, including pending
+ *         deletion outcomes; scanner polling failures become START_FAILED.
+ */
+scan_lifecycle_result_t
+wait_for_openvasd_scan_activation (task_t task, report_t report,
+                                   const char *scan_id)
+{
+  scan_lifecycle_result_t outcome = SCAN_LIFECYCLE_START_FAILED;
+  scan_lifecycle_result_t deletion = SCAN_LIFECYCLE_CONTINUE;
+  scanner_t scanner = task_scanner (task);
+  http_scanner_connector_t connector = http_scanner_connect (scanner, scan_id);
+  if (connector == NULL)
+    {
+      g_warning ("%s: Could not connect to openvasd scanner", __func__);
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  http_scanner_resp_t response = NULL;
+  gboolean started = FALSE;
+  gboolean queued_status_updated = FALSE;
+  int connection_retry = get_scanner_connection_retry ();
+
+  int retry = connection_retry;
+  while (retry >= 0)
+    {
+      int run_status, sem_op_ret;
+
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != SCAN_LIFECYCLE_CONTINUE)
+        {
+          outcome = deletion;
+          break;
+        }
+      run_status = task_run_status (task);
+      if (run_status == TASK_STATUS_STOPPED
+          || run_status == TASK_STATUS_STOP_REQUESTED)
+        {
+          outcome = SCAN_LIFECYCLE_START_FAILED;
+          break;
+        }
+
+      sem_op_ret = scan_semaphore_update_start (TRUE, task, report);
+      if (sem_op_ret == 1)
+        continue;
+      else if (sem_op_ret)
+        {
+          response = http_scanner_delete_scan (connector);
+          outcome = SCAN_LIFECYCLE_START_FAILED;
+          break;
+        }
+
+      outcome = map_http_scanner_progress_to_lifecycle_result (
+        update_http_scanner_scan (connector, task, report,
+                                  parse_http_scanner_report, &retry,
+                                  &queued_status_updated, &started));
+
+      // Update the report modification time on last scanner connection success
+      if (outcome == SCAN_LIFECYCLE_FINISHED
+          || outcome == SCAN_LIFECYCLE_ACTIVE)
+        update_report_modification_time (report);
+
+      if (scan_semaphore_update_end (TRUE, task, report))
+        {
+          response = http_scanner_delete_scan (connector);
+          outcome = SCAN_LIFECYCLE_START_FAILED;
+          break;
+        }
+
+      deletion = handle_pending_openvasd_task_deletion (task, report);
+      if (deletion != SCAN_LIFECYCLE_CONTINUE)
+        {
+          outcome = deletion;
+          break;
+        }
+
+      // Exit loop on error or if scan finished
+      if (outcome != SCAN_LIFECYCLE_RETRY && outcome != SCAN_LIFECYCLE_ACTIVE)
+        break;
+
+      // Exit loop if scan is queued or started
+      if (outcome == SCAN_LIFECYCLE_ACTIVE
+          && (queued_status_updated || started))
+        break;
+    }
+
+  http_scanner_connector_free (connector);
+  http_scanner_response_cleanup (response);
+
+  if (deletion != SCAN_LIFECYCLE_CONTINUE)
+    return deletion;
+  switch (outcome)
+    {
+    case SCAN_LIFECYCLE_STARTED:
+    case SCAN_LIFECYCLE_FINISHED:
+    case SCAN_LIFECYCLE_ACTIVE:
+    case SCAN_LIFECYCLE_RETRY:
+      return outcome;
+    default:
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+}
+
+/**
  * @brief Handle the start of an OpenVASD scan.
  *
  * @param[in]  task        The task of the OpenVASD scan
@@ -564,21 +722,21 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
                             gboolean *discovery_out)
 {
   char *error = NULL;
-  int rc;
+  scan_lifecycle_result_t outcome;
 
   scan_lifecycle_result_t deletion =
     handle_pending_openvasd_task_deletion (task, global_current_report);
   if (deletion != SCAN_LIFECYCLE_CONTINUE)
     return deletion;
 
-  rc = launch_openvasd_openvas_task (task, target, scan_id, start_from, &error,
+  outcome = submit_openvasd_scan (task, target, scan_id, start_from, &error,
                                      discovery_out);
-  if (rc < 0)
+  if (outcome == SCAN_LIFECYCLE_START_FAILED)
     {
       g_warning ("openvasd start_scan %s: %s", scan_id, error);
-      result_t result = make_osp_result (task, "", "", "",
-                                          threat_message_type ("Error"),
-                                          error, "", "", QOD_DEFAULT, NULL, NULL);
+      result_t result =
+        make_osp_result (task, "", "", "", threat_message_type ("Error"), error,
+                         "", "", QOD_DEFAULT, NULL, NULL);
       report_add_result (global_current_report, result);
     }
   g_free (error);
@@ -587,7 +745,7 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
     handle_pending_openvasd_task_deletion (task, global_current_report);
   if (deletion != SCAN_LIFECYCLE_CONTINUE)
     return deletion;
-  if (rc < 0)
+  if (outcome == SCAN_LIFECYCLE_START_FAILED)
     {
       set_task_run_status (task, TASK_STATUS_DONE);
       set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
@@ -597,106 +755,9 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
       return SCAN_LIFECYCLE_START_FAILED;
     }
 
-  scan_lifecycle_result_t outcome = SCAN_LIFECYCLE_STARTED;
-  if (wait_until_active)
-    {
-      report_t report = global_current_report;
-      scanner_t scanner = task_scanner (task);
-      http_scanner_connector_t connector = http_scanner_connect (scanner,
-                                                                 scan_id);
-      if (connector == NULL)
-        {
-          g_warning ("%s: Could not connect to container image scanner",
-                     __func__);
-          return SCAN_LIFECYCLE_START_FAILED;
-        }
-
-      http_scanner_resp_t response = NULL;
-      gboolean started = FALSE;
-      gboolean queued_status_updated = FALSE;
-      int connection_retry = get_scanner_connection_retry ();
-
-      int retry = connection_retry;
-      outcome = SCAN_LIFECYCLE_START_FAILED;
-      while (retry >= 0)
-        {
-          int run_status, sem_op_ret;
-
-          deletion = handle_pending_openvasd_task_deletion (task, report);
-          if (deletion != SCAN_LIFECYCLE_CONTINUE)
-            {
-              outcome = deletion;
-              break;
-            }
-          run_status = task_run_status (task);
-          if (run_status == TASK_STATUS_STOPPED
-              || run_status == TASK_STATUS_STOP_REQUESTED)
-            {
-              outcome = SCAN_LIFECYCLE_START_FAILED;
-              break;
-            }
-
-          sem_op_ret = scan_semaphore_update_start (TRUE, task, report);
-          if (sem_op_ret == 1)
-            continue;
-          else if (sem_op_ret)
-            {
-              response = http_scanner_delete_scan (connector);
-              outcome = SCAN_LIFECYCLE_START_FAILED;
-              break;
-            }
-
-          outcome = map_http_scanner_progress_to_lifecycle_result (
-            update_http_scanner_scan (connector, task, report,
-                                      parse_http_scanner_report, &retry,
-                                      &queued_status_updated, &started));
-
-          // Update the report modification time on last scanner connection success
-          if (outcome == SCAN_LIFECYCLE_FINISHED
-              || outcome == SCAN_LIFECYCLE_ACTIVE)
-            update_report_modification_time (report);
-
-          if (scan_semaphore_update_end (TRUE, task, report))
-            {
-              response = http_scanner_delete_scan (connector);
-              outcome = SCAN_LIFECYCLE_START_FAILED;
-              break;
-            }
-
-          deletion = handle_pending_openvasd_task_deletion (task, report);
-          if (deletion != SCAN_LIFECYCLE_CONTINUE)
-            {
-              outcome = deletion;
-              break;
-            }
-
-          // Exit loop on error or if scan finished
-          if (outcome != SCAN_LIFECYCLE_RETRY
-              && outcome != SCAN_LIFECYCLE_ACTIVE)
-            break;
-
-          // Exit loop if scan is queued or started
-          if (outcome == SCAN_LIFECYCLE_ACTIVE
-              && (queued_status_updated || started))
-            break;
-        }
-
-      http_scanner_connector_free (connector);
-      http_scanner_response_cleanup (response);
-    }
-
-  if (deletion != SCAN_LIFECYCLE_CONTINUE)
-    return deletion;
-  switch (outcome)
-    {
-    case SCAN_LIFECYCLE_STARTED:
-    case SCAN_LIFECYCLE_FINISHED:
-    case SCAN_LIFECYCLE_ACTIVE:
-    case SCAN_LIFECYCLE_RETRY:
-      return outcome;
-    default:
-      return SCAN_LIFECYCLE_START_FAILED;
-    }
+  return wait_until_active
+           ? wait_for_openvasd_scan_activation (task, global_current_report, scan_id)
+           : outcome;
 }
 
 /**

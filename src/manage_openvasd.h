@@ -18,6 +18,12 @@
 #include <gvm/openvasd/openvasd.h>
 
 scan_lifecycle_result_t
+submit_openvasd_scan (task_t, target_t, const char *, int, char **, gboolean *);
+
+scan_lifecycle_result_t
+wait_for_openvasd_scan_activation (task_t, report_t, const char *);
+
+scan_lifecycle_result_t
 handle_openvasd_scan_start (task_t, target_t, const char *, int, gboolean,
                             gboolean *);
 

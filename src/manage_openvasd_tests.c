@@ -17,6 +17,11 @@ static int begin_result, end_result, deletion_at, deletion_checks,
   resume_result;
 static gboolean connection_fails;
 static char connector_token;
+static int create_code, start_code, create_requests, start_requests;
+static int response_frees, resume_calls;
+static gboolean missing_create_response, missing_start_response;
+
+void __real_http_scanner_response_cleanup (http_scanner_resp_t);
 
 Describe (manage_openvasd);
 BeforeEach (manage_openvasd)
@@ -28,6 +33,10 @@ BeforeEach (manage_openvasd)
   connection_fails = FALSE;
   current_scanner_task = TEST_TASK;
   global_current_report = TEST_REPORT;
+  create_code = 201;
+  start_code = 204;
+  create_requests = start_requests = response_frees = resume_calls = 0;
+  missing_create_response = missing_start_response = FALSE;
 }
 AfterEach (manage_openvasd)
 {
@@ -75,11 +84,49 @@ __wrap_http_scanner_connector_free (http_scanner_connector_t connector)
   return 0;
 }
 
+http_scanner_resp_t
+__wrap_http_scanner_create_scan (http_scanner_connector_t connector,
+                                 char *scan_config)
+{
+  assert_that (connector,
+               is_equal_to ((http_scanner_connector_t) &connector_token));
+  assert_that (scan_config, is_equal_to_string ("{}"));
+  create_requests++;
+  if (missing_create_response)
+    return NULL;
+  http_scanner_resp_t response = g_new0 (struct http_scanner_response, 1);
+  response->code = create_code;
+  return response;
+}
+
+http_scanner_resp_t
+__wrap_http_scanner_start_scan (http_scanner_connector_t connector)
+{
+  assert_that (connector,
+               is_equal_to ((http_scanner_connector_t) &connector_token));
+  assert_that (create_requests, is_equal_to (1));
+  start_requests++;
+  if (missing_start_response)
+    return NULL;
+  http_scanner_resp_t response = g_new0 (struct http_scanner_response, 1);
+  response->code = start_code;
+  return response;
+}
+
+void
+__wrap_http_scanner_response_cleanup (http_scanner_resp_t response)
+{
+  if (response)
+    response_frees++;
+  __real_http_scanner_response_cleanup (response);
+}
+
 int
 __wrap_prepare_http_scanner_scan_for_resume (http_scanner_connector_t connector,
                                              char **error)
 {
   (void) connector;
+  resume_calls++;
   if (resume_result < 0)
     *error = g_strdup ("resume failed");
   return resume_result;
@@ -409,6 +456,135 @@ Ensure (manage_openvasd,
     }
 }
 
+Ensure (manage_openvasd, submission_requires_create_and_start_acceptance)
+{
+  const struct
+  {
+    int create, start;
+    gboolean accepted;
+    const char *failed_action;
+  } cases[] = {
+    {200, 200, TRUE, NULL},      {201, 202, TRUE, NULL},
+    {299, 204, TRUE, NULL},      {-1, 204, FALSE, "create"},
+    {199, 204, FALSE, "create"}, {300, 204, FALSE, "create"},
+    {400, 204, FALSE, "create"}, {503, 204, FALSE, "create"},
+    {201, -1, FALSE, "start"},   {201, 199, FALSE, "start"},
+    {201, 300, FALSE, "start"},  {201, 401, FALSE, "start"},
+    {201, 500, FALSE, "start"},
+  };
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      char *error = NULL;
+      create_requests = start_requests = response_frees = 0;
+      create_code = cases[i].create;
+      start_code = cases[i].start;
+      assert_that (create_and_start_openvasd_scan (
+                     (http_scanner_connector_t) &connector_token, "{}", &error),
+                   is_equal_to (cases[i].accepted
+                                  ? SCAN_LIFECYCLE_STARTED
+                                  : SCAN_LIFECYCLE_START_FAILED));
+      gboolean created = create_code >= 200 && create_code < 300;
+      assert_that (create_requests, is_equal_to (1));
+      assert_that (start_requests, is_equal_to (created));
+      assert_that (response_frees, is_equal_to (created ? 2 : 1));
+      if (cases[i].accepted)
+        assert_that (error, is_null);
+      else
+        assert_that (error, contains_string (cases[i].failed_action));
+      assert_that (task_status, is_equal_to (TASK_STATUS_RUNNING));
+      assert_that (report_status, is_equal_to (TASK_STATUS_RUNNING));
+      assert_that (updates, is_equal_to (0));
+      g_free (error);
+    }
+}
+
+Ensure (manage_openvasd, missing_configuration_or_response_fails_submission)
+{
+  char *error = NULL;
+  assert_that (create_and_start_openvasd_scan (
+                 (http_scanner_connector_t) &connector_token, NULL, &error),
+               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (error, contains_string ("configuration"));
+  assert_that (create_requests, is_equal_to (0));
+  g_clear_pointer (&error, g_free);
+
+  missing_create_response = TRUE;
+  assert_that (create_and_start_openvasd_scan (
+                 (http_scanner_connector_t) &connector_token, "{}", &error),
+               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (error, contains_string ("create"));
+  assert_that (start_requests, is_equal_to (0));
+  assert_that (response_frees, is_equal_to (0));
+  g_clear_pointer (&error, g_free);
+
+  missing_create_response = FALSE;
+  missing_start_response = TRUE;
+  create_requests = 0;
+  assert_that (create_and_start_openvasd_scan (
+                 (http_scanner_connector_t) &connector_token, "{}", &error),
+               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (error, contains_string ("start"));
+  assert_that (start_requests, is_equal_to (1));
+  assert_that (response_frees, is_equal_to (1));
+  g_free (error);
+}
+
+Ensure (manage_openvasd, submission_leaves_outcome_policy_to_its_caller)
+{
+  char *error = NULL;
+  gboolean discovery = TRUE;
+  task_status = report_status = TASK_STATUS_REQUESTED;
+  assert_that (
+    submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error, &discovery),
+    is_equal_to (SCAN_LIFECYCLE_STARTED));
+  assert_that (resume_calls, is_equal_to (1));
+  assert_that (error, is_null);
+  assert_that (discovery, is_true);
+  assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+
+  resume_result = -1;
+  assert_that (
+    submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error, &discovery),
+    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (error, is_equal_to_string ("resume failed"));
+  assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (updates, is_equal_to (0));
+  assert_that (end_times, is_equal_to (0));
+  g_free (error);
+}
+
+Ensure (manage_openvasd, activation_wait_can_follow_a_separate_handover)
+{
+  const struct
+  {
+    int raw;
+    scan_lifecycle_result_t outcome;
+  } cases[] = {{0, SCAN_LIFECYCLE_FINISHED},
+               {2, SCAN_LIFECYCLE_ACTIVE},
+               {1, SCAN_LIFECYCLE_RETRY},
+               {-1, SCAN_LIFECYCLE_START_FAILED}};
+  task_status = report_status = TASK_STATUS_REQUESTED;
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      raw_progress = cases[i].raw;
+      assert_that (
+        wait_for_openvasd_scan_activation (TEST_TASK, TEST_REPORT, "scan-id"),
+        is_equal_to (cases[i].outcome));
+    }
+  assert_that (resume_calls, is_equal_to (0));
+  assert_that (create_requests, is_equal_to (0));
+  assert_that (start_requests, is_equal_to (0));
+  assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+  connection_fails = TRUE;
+  assert_that (
+    wait_for_openvasd_scan_activation (TEST_TASK, TEST_REPORT, "scan-id"),
+    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (end_times, is_equal_to (0));
+}
+
 int
 main (void)
 {
@@ -426,6 +602,14 @@ main (void)
   add_test_with_context (
     suite, manage_openvasd,
     finalization_preserves_direct_status_and_processing_policy);
+  add_test_with_context (suite, manage_openvasd,
+                         submission_requires_create_and_start_acceptance);
+  add_test_with_context (suite, manage_openvasd,
+                         missing_configuration_or_response_fails_submission);
+  add_test_with_context (suite, manage_openvasd,
+                         submission_leaves_outcome_policy_to_its_caller);
+  add_test_with_context (suite, manage_openvasd,
+                         activation_wait_can_follow_a_separate_handover);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);
