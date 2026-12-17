@@ -2294,13 +2294,14 @@ static run_task_return_t
 run_agent_control_task (task_t task, char **report_id);
 #endif
 
-/*
-  * @brief Check if scans are currently blocked by the
-  *        user's maintenance window.
-  *
-  * @return 1 if scans are blocked, 0 if not.
-*/
-static int
+/**
+ * @brief Check if scans are currently blocked by the user's maintenance window.
+ *
+ * @param[in] user_uuid The UUID of the user.
+ *
+ * @return 1 if scans are blocked, 0 if not.
+ */
+int
 scans_blocked_by_maintenance_window (const char *user_uuid)
 {
   gchar *timezone, *maintenance_ical;
