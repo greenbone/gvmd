@@ -1001,6 +1001,16 @@ if(ENABLE_SCAN_CLUSTER)
     manage-http-scanner-test
     PRIVATE
       "-Wl,--wrap=scan_cluster_config_ready"
+      "-Wl,--wrap=scanner_type"
+      "-Wl,--wrap=scanner_has_relay"
+      "-Wl,--wrap=scanner_host"
+      "-Wl,--wrap=scanner_port"
+      "-Wl,--wrap=scanner_ca_pub"
+      "-Wl,--wrap=scanner_key_pub"
+      "-Wl,--wrap=scanner_key_priv"
+      "-Wl,--wrap=find_resource_no_acl"
+      "-Wl,--wrap=scan_cluster_instance_for_report"
+      "-Wl,--wrap=gvm_scan_cluster_instance_free"
       "-Wl,--wrap=get_scan_cluster_scanner_client_cert"
       "-Wl,--wrap=get_scan_cluster_scanner_client_key"
       "-Wl,--wrap=get_scan_cluster_scanner_ca_cert"

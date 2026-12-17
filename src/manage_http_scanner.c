@@ -16,6 +16,8 @@
 
 #if ENABLE_SCAN_CLUSTER
 #include "manage_scan_cluster.h"
+#include "manage_sql_resources.h"
+#include "manage_sql_scan_cluster.h"
 
 #include <gvm/http/httputils.h>
 #endif
@@ -61,8 +63,13 @@ get_preference_from_list (const char *name, GSList *scan_prefs)
 /**
  * @brief Create a new connection to a HTTP scanner.
  *
+ * Cluster connections use the report's persisted instance and configured scanner
+ * TLS credentials. Missing reports/assignments never fall back to scanner-record
+ * endpoints. This function performs no instance creation or node-manager requests.
+ *
  * @param[in]   scanner     Scanner.
- * @param[in]   scan_id     scan uuid for creating http scan.
+ * @param[in]   scan_id     Report UUID used as the scanner scan ID, or NULL for
+ *                         report-independent operations. Required for cluster scans.
  *
  * @return New connection if success, NULL otherwise.
  */
@@ -76,6 +83,44 @@ http_scanner_connect (scanner_t scanner, const char *scan_id)
   const char *protocol;
 
   assert (scanner);
+#if ENABLE_SCAN_CLUSTER
+  if (scanner_type (scanner) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      if (!scan_id || !*scan_id)
+        {
+          g_warning ("%s: report UUID required for scan cluster connection",
+                     __func__);
+          return NULL;
+        }
+
+      /* Scan handlers and schedules already act on an authorized scan; resolve
+       * its report without depending on the current session's permissions. */
+      report_t report;
+      if (find_resource_no_acl ("report", scan_id, &report) || !report)
+        {
+          g_warning ("%s: could not resolve scan cluster report %s", __func__,
+                     scan_id);
+          return NULL;
+        }
+
+      gvm_scan_cluster_instance_t *instance = NULL;
+      scan_cluster_sql_result_t result =
+        scan_cluster_instance_for_report (report, &instance);
+      if (result != SCAN_CLUSTER_SQL_OK)
+        {
+          g_warning ("%s: could not load instance for report %llu: %s (%d)",
+                     __func__, report,
+                     scan_cluster_sql_result_description (result), result);
+          gvm_scan_cluster_instance_free (instance);
+          return NULL;
+        }
+
+      connection = http_scanner_connect_instance (instance, scan_id);
+      gvm_scan_cluster_instance_free (instance);
+      return connection;
+    }
+#endif /* ENABLE_SCAN_CLUSTER */
+
   has_relay = scanner_has_relay (scanner);
   host = scanner_host (scanner, has_relay);
   port = scanner_port (scanner, has_relay);
