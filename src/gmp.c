@@ -29061,7 +29061,8 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                 case RUN_TASK_MAINTENANCE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("resume_task",
-                     "Task cannot be started or resumed in maintenance window"));
+                     "Task cannot be started or resumed during the task"
+                     " owner's maintenance window"));
                   log_event_fail ("task", "Task",
                                   resume_task_data->task_id,
                                   "resumed");
@@ -29351,7 +29352,8 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                 case RUN_TASK_MAINTENANCE:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task",
-                    "Task cannot be started or resumed in maintenance window"));
+                    "Task cannot be started or resumed during the task"
+                    " owner's maintenance window"));
                   log_event_fail ("task", "Task",
                                   start_task_data->task_id,
                                   "started");

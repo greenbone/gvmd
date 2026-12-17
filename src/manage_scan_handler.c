@@ -59,6 +59,42 @@ map_osp_queue_result_to_lifecycle (int result)
 }
 
 /**
+ * @brief Interrupt a queued launch during the task owner's maintenance window.
+ *
+ * @param[in]  task    Task to start or resume.
+ * @param[in]  report  Report for the queued scan.
+ * @param[in]  scan_id UUID of the report.
+ *
+ * @return Whether the queued launch was interrupted.
+ */
+static gboolean
+interrupt_queued_scan_for_maintenance (task_t task, report_t report,
+                                       const char *scan_id)
+{
+  gboolean blocked = task_blocked_by_maintenance_window (task);
+
+  if (blocked)
+    {
+      time_t now = time (NULL);
+      gchar *task_id;
+
+      task_uuid (task, &task_id);
+      g_message ("Interrupting queued scan for task %s (report %s)"
+                 " during the task owner's maintenance window",
+                 task_id ? task_id : "unknown", scan_id);
+      g_free (task_id);
+
+      set_task_interrupted (task, "Task cannot be started or resumed"
+                                  " during the task owner's maintenance window");
+      set_report_scan_run_status (report, TASK_STATUS_INTERRUPTED);
+      set_task_end_time_epoch (task, now);
+      set_scan_end_time_epoch (report, now);
+    }
+
+  return blocked;
+}
+
+/**
  * @brief Handle a OSP scan in the gvmd scan queue.
  *
  * @param[in]  scan_id    UUID of the scan / report to handle.
@@ -66,14 +102,14 @@ map_osp_queue_result_to_lifecycle (int result)
  * @param[in]  task       Row id of the task.
  * @param[in]  start_from 0 start from beginning, 1 continue from stopped,
  *                        2 continue if stopped else start from beginning.
+ * @param[in]  status     Task status read by the queue dispatcher.
  *
  * @return \ref scan_lifecycle_result_t queue outcome.
  */
 static scan_lifecycle_result_t
 handle_queued_osp_scan (const char *scan_id, report_t report, task_t task,
-                        int start_from)
+                        int start_from, task_status_t status)
 {
-  task_status_t status = task_run_status (task);
   gboolean discovery_scan = FALSE;
 
   switch (status)
@@ -119,12 +155,14 @@ handle_queued_osp_scan (const char *scan_id, report_t report, task_t task,
  * @param[in]  start_from 0 start from beginning, 1 continue from stopped,
  *                        2 continue if stopped else start from beginning.
  * @param[in]  type       Scanner type selecting the scan backend.
+ * @param[in]  status     Task status read by the queue dispatcher.
  *
  * @return \ref scan_lifecycle_result_t queue outcome.
  */
 static scan_lifecycle_result_t
 handle_queued_openvasd_scan (const char *scan_id, report_t report, task_t task,
-                             int start_from, scanner_type_t type)
+                             int start_from, scanner_type_t type,
+                             task_status_t status)
 {
   scan_lifecycle_result_t (*start_scan) (task_t, target_t, const char *, int,
                                          gboolean, gboolean *) =
@@ -140,7 +178,6 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report, task_t task,
 #else
   (void) type;
 #endif
-  task_status_t status = task_run_status (task);
   gboolean discovery_scan = FALSE;
 
   switch (status)
@@ -184,18 +221,25 @@ handle_queued_scan (const char *scan_id, report_t report, task_t task,
                     scanner_t scanner, int start_from)
 {
   scanner_type_t current_scanner_type = scanner_type (scanner);
+  task_status_t status = task_run_status (task);
+
+  if (status == TASK_STATUS_REQUESTED
+      && interrupt_queued_scan_for_maintenance (task, report, scan_id))
+    return SCAN_LIFECYCLE_INTERRUPTED;
+
   switch (current_scanner_type)
     {
       case SCANNER_TYPE_OPENVAS:
       case SCANNER_TYPE_OSP_SENSOR:
-        return handle_queued_osp_scan (scan_id, report, task, start_from);
+        return handle_queued_osp_scan (scan_id, report, task, start_from,
+                                       status);
       case SCANNER_TYPE_OPENVASD:
       case SCANNER_TYPE_OPENVASD_SENSOR:
 #if ENABLE_SCAN_CLUSTER
       case SCANNER_TYPE_SCAN_CLUSTER_OPENVASD:
 #endif
         return handle_queued_openvasd_scan (scan_id, report, task, start_from,
-                                           current_scanner_type);
+                                           current_scanner_type, status);
       default:
         {
           g_warning ("%s: Scanner type not supported by queue: %d",

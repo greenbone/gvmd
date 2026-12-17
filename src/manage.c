@@ -2293,12 +2293,13 @@ static run_task_return_t
 run_agent_control_task (task_t task, char **report_id);
 #endif
 
-/*
-  * @brief Check if scans are currently blocked by the
-  *        user's maintenance window.
-  *
-  * @return 1 if scans are blocked, 0 if not.
-*/
+/**
+ * @brief Check if scans are currently blocked by the user's maintenance window.
+ *
+ * @param[in] user_uuid The UUID of the user.
+ *
+ * @return 1 if scans are blocked, 0 if not.
+ */
 static int
 scans_blocked_by_maintenance_window (const char *user_uuid)
 {
@@ -2330,6 +2331,23 @@ scans_blocked_by_maintenance_window (const char *user_uuid)
 }
 
 /**
+ * @brief Check whether the task owner's maintenance window blocks a launch.
+ *
+ * @param[in]  task  Task to start or resume.
+ *
+ * @return Whether the task owner's maintenance window is active.
+ */
+gboolean
+task_blocked_by_maintenance_window (task_t task)
+{
+  gchar *owner_uuid = task_owner_uuid (task);
+  gboolean blocked =
+    owner_uuid && scans_blocked_by_maintenance_window (owner_uuid);
+  g_free (owner_uuid);
+  return blocked;
+}
+
+/**
  * @brief Start or resume a task.
  *
  * A process will be forked to handle the task, but the forked process will
@@ -2350,13 +2368,6 @@ run_task (const char *task_id, char **report_id, int from)
   int ret;
   const char *permission;
 
-  if (scans_blocked_by_maintenance_window (current_credentials.uuid))
-    {
-      g_warning ("%s: task %s cannot be started or resumed"
-                 " in maintenance window", __func__, task_id);
-      return RUN_TASK_MAINTENANCE;
-    }
-
   if (current_scanner_task)
     return RUN_TASK_PROCESS_BUSY;
 
@@ -2375,6 +2386,14 @@ run_task (const char *task_id, char **report_id, int from)
     return RUN_TASK_INTERNAL_ERROR;
   if (task == 0)
     return RUN_TASK_NOT_FOUND;
+
+  if (task_blocked_by_maintenance_window (task))
+    {
+      g_message ("%s: task %s cannot be started or resumed"
+                 " during the task owner's maintenance window",
+                 __func__, task_id);
+      return RUN_TASK_MAINTENANCE;
+    }
 
   scanner = task_scanner (task);
   assert (scanner);
@@ -4781,8 +4800,8 @@ manage_schedule (gboolean run_tasks,
                task_schedule_iterator_owner_uuid (&schedules))
              )
            {
-             g_warning ("%s: task %s cannot be started or resumed"
-                        " in maintenance window", __func__,
+             g_message ("%s: Skipping scheduled start for task %s"
+                        " during the task owner's maintenance window", __func__,
                         task_schedule_iterator_task_uuid (&schedules));
              continue;
            }
@@ -4872,7 +4891,8 @@ manage_schedule (gboolean run_tasks,
 
          if (scans_blocked_by_maintenance_window (item->task->owner_uuid))
            {
-             g_message (" %s: Skipping scheduled task in maintenance window: %s",
+             g_message ("%s: Skipping scheduled start for task %s"
+                        " during the task owner's maintenance window",
                         __func__, item->task->task_uuid);
              scheduled_task_finalize (item->task, item->action);
              g_free (item);

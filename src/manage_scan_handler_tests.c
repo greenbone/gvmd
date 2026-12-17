@@ -14,6 +14,10 @@ static task_status_t mocked_task_status;
 static gboolean mocked_discovery, saved_discovery;
 static int start_calls, scan_calls, discovery_calls, expected_start_from;
 static int osp_result;
+static gboolean maintenance_active;
+static int maintenance_checks;
+static task_status_t report_status;
+static time_t task_end, report_end;
 
 Describe (manage_scan_handler);
 BeforeEach (manage_scan_handler)
@@ -26,6 +30,10 @@ BeforeEach (manage_scan_handler)
   mocked_discovery = saved_discovery = FALSE;
   start_calls = scan_calls = discovery_calls = expected_start_from = 0;
   osp_result = 0;
+  maintenance_active = FALSE;
+  maintenance_checks = 0;
+  report_status = TASK_STATUS_NEW;
+  task_end = report_end = 0;
 }
 AfterEach (manage_scan_handler)
 {
@@ -75,6 +83,51 @@ __wrap_task_run_status (task_t task)
 {
   assert_that (task, is_equal_to (42));
   return mocked_task_status;
+}
+
+int
+__wrap_task_uuid (task_t task, char **uuid)
+{
+  assert_that (task, is_equal_to (42));
+  *uuid = g_strdup ("task-uuid");
+  return 0;
+}
+
+gboolean
+__wrap_task_blocked_by_maintenance_window (task_t task)
+{
+  assert_that (task, is_equal_to (42));
+  maintenance_checks++;
+  return maintenance_active;
+}
+
+void
+__wrap_set_task_interrupted (task_t task, const gchar *message)
+{
+  assert_that (task, is_equal_to (42));
+  (void) message;
+  mocked_task_status = TASK_STATUS_INTERRUPTED;
+}
+
+void
+__wrap_set_report_scan_run_status (report_t report, task_status_t status)
+{
+  assert_that (report, is_equal_to (84));
+  report_status = status;
+}
+
+void
+__wrap_set_task_end_time_epoch (task_t task, time_t timestamp)
+{
+  assert_that (task, is_equal_to (42));
+  task_end = timestamp;
+}
+
+void
+__wrap_set_scan_end_time_epoch (report_t report, time_t timestamp)
+{
+  assert_that (report, is_equal_to (84));
+  report_end = timestamp;
 }
 
 target_t
@@ -251,6 +304,7 @@ Ensure (manage_scan_handler, queue_completion_only_processes_successful_scans)
     SCAN_LIFECYCLE_LOCAL_STOP,  SCAN_LIFECYCLE_INVALID_CONTEXT,
   };
 
+  maintenance_active = TRUE;
   for (size_t type = 0; type < G_N_ELEMENTS (types); type++)
     for (size_t outcome = 0; outcome < G_N_ELEMENTS (outcomes); outcome++)
       for (in_assets = 0; in_assets <= 1; in_assets++)
@@ -268,6 +322,7 @@ Ensure (manage_scan_handler, queue_completion_only_processes_successful_scans)
           assert_that (requeued,
                        is_equal_to (scan_result == SCAN_LIFECYCLE_ACTIVE));
           assert_that (scan_calls, is_equal_to (1));
+          assert_that (maintenance_checks, is_equal_to (0));
           assert_that (start_calls, is_equal_to (0));
           assert_that (discovery_calls, is_equal_to (0));
           assert_that (global_current_report, is_equal_to (0));
@@ -303,6 +358,7 @@ Ensure (manage_scan_handler, queue_start_shares_discovery_and_handover)
           scan_result = outcomes[outcome];
           mocked_discovery = discovery;
           start_calls = scan_calls = discovery_calls = 0;
+          maintenance_checks = 0;
           expected_start_from =
             mocked_scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD ? 0 : 1;
           assert_that (
@@ -312,6 +368,7 @@ Ensure (manage_scan_handler, queue_start_shares_discovery_and_handover)
                            ? SCAN_LIFECYCLE_ACTIVE
                            : scan_result));
           assert_that (start_calls, is_equal_to (1));
+          assert_that (maintenance_checks, is_equal_to (1));
           assert_that (scan_calls, is_equal_to (0));
           assert_that (discovery_calls,
                        is_equal_to (scan_result == SCAN_LIFECYCLE_STARTED
@@ -363,6 +420,42 @@ Ensure (manage_scan_handler,
       }
 }
 
+Ensure (manage_scan_handler, queue_checks_task_owner_before_start_or_resume)
+{
+  const struct
+  {
+    scanner_type_t type;
+    int from;
+  } cases[] = {
+    {SCANNER_TYPE_OPENVAS, 0},
+    {SCANNER_TYPE_OPENVASD, 1},
+  };
+
+  maintenance_active = TRUE;
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      mocked_scanner_type = cases[i].type;
+      mocked_task_status = report_status = TASK_STATUS_REQUESTED;
+      maintenance_checks = removed = 0;
+      task_end = report_end = 0;
+
+      assert_that (
+        handle_scan_queue_entry ("report-uuid", 84, 42, 7, cases[i].from),
+        is_equal_to (0));
+      assert_that (maintenance_checks, is_equal_to (1));
+      assert_that (start_calls, is_equal_to (0));
+      assert_that (scan_calls, is_equal_to (0));
+      assert_that (mocked_task_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+      assert_that (report_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+      assert_that (task_end, is_greater_than (0));
+      assert_that (report_end, is_equal_to (task_end));
+      assert_that (removed, is_equal_to (1));
+      assert_that (requeued, is_equal_to (0));
+      g_clear_pointer (&current_credentials.uuid, g_free);
+      g_clear_pointer (&current_credentials.username, g_free);
+    }
+}
+
 int
 main (void)
 {
@@ -374,6 +467,8 @@ main (void)
                          queue_start_shares_discovery_and_handover);
   add_test_with_context (suite, manage_scan_handler,
                          osp_queue_preserves_raw_outcomes_and_start_discovery);
+  add_test_with_context (suite, manage_scan_handler,
+                         queue_checks_task_owner_before_start_or_resume);
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);
   destroy_test_suite (suite);

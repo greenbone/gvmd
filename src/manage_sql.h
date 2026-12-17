@@ -419,6 +419,9 @@ manage_option_cleanup ();
 void
 update_all_config_caches ();
 
+char *
+task_owner_uuid (task_t);
+
 int
 task_report_previous (task_t, report_t, report_t *);
 
