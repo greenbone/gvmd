@@ -20,6 +20,8 @@
  */
 #define G_LOG_DOMAIN "md manage"
 
+#define DEFAULT_OSP_CONNECTION_TIMEOUT 900
+
 /**
  * @brief Parsed config file.
  */
@@ -77,6 +79,36 @@ load_default_scanner_type (GKeyFile *kf)
 }
 
 /**
+ * @brief Apply the OSP socket timeout from env, config, or the gvmd default.
+ *
+ * @param[in] kf  Parsed configuration, or NULL if unavailable.
+ */
+static void
+load_osp_connection_timeout (GKeyFile *kf)
+{
+  gchar *value, *end;
+  gint64 timeout;
+
+  osp_set_connection_timeout (DEFAULT_OSP_CONNECTION_TIMEOUT);
+  value = gvmd_get_env_or_config_string ("GVMD_OSP_CONNECTION_TIMEOUT",
+                                         kf, "osp", "connection_timeout");
+  if (value == NULL)
+    return;
+
+  g_strstrip (value);
+  errno = 0;
+  timeout = g_ascii_strtoll (value, &end, 10);
+  if (errno == ERANGE || end == value || *end != '\0'
+      || timeout <= 0 || timeout > G_MAXINT)
+    g_warning ("%s: Invalid OSP connection timeout '%s'; using default %d seconds",
+               __func__, value, DEFAULT_OSP_CONNECTION_TIMEOUT);
+  else
+    osp_set_connection_timeout ((time_t) timeout);
+
+  g_free (value);
+}
+
+/**
  * @brief Load the gvmd system configuration file.
  *
  * @param[in]  path_override  Path to override the default path with or
@@ -116,7 +148,10 @@ load_gvmd_config (const char *path_override)
           if (allow_file_not_found)
             {
               g_clear_error (&error);
-              return load_default_scanner_type (NULL);
+              if (load_default_scanner_type (NULL))
+                return -1;
+              load_osp_connection_timeout (NULL);
+              return 0;
             }
           else
             {
@@ -149,6 +184,7 @@ load_gvmd_config (const char *path_override)
 
   g_debug ("Using gvmd config file '%s'", config_path);
   parsed_config_file = kf;
+  load_osp_connection_timeout (kf);
   return 0;
 }
 
@@ -161,36 +197,6 @@ GKeyFile *
 get_gvmd_config ()
 {
   return parsed_config_file;
-}
-
-/**
- * @brief Apply the OSP connection timeout from env or config, if set.
- *
- * Unset or invalid values keep the current gvm-libs timeout.
- */
-void
-load_osp_connection_timeout (void)
-{
-  gchar *value, *end;
-  gint64 timeout;
-
-  value = gvmd_get_env_or_config_string ("GVMD_OSP_CONNECTION_TIMEOUT",
-                                         parsed_config_file, "osp",
-                                         "connection_timeout");
-  if (value == NULL)
-    return;
-
-  g_strstrip (value);
-  errno = 0;
-  timeout = g_ascii_strtoll (value, &end, 10);
-  if (errno == ERANGE || end == value || *end != '\0'
-      || timeout <= 0 || timeout > G_MAXINT)
-    g_warning ("%s: Invalid OSP connection timeout '%s'; keeping %ld seconds",
-               __func__, value, (long) osp_get_connection_timeout ());
-  else
-    osp_set_connection_timeout ((time_t) timeout);
-
-  g_free (value);
 }
 
 /**

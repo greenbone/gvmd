@@ -3887,9 +3887,6 @@ gvmd (int argc, char** argv, char *env[])
   if (load_gvmd_config (gvmd_config_path))
     exit (EXIT_FAILURE);
 
-  /* Before any fork, so every gvmd process inherits it. */
-  load_osp_connection_timeout ();
-
   /* Initialize runtime flags */
   runtime_flags_init ();
 
