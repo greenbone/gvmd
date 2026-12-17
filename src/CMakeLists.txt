@@ -665,6 +665,10 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(gvmd-config "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
+target_link_options(
+  gvmd-config-test
+  PRIVATE "-Wl,--wrap=g_key_file_load_from_file"
+)
 
 set(
   ALL_OBJECTS
