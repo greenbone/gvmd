@@ -80,11 +80,8 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
   task_status_t task_status = task_run_status (task), report_status;
 
   if (task_status_deleting (task_status))
-    {
-      if (scan_cluster_handler_owned (report))
-        scan_cluster_handler_cleanup ();
-      return handle_pending_openvasd_task_deletion (task, report);
-    }
+    /* The quiesce callback owns scanner/instance cleanup ordering. */
+    return handle_pending_openvasd_task_deletion (task, report);
 
   if (!resource_with_id_exists ("report", report))
     return SCAN_LIFECYCLE_INVALID_CONTEXT;
@@ -484,7 +481,10 @@ handle_scan_cluster_openvasd_scan_end (
 int
 quiesce_scan_cluster_openvasd_scan (task_t task, report_t report)
 {
-  /* Control-request processes leave cancellation to the owning handler. */
+  /* Dummy handling has not submitted a scanner scan. When real submission is
+   * enabled, use quiesce_openvasd_scan() after the submission guard and before
+   * instance cancellation here, even if stop/delete requests fail.
+   * Control-request processes leave cancellation to the owning handler. */
   (void) task;
   if (scan_cluster_handler_owned (report))
     scan_cluster_handler_cleanup ();

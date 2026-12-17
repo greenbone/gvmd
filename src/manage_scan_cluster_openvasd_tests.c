@@ -23,7 +23,7 @@ static int starts, ends, modifications, queue_length, cleared_end_time;
 static int finalizer_calls;
 static gboolean handler_owned, instance_transaction, stop_during_cleanup;
 static scan_cluster_readiness_result_t setup_result;
-static int instance_finishes, error_results;
+static int instance_finishes, instance_cleanups, error_results;
 static gboolean own_after_setup, existing_operation, stop_before_operation;
 static int delete_calls, delete_result, hidden, deletion_begins;
 static int deletion_commits, deletion_rollbacks, lock_calls, lock_result;
@@ -134,6 +134,8 @@ __wrap_scan_cluster_handler_owned (report_t report)
 void
 __wrap_scan_cluster_handler_cleanup (void)
 {
+  assert_that (transaction_open, is_false);
+  instance_cleanups++;
   if (stop_during_cleanup)
     {
       task_status = report_status = TASK_STATUS_STOP_REQUESTED;
@@ -166,7 +168,7 @@ BeforeEach (manage_scan_cluster_openvasd)
   existing_operation = stop_before_operation = FALSE;
   instance_transaction = stop_during_cleanup = FALSE;
   setup_result = SCAN_CLUSTER_READINESS_READY;
-  instance_finishes = error_results = 0;
+  instance_finishes = instance_cleanups = error_results = 0;
   delete_calls = delete_result = hidden = deletion_begins = 0;
   deletion_commits = deletion_rollbacks = lock_calls = 0;
   lock_result = 1;
@@ -399,6 +401,8 @@ __wrap_delete_task (task_t task, int ultimate)
   if (!report_missing)
     assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
   assert_that (lock_calls > 0, is_true);
+  if (deletion_scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD && handler_owned)
+    assert_that (instance_cleanups > 0, is_true);
   delete_calls++;
   deleted_ultimate = ultimate;
   if (delete_result == 0)
@@ -892,6 +896,7 @@ Ensure (manage_scan_cluster_openvasd, deletion_rejects_another_tasks_report)
   assert_that (deletion_rollbacks, is_equal_to (0));
   assert_that (task_status, is_equal_to (TASK_STATUS_DELETE_REQUESTED));
   assert_that (ends, is_equal_to (0));
+  assert_that (instance_cleanups, is_equal_to (0));
 }
 
 Ensure (manage_scan_cluster_openvasd, deletion_completes_when_report_is_missing)
@@ -905,6 +910,7 @@ Ensure (manage_scan_cluster_openvasd, deletion_completes_when_report_is_missing)
   assert_that (deleted_ultimate, is_true);
   assert_that (task_missing, is_equal_to (1));
   assert_that (deletion_commits, is_equal_to (1));
+  assert_that (instance_cleanups, is_equal_to (1));
 }
 
 Ensure (manage_scan_cluster_openvasd, missing_or_replaced_report_is_not_updated)
@@ -1106,7 +1112,7 @@ reset_dummy_connection_check (void)
 {
   reset_deletion_case (TASK_STATUS_REQUESTED, SCANNER_TYPE_SCAN_CLUSTER_OPENVASD);
   handler_owned = own_after_setup = TRUE;
-  instance_finishes = error_results = 0;
+  instance_finishes = instance_cleanups = error_results = 0;
   probe_connections = probe_frees = preferences_calls = preferences_result = 0;
   preference_frees = 0;
   probe_connection_fails = preferences_nonempty = FALSE;
@@ -1272,6 +1278,17 @@ Ensure (manage_scan_cluster_openvasd,
       }
 }
 
+Ensure (manage_scan_cluster_openvasd, deletion_requester_leaves_instance_cleanup_to_owner)
+{
+  task_status = report_status = TASK_STATUS_DELETE_ULTIMATE_REQUESTED;
+  handler_owned = FALSE;
+  assert_that (handle_pending_openvasd_task_deletion (TEST_TASK, TEST_REPORT),
+               is_equal_to (SCAN_LIFECYCLE_DELETED));
+  assert_that (instance_cleanups, is_equal_to (0));
+  assert_that (remote_stops, is_equal_to (0));
+  assert_that (delete_calls, is_equal_to (1));
+}
+
 int
 main (void)
 {
@@ -1300,6 +1317,8 @@ main (void)
                          dummy_connection_check_honors_deletion_during_failed_request);
   add_test_with_context (suite, manage_scan_cluster_openvasd,
                          dummy_connection_check_honors_deletion_before_request);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         deletion_requester_leaves_instance_cleanup_to_owner);
   TestReporter *reporter = create_text_reporter ();
   int result;
 

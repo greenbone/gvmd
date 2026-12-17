@@ -20,6 +20,11 @@ static char connector_token;
 static int create_code, start_code, create_requests, start_requests;
 static int response_frees, resume_calls;
 static gboolean missing_create_response, missing_start_response;
+static int remote_stops, remote_deletes, connector_calls, connector_frees;
+static int remote_stop_code, remote_delete_result;
+static gboolean missing_stop_response, report_uuid_missing;
+static task_status_t expected_quiesce_status;
+static GString *quiesce_order;
 
 void __real_http_scanner_response_cleanup (http_scanner_resp_t);
 
@@ -37,10 +42,17 @@ BeforeEach (manage_openvasd)
   start_code = 204;
   create_requests = start_requests = response_frees = resume_calls = 0;
   missing_create_response = missing_start_response = FALSE;
+  remote_stops = remote_deletes = connector_calls = connector_frees = 0;
+  remote_stop_code = 200;
+  remote_delete_result = 0;
+  missing_stop_response = report_uuid_missing = FALSE;
+  expected_quiesce_status = TASK_STATUS_RUNNING;
+  quiesce_order = g_string_new (NULL);
 }
 AfterEach (manage_openvasd)
 {
   current_scanner_task = global_current_report = 0;
+  g_string_free (quiesce_order, TRUE);
 }
 
 scan_lifecycle_result_t
@@ -73,14 +85,20 @@ __wrap_http_scanner_connect (scanner_t scanner, const char *scan_id)
 {
   assert_that (scanner, is_equal_to (12));
   assert_that (scan_id, is_equal_to_string ("scan-id"));
+  connector_calls++;
   return connection_fails ? NULL : (http_scanner_connector_t) &connector_token;
 }
 
 http_scanner_error_t
 __wrap_http_scanner_connector_free (http_scanner_connector_t connector)
 {
-  assert_that (connector,
-               is_equal_to ((http_scanner_connector_t) &connector_token));
+  if (connector)
+    {
+      assert_that (connector,
+                   is_equal_to ((http_scanner_connector_t) &connector_token));
+      connector_frees++;
+      g_string_append (quiesce_order, "free;");
+    }
   return 0;
 }
 
@@ -119,6 +137,41 @@ __wrap_http_scanner_response_cleanup (http_scanner_resp_t response)
   if (response)
     response_frees++;
   __real_http_scanner_response_cleanup (response);
+}
+
+char *
+__wrap_report_uuid (report_t report)
+{
+  assert_that (report, is_equal_to (TEST_REPORT));
+  return report_uuid_missing ? NULL : g_strdup ("scan-id");
+}
+
+http_scanner_resp_t
+__wrap_http_scanner_stop_scan (http_scanner_connector_t connector)
+{
+  assert_that (connector,
+               is_equal_to ((http_scanner_connector_t) &connector_token));
+  assert_that (task_status, is_equal_to (expected_quiesce_status));
+  remote_stops++;
+  g_string_append (quiesce_order, "stop;");
+  if (missing_stop_response)
+    return NULL;
+  http_scanner_resp_t response = g_new0 (struct http_scanner_response, 1);
+  response->code = remote_stop_code;
+  return response;
+}
+
+int
+__wrap_delete_http_scanner_scan_with_retry (http_scanner_connector_t connector,
+                                            const char *scan_id)
+{
+  assert_that (connector,
+               is_equal_to ((http_scanner_connector_t) &connector_token));
+  assert_that (scan_id, is_equal_to_string ("scan-id"));
+  assert_that (task_status, is_equal_to (expected_quiesce_status));
+  remote_deletes++;
+  g_string_append (quiesce_order, "delete;");
+  return remote_delete_result;
 }
 
 int
@@ -585,6 +638,107 @@ Ensure (manage_openvasd, activation_wait_can_follow_a_separate_handover)
   assert_that (end_times, is_equal_to (0));
 }
 
+Ensure (manage_openvasd, shared_quiesce_stops_deletes_and_closes)
+{
+  for (int request_stop = 0; request_stop <= 1; request_stop++)
+    {
+      task_status = TASK_STATUS_RUNNING;
+      expected_quiesce_status =
+        request_stop ? TASK_STATUS_STOP_REQUESTED : TASK_STATUS_RUNNING;
+      g_string_truncate (quiesce_order, 0);
+      assert_that (quiesce_openvasd_scan (TEST_TASK, TEST_REPORT, request_stop),
+                   is_equal_to (0));
+      assert_that (quiesce_order->str,
+                   is_equal_to_string ("stop;delete;free;"));
+      assert_that (task_status, is_equal_to (expected_quiesce_status));
+      assert_that (current_scanner_task, is_equal_to (TEST_TASK));
+      assert_that (global_current_report, is_equal_to (TEST_REPORT));
+      assert_that (end_times, is_equal_to (0));
+      assert_that (processing, is_equal_to (0));
+    }
+}
+
+Ensure (manage_openvasd, shared_quiesce_preserves_deletion_and_stopping_states)
+{
+  const task_status_t statuses[] = {
+    TASK_STATUS_DELETE_REQUESTED, TASK_STATUS_DELETE_WAITING,
+    TASK_STATUS_DELETE_ULTIMATE_REQUESTED, TASK_STATUS_DELETE_ULTIMATE_WAITING,
+    TASK_STATUS_STOP_REQUESTED};
+  for (size_t i = 0; i < G_N_ELEMENTS (statuses); i++)
+    for (int failure = 0; failure < 3; failure++)
+      {
+        task_status = report_status = expected_quiesce_status = statuses[i];
+        remote_stop_code = failure == 1 ? -1 : 200;
+        remote_delete_result = failure == 2 ? -1 : 0;
+        g_string_truncate (quiesce_order, 0);
+        assert_that (quiesce_openvasd_scan (TEST_TASK, TEST_REPORT, FALSE),
+                     is_equal_to (failure ? -1 : 0));
+        assert_that (task_status, is_equal_to (statuses[i]));
+        assert_that (report_status, is_equal_to (statuses[i]));
+        assert_that (quiesce_order->str,
+                     is_equal_to_string (failure == 1 ? "stop;free;"
+                                                      : "stop;delete;free;"));
+        assert_that (end_times, is_equal_to (0));
+      }
+}
+
+Ensure (manage_openvasd, shared_quiesce_returns_failures_without_finalizing)
+{
+  const struct
+  {
+    gboolean connect_error, missing_response;
+    int stop_code, delete_result, expected;
+  } cases[] = {{TRUE, FALSE, 200, 0, -1}, {FALSE, TRUE, 200, 0, -1},
+               {FALSE, FALSE, -1, 0, -1}, {FALSE, FALSE, 200, -1, -1},
+               {FALSE, FALSE, 200, 4, 4}, {FALSE, FALSE, 500, 0, 0}};
+  for (size_t i = 0; i < G_N_ELEMENTS (cases); i++)
+    {
+      task_status = report_status = expected_quiesce_status =
+        TASK_STATUS_DELETE_REQUESTED;
+      connection_fails = cases[i].connect_error;
+      missing_stop_response = cases[i].missing_response;
+      remote_stop_code = cases[i].stop_code;
+      remote_delete_result = cases[i].delete_result;
+      remote_stops = remote_deletes = connector_frees = 0;
+      assert_that (quiesce_openvasd_scan (TEST_TASK, TEST_REPORT, FALSE),
+                   is_equal_to (cases[i].expected));
+      assert_that (remote_stops, is_equal_to (!cases[i].connect_error));
+      assert_that (remote_deletes, is_equal_to (i >= 3));
+      assert_that (connector_frees, is_equal_to (!cases[i].connect_error));
+      assert_that (task_status, is_equal_to (TASK_STATUS_DELETE_REQUESTED));
+      assert_that (report_status, is_equal_to (TASK_STATUS_DELETE_REQUESTED));
+      assert_that (processing, is_equal_to (0));
+      assert_that (end_times, is_equal_to (0));
+    }
+}
+
+Ensure (manage_openvasd, shared_quiesce_accepts_absent_scan_during_deletion)
+{
+  task_status = report_status = expected_quiesce_status =
+    TASK_STATUS_DELETE_ULTIMATE_REQUESTED;
+  remote_stop_code = 404;
+  assert_that (quiesce_openvasd_scan (TEST_TASK, TEST_REPORT, FALSE),
+               is_equal_to (0));
+  assert_that (quiesce_order->str, is_equal_to_string ("stop;free;"));
+  assert_that (remote_deletes, is_equal_to (0));
+  assert_that (task_status,
+               is_equal_to (TASK_STATUS_DELETE_ULTIMATE_REQUESTED));
+  assert_that (report_status,
+               is_equal_to (TASK_STATUS_DELETE_ULTIMATE_REQUESTED));
+}
+
+Ensure (manage_openvasd, shared_quiesce_needs_an_existing_report_uuid)
+{
+  report_uuid_missing = TRUE;
+  assert_that (quiesce_openvasd_scan (TEST_TASK, TEST_REPORT, TRUE),
+               is_equal_to (-1));
+  assert_that (connector_calls, is_equal_to (0));
+  assert_that (remote_stops, is_equal_to (0));
+  assert_that (remote_deletes, is_equal_to (0));
+  assert_that (task_status, is_equal_to (TASK_STATUS_RUNNING));
+  assert_that (end_times, is_equal_to (0));
+}
+
 int
 main (void)
 {
@@ -610,6 +764,16 @@ main (void)
                          submission_leaves_outcome_policy_to_its_caller);
   add_test_with_context (suite, manage_openvasd,
                          activation_wait_can_follow_a_separate_handover);
+  add_test_with_context (suite, manage_openvasd,
+                         shared_quiesce_stops_deletes_and_closes);
+  add_test_with_context (suite, manage_openvasd,
+                         shared_quiesce_preserves_deletion_and_stopping_states);
+  add_test_with_context (suite, manage_openvasd,
+                         shared_quiesce_returns_failures_without_finalizing);
+  add_test_with_context (suite, manage_openvasd,
+                         shared_quiesce_accepts_absent_scan_during_deletion);
+  add_test_with_context (suite, manage_openvasd,
+                         shared_quiesce_needs_an_existing_report_uuid);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);

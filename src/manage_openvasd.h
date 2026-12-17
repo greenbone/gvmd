@@ -30,6 +30,9 @@ handle_openvasd_scan_start (task_t, target_t, const char *, int, gboolean,
 scan_lifecycle_result_t
 handle_openvasd_scan (task_t, report_t, const char *, time_t);
 
+int
+quiesce_openvasd_scan (task_t, report_t, gboolean);
+
 scan_lifecycle_result_t
 handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 

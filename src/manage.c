@@ -7133,45 +7133,6 @@ scan_semaphore_update_end (int add_result_on_error,
 /* openvasd */
 
 /**
- * @brief Send stop and deletion requests for a direct openvasd scan.
- *
- * @param[in]  task          Task associated with the scan.
- * @param[in]  report        Active scan report.
- * @param[in]  request_stop  Whether to mark the task Stop Requested.
- *
- * @return 0 on success, -1 on connection/stop error, or scan deletion result.
- */
-static int
-quiesce_direct_openvasd_scan_internal (task_t task, report_t report,
-                                      gboolean request_stop)
-{
-  char *scan_id = report_uuid (report);
-  http_scanner_connector_t connector = NULL;
-  int ret = -1;
-
-  if (!scan_id)
-    return -1;
-
-  connector = http_scanner_connect (task_scanner (task), scan_id);
-  if (connector)
-    {
-      if (request_stop)
-        set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
-      http_scanner_resp_t response = http_scanner_stop_scan (connector);
-      if (!request_stop && response && response->code == 404)
-        /* Deletion may arrive before scan creation or after scanner cleanup. */
-        ret = 0;
-      else if (response && response->code >= 0)
-        ret = delete_http_scanner_scan_with_retry (connector, scan_id);
-      http_scanner_response_cleanup (response);
-    }
-
-  http_scanner_connector_free (connector);
-  g_free (scan_id);
-  return ret;
-}
-
-/**
  * @brief Stop a direct openvasd scan.
  *
  * @param[in]  task    Task associated with the scan.
@@ -7182,7 +7143,7 @@ quiesce_direct_openvasd_scan_internal (task_t task, report_t report,
 static int
 stop_direct_openvasd_scan (task_t task, report_t report)
 {
-  return quiesce_direct_openvasd_scan_internal (task, report, TRUE);
+  return quiesce_openvasd_scan (task, report, TRUE);
 }
 
 /**
@@ -7198,7 +7159,7 @@ stop_direct_openvasd_scan (task_t task, report_t report)
 static int
 quiesce_direct_openvasd_scan (task_t task, report_t report)
 {
-  return quiesce_direct_openvasd_scan_internal (task, report, FALSE);
+  return quiesce_openvasd_scan (task, report, FALSE);
 }
 
 /**
@@ -7367,15 +7328,24 @@ handle_pending_openvasd_task_deletion (task_t task, report_t report)
         return SCAN_LIFECYCLE_CONTINUE;
 
       int (*quiesce_scan) (task_t, report_t) = quiesce_direct_openvasd_scan;
+      gboolean quiesce_without_report = FALSE;
 #if ENABLE_SCAN_CLUSTER
       if (scanner_type (task_scanner (task)) == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
-        quiesce_scan = quiesce_scan_cluster_openvasd_scan;
+        {
+          quiesce_scan = quiesce_scan_cluster_openvasd_scan;
+          /* An owner retains instance identity after its report is removed. */
+          quiesce_without_report = scan_cluster_handler_owned (report);
+        }
 #endif
-      if (resource_with_id_exists ("report", report))
+      gboolean report_exists = resource_with_id_exists ("report", report);
+      if (report_exists)
         {
           task_t report_owner;
           if (report_task (report, &report_owner) || report_owner != task)
             return SCAN_LIFECYCLE_DELETION_FAILED;
+        }
+      if (report_exists || quiesce_without_report)
+        {
           /* Network requests precede the deletion transaction. The callback
            * must preserve pending deletion flags, including on failure. */
           if (quiesce_scan (task, report))

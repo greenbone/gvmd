@@ -882,6 +882,53 @@ handle_openvasd_scan (task_t task, report_t report, const char *scan_id,
 }
 
 /**
+ * @brief Send stop and deletion requests through the report-selected connector.
+ *
+ * Callers must continue local stop/deletion finalization and any owned instance
+ * cleanup even when these requests fail. Complete all scanner requests before
+ * cancelling an instance, and do not hold a database transaction over HTTP.
+ * Cluster callers must skip this helper when no scan could have been submitted.
+ *
+ * @param[in]  task          Task associated with the scan.
+ * @param[in]  report        Active scan report.
+ * @param[in]  request_stop  Whether to mark the task Stop Requested.
+ *
+ * @return -1 on missing report UUID or connection/stop failure, otherwise the
+ *         scanner deletion result. An absent scan during task deletion returns 0.
+ *         The legacy deletion helper may also return 0 after retries exhaust;
+ *         callers must not interpret it as confirmed scanner deletion.
+ */
+int
+quiesce_openvasd_scan (task_t task, report_t report,
+                                      gboolean request_stop)
+{
+  char *scan_id = report_uuid (report);
+  http_scanner_connector_t connector = NULL;
+  int ret = -1;
+
+  if (!scan_id)
+    return -1;
+
+  connector = http_scanner_connect (task_scanner (task), scan_id);
+  if (connector)
+    {
+      if (request_stop)
+        set_task_run_status (task, TASK_STATUS_STOP_REQUESTED);
+      http_scanner_resp_t response = http_scanner_stop_scan (connector);
+      if (!request_stop && response && response->code == 404)
+        /* Deletion may arrive before scan creation or after scanner cleanup. */
+        ret = 0;
+      else if (response && response->code >= 0)
+        ret = delete_http_scanner_scan_with_retry (connector, scan_id);
+      http_scanner_response_cleanup (response);
+    }
+
+  http_scanner_connector_free (connector);
+  g_free (scan_id);
+  return ret;
+}
+
+/**
  * @brief Handle the end of an OpenVASD scan.
  *
  * @param[in]  task                 The task of the scan
