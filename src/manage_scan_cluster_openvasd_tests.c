@@ -34,6 +34,16 @@ static scanner_type_t deletion_scanner_type;
 static int remote_stops, remote_stop_code, saved_max_table_retries;
 static int remote_delete_result;
 static GArray *progress_updates;
+static int probe_connections, probe_frees, preferences_calls, preferences_result;
+static int preference_frees;
+static gboolean probe_connection_fails, preferences_nonempty;
+static gboolean change_during_setup, change_during_preferences;
+static task_status_t status_during_probe;
+static gchar *last_error;
+
+void
+__real_http_scanner_param_free (http_scanner_param_t *);
+
 scan_lifecycle_result_t
 __real_handle_openvasd_scan_end (task_t, scan_lifecycle_result_t, gboolean);
 
@@ -47,6 +57,8 @@ __wrap_scan_cluster_handler_prepare_instance (task_t task, report_t report,
   assert_that (task, is_equal_to (TEST_TASK));
   assert_that (report, is_equal_to (TEST_REPORT));
   handler_owned = own_after_setup;
+  if (change_during_setup)
+    task_status = report_status = status_during_probe;
   if (stop_before_operation)
     task_status = report_status = TASK_STATUS_STOP_REQUESTED;
   *error = "Scan cluster instance setup failed.";
@@ -89,6 +101,8 @@ __wrap_make_result (task_t task, const char *subnet, const char *host,
   assert_that (type, is_equal_to_string ("Error Message"));
   assert_that (description, is_non_null);
   error_results++;
+  g_free (last_error);
+  last_error = g_strdup (description);
   return 1;
 }
 void
@@ -166,10 +180,17 @@ BeforeEach (manage_scan_cluster_openvasd)
   deletion_locks = g_ptr_array_new_with_free_func (g_free);
   current_credentials.uuid = g_strdup ("test-user");
   progress_updates = g_array_new (FALSE, FALSE, sizeof (int));
+  probe_connections = probe_frees = preferences_calls = preferences_result = 0;
+  preference_frees = 0;
+  probe_connection_fails = preferences_nonempty = FALSE;
+  change_during_setup = change_during_preferences = FALSE;
+  status_during_probe = TASK_STATUS_STOP_REQUESTED;
+  last_error = NULL;
 }
 AfterEach (manage_scan_cluster_openvasd)
 {
   g_array_free (progress_updates, TRUE);
+  g_free (last_error);
   global_current_report = 0;
   current_scanner_task = 0;
   g_ptr_array_free (deletion_locks, TRUE);
@@ -289,8 +310,19 @@ __wrap_report_uuid (report_t report)
 http_scanner_connector_t
 __wrap_http_scanner_connect (scanner_t scanner, const char *scan_id)
 {
-  assert_that (deletion_scanner_type == SCANNER_TYPE_OPENVASD
-               || deletion_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR, is_true);
+  if (deletion_scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    {
+      assert_that (handler_owned, is_true);
+      assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+      assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+      probe_connections++;
+      if (probe_connection_fails)
+        return NULL;
+    }
+  else
+    assert_that (deletion_scanner_type == SCANNER_TYPE_OPENVASD
+                   || deletion_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR,
+                 is_true);
   assert_that (scanner, is_equal_to (12));
   assert_that (scan_id, is_equal_to_string (TEST_SCAN_ID));
   assert_that (transaction_open, is_false);
@@ -324,8 +356,38 @@ __wrap_delete_http_scanner_scan_with_retry (http_scanner_connector_t connector,
 http_scanner_error_t
 __wrap_http_scanner_connector_free (http_scanner_connector_t connector)
 {
+  if (deletion_scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+    probe_frees++;
   g_free (connector);
   return HTTP_SCANNER_OK;
+}
+
+int
+__wrap_http_scanner_parsed_scans_preferences (http_scanner_connector_t connector,
+                                               GSList **preferences)
+{
+  assert_that (connector, is_non_null);
+  assert_that (transaction_open, is_false);
+  assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (*preferences, is_null);
+  preferences_calls++;
+  if (preferences_nonempty)
+    {
+      http_scanner_param_t *parameter = g_new0 (http_scanner_param_t, 1);
+      parameter->id = g_strdup ("test-preference");
+      *preferences = g_slist_append (*preferences, parameter);
+    }
+  if (change_during_preferences)
+    task_status = report_status = status_during_probe;
+  return preferences_result;
+}
+
+void
+__wrap_http_scanner_param_free (http_scanner_param_t *parameter)
+{
+  preference_frees++;
+  __real_http_scanner_param_free (parameter);
 }
 
 int
@@ -1039,6 +1101,177 @@ Ensure (manage_scan_cluster_openvasd,
   assert_that (report_status, is_equal_to (TASK_STATUS_DONE));
 }
 
+static void
+reset_dummy_connection_check (void)
+{
+  reset_deletion_case (TASK_STATUS_REQUESTED, SCANNER_TYPE_SCAN_CLUSTER_OPENVASD);
+  handler_owned = own_after_setup = TRUE;
+  instance_finishes = error_results = 0;
+  probe_connections = probe_frees = preferences_calls = preferences_result = 0;
+  preference_frees = 0;
+  probe_connection_fails = preferences_nonempty = FALSE;
+  change_during_setup = change_during_preferences = FALSE;
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_check_accepts_empty_and_nonempty_preferences)
+{
+  for (int queued = 0; queued <= 1; queued++)
+    for (int nonempty = 0; nonempty <= 1; nonempty++)
+      {
+        reset_dummy_connection_check ();
+        preferences_nonempty = nonempty;
+        assert_that (handle_scan_cluster_openvasd_scan_start (
+                       TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                     is_equal_to (SCAN_LIFECYCLE_STARTED));
+        assert_that (preferences_calls, is_equal_to (1));
+        assert_that (probe_connections, is_equal_to (1));
+        assert_that (probe_frees, is_equal_to (1));
+        assert_that (preference_frees, is_equal_to (nonempty));
+        assert_that (handler_owned, is_true);
+        assert_that (instance_finishes, is_equal_to (0));
+        assert_that (task_status, is_equal_to (TASK_STATUS_RUNNING));
+        assert_that (report_status, is_equal_to (TASK_STATUS_RUNNING));
+      }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_failure_interrupts_start)
+{
+  for (int queued = 0; queued <= 1; queued++)
+    {
+      reset_dummy_connection_check ();
+      probe_connection_fails = TRUE;
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+      assert_that (task_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+      assert_that (report_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+      assert_that (preferences_calls, is_equal_to (0));
+      assert_that (error_results, is_equal_to (1));
+      assert_that (last_error, contains_string ("Could not connect"));
+      assert_that (instance_finishes, is_equal_to (!queued));
+      assert_that (sleeps, is_equal_to (0));
+      assert_that (starts, is_equal_to (0));
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_preferences_failure_frees_partial_preferences_and_interrupts)
+{
+  /* Request and parsing errors are exposed through the same helper result.
+   * Reject positive error results too, rather than accepting anything >= 0. */
+  const int failures[] = {-1, 1};
+  for (int queued = 0; queued <= 1; queued++)
+    for (size_t i = 0; i < G_N_ELEMENTS (failures); i++)
+      {
+        reset_dummy_connection_check ();
+        preferences_result = failures[i];
+        preferences_nonempty = TRUE;
+        assert_that (handle_scan_cluster_openvasd_scan_start (
+                       TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                     is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+        assert_that (task_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+        assert_that (report_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+        assert_that (preferences_calls, is_equal_to (1));
+        assert_that (probe_frees, is_equal_to (1));
+        assert_that (preference_frees, is_equal_to (1));
+        assert_that (error_results, is_equal_to (1));
+        assert_that (last_error, contains_string ("retrieve scan preferences"));
+        assert_that (instance_finishes, is_equal_to (!queued));
+        assert_that (sleeps, is_equal_to (0));
+        assert_that (starts, is_equal_to (0));
+      }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_check_honors_stop_before_request)
+{
+  for (int queued = 0; queued <= 1; queued++)
+    {
+      reset_dummy_connection_check ();
+      change_during_setup = TRUE;
+      status_during_probe = TASK_STATUS_STOP_REQUESTED;
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_STOPPED));
+      assert_that (preferences_calls, is_equal_to (0));
+      assert_that (probe_connections, is_equal_to (0));
+      assert_that (error_results, is_equal_to (0));
+      assert_that (instance_finishes, is_equal_to (!queued));
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_check_honors_stop_during_failed_request)
+{
+  for (int queued = 0; queued <= 1; queued++)
+    {
+      reset_dummy_connection_check ();
+      change_during_preferences = TRUE;
+      status_during_probe = TASK_STATUS_STOP_REQUESTED;
+      preferences_result = -1;
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_STOPPED));
+      assert_that (task_status, is_equal_to (TASK_STATUS_STOPPED));
+      assert_that (report_status, is_equal_to (TASK_STATUS_STOPPED));
+      assert_that (probe_frees, is_equal_to (1));
+      assert_that (error_results, is_equal_to (0));
+      assert_that (instance_finishes, is_equal_to (!queued));
+      assert_that (sleeps, is_equal_to (0));
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_check_honors_deletion_during_failed_request)
+{
+  const task_status_t statuses[] = {
+    TASK_STATUS_DELETE_REQUESTED, TASK_STATUS_DELETE_WAITING,
+    TASK_STATUS_DELETE_ULTIMATE_REQUESTED, TASK_STATUS_DELETE_ULTIMATE_WAITING};
+  for (int queued = 0; queued <= 1; queued++)
+    for (size_t i = 0; i < G_N_ELEMENTS (statuses); i++)
+      {
+        reset_dummy_connection_check ();
+        change_during_preferences = TRUE;
+        status_during_probe = statuses[i];
+        preferences_result = -1;
+        assert_that (handle_scan_cluster_openvasd_scan_start (
+                       TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                     is_equal_to (SCAN_LIFECYCLE_DELETED));
+        assert_that (probe_frees, is_equal_to (1));
+        assert_that (delete_calls, is_equal_to (1));
+        gboolean ultimate = i >= 2;
+        assert_that (deleted_ultimate, is_equal_to (ultimate));
+        assert_that (task_missing, is_equal_to (ultimate));
+        assert_that (report_missing, is_equal_to (ultimate));
+        assert_that (hidden, is_equal_to (ultimate ? 0 : 2));
+        assert_that (error_results, is_equal_to (0));
+        assert_that (sleeps, is_equal_to (0));
+      }
+}
+
+Ensure (manage_scan_cluster_openvasd,
+        dummy_connection_check_honors_deletion_before_request)
+{
+  const task_status_t statuses[] = {TASK_STATUS_DELETE_REQUESTED,
+                                     TASK_STATUS_DELETE_ULTIMATE_REQUESTED};
+  for (int queued = 0; queued <= 1; queued++)
+    for (size_t i = 0; i < G_N_ELEMENTS (statuses); i++)
+      {
+        reset_dummy_connection_check ();
+        change_during_setup = TRUE;
+        status_during_probe = statuses[i];
+        assert_that (handle_scan_cluster_openvasd_scan_start (
+                       TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                     is_equal_to (SCAN_LIFECYCLE_DELETED));
+        assert_that (probe_connections, is_equal_to (0));
+        assert_that (preferences_calls, is_equal_to (0));
+        assert_that (delete_calls, is_equal_to (1));
+        assert_that (error_results, is_equal_to (0));
+      }
+}
+
 int
 main (void)
 {
@@ -1053,6 +1286,20 @@ main (void)
                          stop_during_cleanup_prevents_synchronous_processing);
   add_test_with_context (suite, manage_scan_cluster_openvasd,
                          setup_cancellation_and_failure_preserve_outcomes);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_check_accepts_empty_and_nonempty_preferences);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_failure_interrupts_start);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_preferences_failure_frees_partial_preferences_and_interrupts);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_check_honors_stop_before_request);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_check_honors_stop_during_failed_request);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_check_honors_deletion_during_failed_request);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         dummy_connection_check_honors_deletion_before_request);
   TestReporter *reporter = create_text_reporter ();
   int result;
 

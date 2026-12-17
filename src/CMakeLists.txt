@@ -1098,6 +1098,8 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=http_scanner_connect"
       "-Wl,--wrap=http_scanner_connector_free"
       "-Wl,--wrap=http_scanner_stop_scan"
+      "-Wl,--wrap=http_scanner_parsed_scans_preferences"
+      "-Wl,--wrap=http_scanner_param_free"
       "-Wl,--wrap=report_progress"
       "-Wl,--wrap=report_scan_run_status"
       "-Wl,--wrap=report_task"

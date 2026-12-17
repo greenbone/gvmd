@@ -12,6 +12,7 @@
 #include "manage_scan_cluster_openvasd.h"
 
 #include "manage.h"
+#include "manage_http_scanner.h"
 #include "manage_openvasd.h"
 #include "manage_scan_cluster.h"
 #include "manage_scan_queue.h"
@@ -117,6 +118,57 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
 }
 
 /**
+ * @brief Check the dummy scan's assigned scanner by fetching scan preferences.
+ *
+ * @param[in]  task     Task whose instance is ready.
+ * @param[in]  report   Requested report associated with the instance.
+ * @param[in]  scan_id  UUID of the scan report.
+ *
+ * @return \ref scan_lifecycle_result_t decision; CONTINUE permits progress.
+ *         Failures interrupt the scan unless stop/deletion takes priority.
+ */
+static scan_lifecycle_result_t
+check_scan_cluster_openvasd_dummy_connection (task_t task, report_t report,
+                                              const char *scan_id)
+{
+  scan_lifecycle_result_t rc =
+    scan_cluster_openvasd_scan_lifecycle (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
+    return rc;
+
+  const char *error = NULL;
+  GSList *preferences = NULL;
+  http_scanner_connector_t connector =
+    http_scanner_connect (task_scanner (task), scan_id);
+  if (!connector)
+    error = "Could not connect to the assigned scan cluster scanner.";
+  else
+    {
+      if (http_scanner_parsed_scans_preferences (connector, &preferences) != 0)
+        error = "Could not retrieve scan preferences from the assigned scan "
+                "cluster scanner.";
+      g_slist_free_full (preferences, (GDestroyNotify) http_scanner_param_free);
+      http_scanner_connector_free (connector);
+    }
+
+  rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
+    return rc;
+  if (error)
+    {
+      g_warning ("%s: report %llu: %s", __func__, report, error);
+      finish_scan_cluster_openvasd_scan (task, report, TASK_STATUS_INTERRUPTED,
+                                         error);
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  g_info (
+    "%s: report %llu retrieved scan preferences from its assigned scanner",
+    __func__, report);
+  return SCAN_LIFECYCLE_CONTINUE;
+}
+
+/**
  * @brief Wait for the next dummy scan update, honoring lifecycle changes.
  *
  * @param[in]  task    Task to check before and after the wait.
@@ -211,9 +263,8 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
                                          gboolean wait_until_active,
                                          gboolean *discovery_out)
 {
-  /* Keep the assigned instance unused while dummy scan execution runs. */
+  /* Dummy scan execution only probes the assigned scanner connection. */
   (void) target;
-  (void) scan_id;
   (void) from;
   *discovery_out = FALSE;
   report_t report = global_current_report;
@@ -269,7 +320,9 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
       return rc;
     }
 
-  rc = wait_scan_cluster_openvasd_dummy_step (task, report);
+  rc = check_scan_cluster_openvasd_dummy_connection (task, report, scan_id);
+  if (rc == SCAN_LIFECYCLE_CONTINUE)
+    rc = wait_scan_cluster_openvasd_dummy_step (task, report);
   if (rc != SCAN_LIFECYCLE_CONTINUE)
     {
       if (!wait_until_active)
