@@ -63,23 +63,22 @@ __wrap_lockfile_lock_nb (lockfile_t *lock, const gchar *basename)
 /* Match the fcntl symbol selected by the system headers for large-file mode. */
 #if defined(__GLIBC__) && defined(__USE_FILE_OFFSET64)
 #define REAL_FCNTL __real_fcntl64
-#define WRAP_FCNTL __wrap_fcntl64
 #else
 #define REAL_FCNTL __real_fcntl
-#define WRAP_FCNTL __wrap_fcntl
 #endif
 int
 REAL_FCNTL (int, int, ...);
-int
-WRAP_FCNTL (int fd, int command, ...)
+static int
+wrap_fcntl (int fd, int command, va_list args)
 {
   if (command == F_GETFD)
     return REAL_FCNTL (fd, command);
 
-  va_list args;
-  va_start (args, command);
+  /* The real lockfile helpers also use fcntl for record locking. */
+  if (command == F_GETLK || command == F_SETLK || command == F_SETLKW)
+    return REAL_FCNTL (fd, command, va_arg (args, struct flock *));
+
   int flags = va_arg (args, int);
-  va_end (args);
   assert_that (command, is_equal_to (F_SETFD));
   if (fail_close_on_exec)
     {
@@ -87,6 +86,27 @@ WRAP_FCNTL (int fd, int command, ...)
       return -1;
     }
   return REAL_FCNTL (fd, command, flags);
+}
+
+/* Linked objects can use either symbol, independently of this file's mode. */
+int
+__wrap_fcntl (int fd, int command, ...)
+{
+  va_list args;
+  va_start (args, command);
+  int result = wrap_fcntl (fd, command, args);
+  va_end (args);
+  return result;
+}
+
+int
+__wrap_fcntl64 (int fd, int command, ...)
+{
+  va_list args;
+  va_start (args, command);
+  int result = wrap_fcntl (fd, command, args);
+  va_end (args);
+  return result;
 }
 
 void
