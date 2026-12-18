@@ -127,6 +127,30 @@ For example, set `GVMD_GMP_WRITE_TIMEOUT=60`, or add this to `gvmd.conf`:
 write_timeout = 60
 ```
 
+#### OSP connection timeout
+
+The `[osp]` section configures the timeout for OSP scanner UNIX sockets, such as
+the ospd-openvas socket used for scans and VT updates.
+
+| Config file key    | Environment variable        | Type    | Default value | Description                                                         |
+| ------------------ | --------------------------- | ------- | ------------- | ------------------------------------------------------------------- |
+| connection_timeout | GVMD_OSP_CONNECTION_TIMEOUT | integer | 900 seconds   | Maximum time in seconds a single read or write on the socket blocks |
+
+The environment variable takes precedence over the config file value. If neither
+is set, gvmd uses 900 seconds, including when the optional config file is missing.
+Values must be between 1 and 2147483647; invalid values produce a warning and use
+the default. The timeout limits each read and write, not the whole request, so
+raise it if the scanner needs longer than the default before it starts to answer,
+for example the `get_vts` request of a VT update on slower hosts. The value is
+read at startup.
+
+For example, set `GVMD_OSP_CONNECTION_TIMEOUT=900`, or add this to `gvmd.conf`:
+
+```ini
+[osp]
+connection_timeout = 900
+```
+
 #### Authentication options
 
 Options for the GMP authentication can be found in `[authentication]` section

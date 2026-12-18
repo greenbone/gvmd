@@ -5,6 +5,7 @@
 
 
 #include <cgreen/cgreen.h>
+#include <gvm/osp/osp.h>
 #include "gvmd_config.h"
 
 static GKeyFile *string_config;
@@ -12,6 +13,24 @@ static gchar *previous_string_env;
 static guint string_warning_handler;
 static guint string_warning_count;
 static gchar *last_string_warning;
+static gboolean missing_default_config;
+
+gboolean
+__real_g_key_file_load_from_file (GKeyFile *, const gchar *, GKeyFileFlags,
+                                 GError **);
+
+gboolean
+__wrap_g_key_file_load_from_file (GKeyFile *kf, const gchar *file,
+                                 GKeyFileFlags flags, GError **error)
+{
+  if (missing_default_config)
+    {
+      g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_NOENT,
+                           "Config file does not exist");
+      return FALSE;
+    }
+  return __real_g_key_file_load_from_file (kf, file, flags, error);
+}
 
 static void
 capture_string_warning (const gchar *domain, GLogLevelFlags level,
@@ -33,6 +52,9 @@ BeforeEach (gvmd_config)
 {
   unsetenv ("GVMD_ENABLE_AGENTS");
   unsetenv ("GVMD_JWT_ACCESS_DURATION");
+  unsetenv ("GVMD_OSP_CONNECTION_TIMEOUT");
+  osp_set_connection_timeout (OSP_DEFAULT_CONNECTION_TIMEOUT);
+  missing_default_config = FALSE;
   previous_string_env = g_strdup (g_getenv ("GVMD_TEST_CONFIG_STRING"));
   g_unsetenv ("GVMD_TEST_CONFIG_STRING");
   string_config = g_key_file_new ();
@@ -366,6 +388,108 @@ Ensure (gvmd_config, full_string_getter_distinguishes_read_errors_from_absence)
   g_free (value);
 }
 
+Ensure (gvmd_config, osp_connection_timeout_uses_gvmd_default_when_unset)
+{
+  char *path = write_test_config ("[osp]\n");
+
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (900));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (gvmd_config, osp_connection_timeout_uses_default_without_config_file)
+{
+  missing_default_config = TRUE;
+
+  assert_that (load_gvmd_config (NULL), is_equal_to (0));
+  assert_that (get_gvmd_config (), is_null);
+  assert_that (osp_get_connection_timeout (), is_equal_to (900));
+}
+
+Ensure (gvmd_config, osp_connection_timeout_uses_environment_without_config_file)
+{
+  missing_default_config = TRUE;
+  setenv ("GVMD_OSP_CONNECTION_TIMEOUT", "1200", 1);
+
+  assert_that (load_gvmd_config (NULL), is_equal_to (0));
+  assert_that (get_gvmd_config (), is_null);
+  assert_that (osp_get_connection_timeout (), is_equal_to (1200));
+}
+
+Ensure (gvmd_config, osp_connection_timeout_environment_overrides_config)
+{
+  char *path = write_test_config ("[osp]\nconnection_timeout = 600\n");
+
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (600));
+
+  setenv ("GVMD_OSP_CONNECTION_TIMEOUT", " 1800 ", 1);
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (1800));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (gvmd_config, osp_connection_timeout_resets_to_default_on_reload)
+{
+  char *path = write_test_config ("[osp]\n");
+
+  setenv ("GVMD_OSP_CONNECTION_TIMEOUT", "1200", 1);
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (1200));
+
+  unsetenv ("GVMD_OSP_CONNECTION_TIMEOUT");
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (900));
+
+  remove (path);
+  g_free (path);
+}
+
+Ensure (gvmd_config, osp_connection_timeout_accepts_boundaries)
+{
+  char *path = write_test_config ("[osp]\n");
+  gchar *maximum = g_strdup_printf ("%d", G_MAXINT);
+
+  setenv ("GVMD_OSP_CONNECTION_TIMEOUT", "1", 1);
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (1));
+
+  setenv ("GVMD_OSP_CONNECTION_TIMEOUT", maximum, 1);
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (G_MAXINT));
+
+  g_free (maximum);
+  remove (path);
+  g_free (path);
+}
+
+Ensure (gvmd_config, invalid_osp_connection_timeout_keeps_default)
+{
+  const char *invalid[] = {
+    "", "invalid", "60s", "0", "-1", "2147483648", "9223372036854775808"};
+  char *path = write_test_config ("[osp]\nconnection_timeout = 0\n");
+
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (osp_get_connection_timeout (), is_equal_to (900));
+
+  assert_true (g_file_set_contents (path, "[osp]\nconnection_timeout = 600\n",
+                                   -1, NULL));
+  for (size_t i = 0; i < G_N_ELEMENTS (invalid); i++)
+    {
+      setenv ("GVMD_OSP_CONNECTION_TIMEOUT", invalid[i], 1);
+      osp_set_connection_timeout (1200);
+      assert_that (load_gvmd_config (path), is_equal_to (0));
+      assert_that (osp_get_connection_timeout (), is_equal_to (900));
+    }
+
+  remove (path);
+  g_free (path);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -394,6 +518,20 @@ main (int argc, char **argv)
                          unreadable_strings_warn_without_exposing_values);
   add_test_with_context (suite, gvmd_config,
                          environment_strings_override_even_when_empty);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_uses_gvmd_default_when_unset);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_uses_default_without_config_file);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_uses_environment_without_config_file);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_environment_overrides_config);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_resets_to_default_on_reload);
+  add_test_with_context (suite, gvmd_config,
+                         osp_connection_timeout_accepts_boundaries);
+  add_test_with_context (suite, gvmd_config,
+                         invalid_osp_connection_timeout_keeps_default);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

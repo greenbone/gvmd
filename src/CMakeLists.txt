@@ -16,7 +16,7 @@ find_package(Threads)
 pkg_check_modules(CJSON REQUIRED libcjson>=1.7.14)
 pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.21)
 pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
-pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
+pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.16)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 
 pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
@@ -667,6 +667,10 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(gvmd-config "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
+target_link_options(
+  gvmd-config-test
+  PRIVATE "-Wl,--wrap=g_key_file_load_from_file"
+)
 
 set(
   ALL_OBJECTS
