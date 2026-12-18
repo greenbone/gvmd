@@ -8,6 +8,8 @@
  * @brief Greenbone Vulnerability Manager scan queue.
  */
 
+#include "manage_scan_cluster.h"
+#include "manage_sql_scan_cluster.h"
 #include "utils.h"
 #include "manage_scan_queue.h"
 #include "manage_scan_handler.h"
@@ -138,6 +140,40 @@ manage_handle_scan_queue ()
 
       handler_pid = scan_queue_iterator_handler_pid (&queue_iterator);
       report = scan_queue_iterator_report (&queue_iterator);
+
+#if ENABLE_SCAN_CLUSTER
+      /* Persisted cluster ownership is identified by its file lock, not a PID.
+       * HANDLING without a lock belongs to deferred crash recovery. */
+      task_t cluster_task = scan_queue_iterator_task (&queue_iterator);
+      scan_cluster_operation_t operation;
+      if (scanner_type (task_scanner (cluster_task))
+          == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD)
+        {
+          scan_cluster_sql_result_t found =
+            scan_cluster_operation_for_report (report, &operation);
+          if (found == SCAN_CLUSTER_SQL_ERROR)
+            {
+              g_warning ("%s: could not read operation for report %llu",
+                         __func__, report);
+              continue;
+            }
+          if (found == SCAN_CLUSTER_SQL_NOT_FOUND)
+            goto first_cluster_dispatch;
+          pid_t pid = fork_scan_handler (
+            scan_queue_iterator_report_uuid (&queue_iterator), report,
+            cluster_task, scan_queue_iterator_owner (&queue_iterator),
+            scan_queue_iterator_start_from (&queue_iterator));
+          if (pid >= 0)
+            {
+              active_count++;
+              scan_queue_set_handler_pid (report, pid);
+            }
+          else if (pid == -2)
+            active_count++;
+          continue;
+        }
+    first_cluster_dispatch:
+#endif
 
       if (handler_pid)
         {

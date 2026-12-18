@@ -16,7 +16,7 @@ find_package(Threads)
 pkg_check_modules(CJSON REQUIRED libcjson>=1.7.14)
 pkg_check_modules(LIBGVM_BASE REQUIRED libgvm_base>=23.21)
 pkg_check_modules(LIBGVM_UTIL REQUIRED libgvm_util>=23.17)
-pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.00)
+pkg_check_modules(LIBGVM_OSP REQUIRED libgvm_osp>=23.16)
 pkg_check_modules(LIBGVM_GMP REQUIRED libgvm_gmp>=22.30)
 
 pkg_check_modules(CURL REQUIRED libcurl>=7.83.0)
@@ -84,8 +84,8 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
-  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.19)
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.19)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -257,6 +257,7 @@ set(
   manage_permissions.c
   manage_pg.c
   manage_scan_handler.c
+  manage_scan_locks.c
   manage_scan_queue.c
   manage_scanner_relays.c
   manage_schedules.c
@@ -306,6 +307,7 @@ if(ENABLE_SCAN_CLUSTER)
   list(
     APPEND ALL_MANAGE_SRC
     manage_scan_cluster.c
+    manage_scan_cluster_instances.c
     manage_scan_cluster_openvasd.c
   )
 endif()
@@ -358,6 +360,7 @@ set(
   manage_sql_nvts_openvasd.c
   manage_sql_nvts_common.c
   manage_sql_scan_queue.c
+  manage_sql_scan_cluster.c
   manage_sql_oci_image_targets.c
   manage_sql_integration_report_exports.c
   manage_sql_vt_tech_info.c
@@ -541,6 +544,7 @@ target_link_libraries(
   ${LIBGVM_GMP_LDFLAGS}
   ${LIBGVM_HTTP_LDFLAGS}
   ${LIBGVM_HTTP_SCANNER_LDFLAGS}
+  ${LIBGVM_GVM_SCAN_CLUSTER_LDFLAGS}
   ${LIBGVM_CYBERARK_LDFLAGS}
   ${LIBGVM_CONTAINER_IMAGE_SCANNER_LDFLAGS}
   ${LIBGVM_SECURITY_INTELLIGENCE_LDFLAGS}
@@ -665,6 +669,10 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(gvmd-config "${ALL_OBJECTS}" "${ALL_GMP_SRC}")
+target_link_options(
+  gvmd-config-test
+  PRIVATE "-Wl,--wrap=g_key_file_load_from_file"
+)
 
 set(
   ALL_OBJECTS
@@ -714,6 +722,7 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_end"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
+      "-Wl,--wrap=scan_cluster_config_ready"
   )
 endif()
 add_unit_test(manage-openvasd "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
@@ -746,6 +755,19 @@ target_link_options(
     "-Wl,--wrap=update_http_scanner_scan"
     "-Wl,--wrap=update_report_modification_time"
 )
+add_unit_test(manage-scan-locks "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+target_link_options(
+  manage-scan-locks-test
+  PRIVATE
+    "-Wl,--wrap=lockfile_lock_nb"
+    "-Wl,--wrap=fcntl"
+    "-Wl,--wrap=fcntl64"
+    "-Wl,--wrap=sql"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_rollback"
+    "-Wl,--wrap=sql_table_shared_lock_wait"
+)
 add_unit_test(manage-scan-handler "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
 target_link_options(
   manage-scan-handler-test
@@ -773,6 +795,16 @@ if(ENABLE_SCAN_CLUSTER)
   target_link_options(
     manage-scan-handler-test
     PRIVATE
+      "-Wl,--wrap=scan_cluster_handler_owned"
+      "-Wl,--wrap=scan_cluster_handler_complete_queue"
+      "-Wl,--wrap=scan_cluster_handler_yield_owned"
+      "-Wl,--wrap=scan_cluster_handler_cleanup"
+      "-Wl,--wrap=scan_cluster_handler_finish_owned"
+      "-Wl,--wrap=scan_cluster_handler_claim_queued"
+      "-Wl,--wrap=scan_cluster_handler_fork_failed"
+      "-Wl,--wrap=scan_cluster_handler_release"
+      "-Wl,--wrap=fork"
+      "-Wl,--wrap=pipe"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan"
       "-Wl,--wrap=handle_scan_cluster_openvasd_scan_start"
   )
@@ -845,6 +877,35 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(
+    manage-sql-scan-cluster
+    "${ALL_OBJECTS}"
+    "${ALL_MANAGE_SQL_SRC}"
+  )
+  target_link_options(
+    manage-sql-scan-cluster-test
+    PRIVATE "-Wl,--wrap=sql_int64_ps" "-Wl,--wrap=sql_error_ps"
+  )
+endif()
+if(BUILD_INTEGRATION_TESTS AND ENABLE_SCAN_CLUSTER)
+  set(SCAN_CLUSTER_INTEGRATION_SRC ${ALL_MANAGE_SQL_SRC})
+  # The integration test source includes the implementation directly.
+  list(REMOVE_ITEM SCAN_CLUSTER_INTEGRATION_SRC manage_sql_scan_cluster.c)
+  add_unit_test(
+    manage-sql-scan-cluster-integration
+    "${ALL_OBJECTS}"
+    "${SCAN_CLUSTER_INTEGRATION_SRC}"
+  )
+  target_link_options(
+    manage-sql-scan-cluster-integration-test
+    PRIVATE "-Wl,--wrap=semaphore_op"
+  )
+  set_tests_properties(
+    manage-sql-scan-cluster-integration-test
+    PROPERTIES LABELS "integration" SKIP_RETURN_CODE 77
+  )
+endif()
 target_link_options(
   manage-sql-test
   PRIVATE
@@ -888,6 +949,11 @@ target_link_options(
   manage-sql-secinfo-test
   PRIVATE "-Wl,--wrap=sql" "-Wl,--wrap=sql_int64_0"
 )
+add_unit_test(
+  manage-sql-report-configs
+  "${ALL_OBJECTS}"
+  "${ALL_MANAGE_SQL_SRC}"
+)
 
 set(
   ALL_OBJECTS
@@ -930,10 +996,77 @@ add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  set(SCAN_CLUSTER_REQUEST_TEST_SRC ${EXTRA_SRC})
+  list(REMOVE_ITEM SCAN_CLUSTER_REQUEST_TEST_SRC manage_scan_cluster.c)
+  add_unit_test(
+    manage-scan-cluster-request
+    "${ALL_OBJECTS}"
+    "${SCAN_CLUSTER_REQUEST_TEST_SRC}"
+  )
+  target_link_options(
+    manage-scan-cluster-request-test
+    PRIVATE
+      "-Wl,--wrap=g_get_monotonic_time"
+      "-Wl,--wrap=gvm_usleep"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_new"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_builder"
+      "-Wl,--wrap=gvm_scan_node_manager_connector_free"
+      "-Wl,--wrap=gvm_scan_node_manager_create_instance"
+      "-Wl,--wrap=gvm_scan_node_manager_get_instance"
+      "-Wl,--wrap=gvm_scan_node_manager_cancel_instance"
+  )
+  add_unit_test(manage-scan-cluster-instances "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  target_link_options(
+    manage-scan-cluster-instances-test
+    PRIVATE
+      "-Wl,--wrap=sql_table_shared_lock_wait"
+      "-Wl,--wrap=report_set_processing_required"
+      "-Wl,--wrap=scan_queue_remove"
+      "-Wl,--wrap=lockfile_lock_nb"
+      "-Wl,--wrap=scan_cluster_operation_for_report"
+      "-Wl,--wrap=scan_cluster_operation_get"
+      "-Wl,--wrap=scan_cluster_start_create"
+      "-Wl,--wrap=scan_cluster_start_store_instance"
+      "-Wl,--wrap=scan_cluster_start_mark_ready"
+      "-Wl,--wrap=scan_cluster_start_finish"
+      "-Wl,--wrap=scan_cluster_handler_claim"
+      "-Wl,--wrap=scan_cluster_handler_yield"
+      "-Wl,--wrap=scan_cluster_handler_finish"
+      "-Wl,--wrap=scan_cluster_cleanup_require"
+      "-Wl,--wrap=scan_cluster_cleanup_begin"
+      "-Wl,--wrap=scan_cluster_cleanup_finish"
+      "-Wl,--wrap=scan_cluster_node_manager_create_instance"
+      "-Wl,--wrap=scan_cluster_node_manager_wait_for_readiness"
+      "-Wl,--wrap=scan_cluster_node_manager_cancel_instance"
+      "-Wl,--wrap=sql"
+      "-Wl,--wrap=scan_cluster_handler_unclaim"
+      "-Wl,--wrap=sql_begin_immediate"
+      "-Wl,--wrap=sql_commit"
+      "-Wl,--wrap=sql_rollback"
+      "-Wl,--wrap=report_task"
+      "-Wl,--wrap=report_scan_run_status"
+      "-Wl,--wrap=resource_with_id_exists"
+      "-Wl,--wrap=task_running_report"
+      "-Wl,--wrap=task_last_report_any_status"
+      "-Wl,--wrap=task_run_status"
+  )
   add_unit_test(manage-scan-cluster-openvasd "${ALL_OBJECTS}" "${EXTRA_SRC}")
   target_link_options(
     manage-scan-cluster-openvasd-test
     PRIVATE
+      "-Wl,--wrap=set_task_run_status_no_notify"
+      "-Wl,--wrap=notify_task_run_status_changed"
+      "-Wl,--wrap=make_result"
+      "-Wl,--wrap=report_add_result"
+      "-Wl,--wrap=sql_table_shared_lock_wait"
+      "-Wl,--wrap=scan_cluster_operation_for_report"
+      "-Wl,--wrap=set_task_interrupted"
+      "-Wl,--wrap=scan_cluster_handler_begin_update"
+      "-Wl,--wrap=scan_cluster_handler_prepare_instance"
+      "-Wl,--wrap=scan_cluster_handler_owned"
+      "-Wl,--wrap=scan_cluster_handler_started"
+      "-Wl,--wrap=scan_cluster_handler_cleanup"
+      "-Wl,--wrap=scan_cluster_handler_finish_owned"
       "-Wl,--wrap=delete_http_scanner_scan_with_retry"
       "-Wl,--wrap=delete_task"
       "-Wl,--wrap=get_max_active_scan_handlers"
@@ -965,6 +1098,7 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=sql_table_lock_wait"
       "-Wl,--wrap=task_run_status"
       "-Wl,--wrap=task_running_report"
+      "-Wl,--wrap=task_last_report_any_status"
       "-Wl,--wrap=task_scanner"
       "-Wl,--wrap=update_report_modification_time"
   )

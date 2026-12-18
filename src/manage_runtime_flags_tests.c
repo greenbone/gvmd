@@ -322,13 +322,13 @@ Ensure (manage_runtime_flags,
   assert_that (strstr (buf->str, "modify_agent"), is_not_equal_to (NULL));
 
   g_string_free (buf, TRUE);
-  remove (path);
-  g_free (path);
 #else
   GString *buf = g_string_new (NULL);
   runtime_append_disabled_commands (buf);
   g_string_free (buf, TRUE);
 #endif
+  remove (path);
+  g_free (path);
 }
 
 Ensure (manage_runtime_flags,
@@ -354,13 +354,13 @@ Ensure (manage_runtime_flags,
     }
 
   g_string_free (buf, TRUE);
-  remove (path);
-  g_free (path);
 #else
   GString *buf = g_string_new (NULL);
   runtime_append_disabled_commands (buf);
   g_string_free (buf, TRUE);
 #endif
+  remove (path);
+  g_free (path);
 }
 
 Ensure (manage_runtime_flags,
@@ -530,7 +530,7 @@ Ensure (manage_runtime_flags, env_disables_scan_cluster_enabled_in_config)
   g_free (path);
 }
 
-Ensure (manage_runtime_flags, compiled_out_scan_cluster_ignores_env_and_config)
+Ensure (manage_runtime_flags, build_flag_controls_scan_cluster_enablement)
 {
   const char *conf =
     "[features]\n"
@@ -540,10 +540,12 @@ Ensure (manage_runtime_flags, compiled_out_scan_cluster_ignores_env_and_config)
 
   setenv ("GVMD_ENABLE_SCAN_CLUSTER", "1", 1);
 
-  load_gvmd_config (path);
-  runtime_flags_init ();
+  assert_that (load_gvmd_config (path), is_equal_to (0));
+  assert_that (runtime_flags_init (), is_equal_to (0));
 
 #if ENABLE_SCAN_CLUSTER
+  assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
+               is_equal_to (1));
   assert_that (feature_enabled (FEATURE_ID_SCAN_CLUSTER), is_equal_to (1));
 #else
   assert_that (feature_compiled_in (FEATURE_ID_SCAN_CLUSTER),
@@ -602,7 +604,7 @@ main (int argc, char **argv)
   add_test_with_context (suite, manage_runtime_flags,
                          env_disables_scan_cluster_enabled_in_config);
   add_test_with_context (suite, manage_runtime_flags,
-                         compiled_out_scan_cluster_ignores_env_and_config);
+                         build_flag_controls_scan_cluster_enablement);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

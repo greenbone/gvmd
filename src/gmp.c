@@ -1847,6 +1847,7 @@ get_notes_data_reset (get_notes_data_t *data)
 {
   free (data->nvt_oid);
   free (data->task_id);
+  get_data_reset (&data->get);
 
   memset (data, 0, sizeof (get_notes_data_t));
 }
@@ -1928,6 +1929,7 @@ get_overrides_data_reset (get_overrides_data_t *data)
 {
   free (data->nvt_oid);
   free (data->task_id);
+  get_data_reset (&data->get);
 
   memset (data, 0, sizeof (get_overrides_data_t));
 }
@@ -8653,7 +8655,9 @@ buffer_note_xml (GString *buffer, iterator_t *notes, int include_notes_details,
       const char *text;
 
       text = note_iterator_text (notes);
-      excerpt = g_utf8_substring (text, 0, setting_excerpt_size_int ());
+      excerpt = g_utf8_substring (text, 0,
+                                  MIN (setting_excerpt_size_int (),
+                                       g_utf8_strlen (text, -1)));
 
       /* This must match send_get_common. */
 
@@ -8951,7 +8955,9 @@ buffer_override_xml (GString *buffer, iterator_t *overrides,
       const char *text;
 
       text = override_iterator_text (overrides);
-      excerpt = g_utf8_substring (text, 0, setting_excerpt_size_int ());
+      excerpt = g_utf8_substring (text, 0,
+                                  MIN (setting_excerpt_size_int (),
+                                       g_utf8_strlen (text, -1)));
 
       /* This must match send_get_common. */
 
@@ -29261,6 +29267,13 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                 case RUN_TASK_FEATURE_DISABLED:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("start_task", "Required scanner feature is disabled."));
+                  log_event_fail ("task", "Task", start_task_data->task_id,
+                                  "started");
+                  break;
+                case RUN_TASK_SCAN_CLUSTER_NOT_CONFIGURED:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_UNAVAILABLE
+                     ("start_task", "Scan cluster is not configured correctly."));
                   log_event_fail ("task", "Task", start_task_data->task_id,
                                   "started");
                   break;

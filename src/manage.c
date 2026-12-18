@@ -48,6 +48,7 @@
 #include "manage_integration_report_exports.h"
 #include "manage_report_formats.h"
 #include "manage_scan_queue.h"
+#include "manage_scan_cluster.h"
 #include "manage_scan_cluster_openvasd.h"
 #include "manage_schedules.h"
 #include "manage_settings.h"
@@ -7584,8 +7585,12 @@ pre_run_scan_cluster_openvasd_scan (task_t task, int from)
     return SCAN_PRE_RUN_ACTIVE;
   if (task_status_deleting (status))
     return SCAN_PRE_RUN_DELETION_IN_PROGRESS;
-  /* TODO: Check configuration readiness when its management/GMP error mapping
-   * is added. The intermediate dummy backend needs no node-manager settings. */
+  if (!scan_cluster_config_ready ())
+    {
+      g_warning ("%s: scan cluster configuration is unavailable; check startup"
+                 " configuration diagnostics", __func__);
+      return SCAN_PRE_RUN_NOT_CONFIGURED;
+    }
   return SCAN_PRE_RUN_OK;
 }
 #endif /* ENABLE_SCAN_CLUSTER */

@@ -44,6 +44,15 @@ agent_jwt_encode_secret_path = @GVMD_STATE_DIR@/jwt/agent-inventory-secret
 # agent_jwt_encode_secret = <INSERT_SHARED_SECRET_HERE>
 
 [scan_cluster]
+# Timing options are in seconds. Zero disables the retry window; a zero retry
+# delay uses Retry-After alone. Connection and request timeouts must be positive.
+instance_readiness_poll_interval = 2
+instance_readiness_timeout = 300
+node_manager_connect_timeout = 10
+node_manager_request_timeout = 60
+node_manager_retry_window = 60
+node_manager_retry_delay = 5
+
 # Missing or empty base URL leaves the connection unconfigured.
 # node_manager_base_url = https://node-manager.example.com:8443
 
@@ -64,6 +73,11 @@ scanner_ca_cert_path = @GVMD_STATE_DIR@/scan-cluster/scanner-ca-cert.pem
 
 [gmp]
 write_timeout = 30
+
+[osp]
+# Seconds a read or write on an OSP scanner socket may block.
+# Default: 900 seconds.
+connection_timeout = 900
 
 [active_directory]
 # allowed_hosts =
