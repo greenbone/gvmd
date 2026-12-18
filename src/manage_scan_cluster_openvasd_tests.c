@@ -48,6 +48,111 @@ static int quiesce_result, results_ingested;
 static time_t passed_yield_time;
 static GString *request_order;
 
+static gint64 vt_now, vt_request_duration;
+static int vt_timeout, vt_interval, vt_requests, vt_pending_requests, vt_sleeps;
+static long vt_code, vt_request_timeout_ms;
+static int vt_stream_resets;
+static const char *vt_body, *vt_version;
+static gboolean vt_connect_fails, vt_timeout_option_fails, vt_sleep_fails;
+static task_status_t vt_status_after_request, vt_status_during_sleep;
+
+static void
+reset_vt_feed_case (void)
+{
+  vt_now = vt_request_duration = 0;
+  vt_timeout = 5;
+  vt_interval = 2;
+  vt_requests = vt_pending_requests = vt_sleeps = vt_stream_resets = 0;
+  vt_code = 200;
+  vt_body = "[\"1.3.6.1.4.1.25623.1.0.100001\"]";
+  vt_version = "202612180001";
+  vt_connect_fails = vt_timeout_option_fails = vt_sleep_fails = FALSE;
+  vt_status_after_request = vt_status_during_sleep = TASK_STATUS_REQUESTED;
+}
+
+int
+__wrap_get_vt_feed_timeout (void)
+{
+  return vt_timeout;
+}
+
+int
+__wrap_get_vt_feed_poll_interval (void)
+{
+  return vt_interval;
+}
+
+gint64
+__wrap_g_get_monotonic_time (void)
+{
+  return vt_now;
+}
+
+int
+__wrap_gvm_usleep (unsigned int duration)
+{
+  assert_that (transaction_open, is_false);
+  assert_that (duration <= G_TIME_SPAN_SECOND, is_true);
+  vt_now += duration;
+  vt_sleeps++;
+  task_status = report_status = vt_status_during_sleep;
+  return vt_sleep_fails;
+}
+
+http_scanner_error_t
+__wrap_http_scanner_connector_builder (http_scanner_connector_t connector,
+                                       http_scanner_conn_opt_t option,
+                                       const void *value)
+{
+  assert_that (connector, is_not_null);
+  assert_that (option, is_equal_to (HTTP_SCANNER_REQUEST_TIMEOUT_MS));
+  vt_request_timeout_ms = *(const long *) value;
+  assert_that (vt_request_timeout_ms > 0, is_true);
+  assert_that (vt_request_timeout_ms * 1000
+                 <= (gint64) vt_timeout * G_TIME_SPAN_SECOND - vt_now,
+               is_true);
+  return vt_timeout_option_fails ? HTTP_SCANNER_INVALID_OPT : HTTP_SCANNER_OK;
+}
+
+void
+__wrap_http_scanner_reset_stream (http_scanner_connector_t connector)
+{
+  assert_that (connector, is_not_null);
+  assert_that (vt_stream_resets, is_equal_to (vt_requests - 1));
+  vt_stream_resets++;
+}
+
+http_scanner_resp_t
+__wrap_http_scanner_send_request (http_scanner_connector_t connector,
+                                  http_scanner_method_t method,
+                                  const gchar *path, const gchar *data,
+                                  const gchar *header)
+{
+  assert_that (connector, is_not_null);
+  assert_that (method, is_equal_to (HTTP_SCANNER_GET));
+  assert_that (path, is_equal_to_string ("/vts"));
+  assert_that (data, is_null);
+  assert_that (header, is_equal_to_string ("feed-version"));
+  assert_that (transaction_open, is_false);
+  assert_that (handler_owned, is_true);
+  assert_that (scan_requested, is_false);
+  assert_that (submissions, is_equal_to (0));
+  assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
+  assert_that (vt_stream_resets, is_equal_to (vt_requests));
+  vt_requests++;
+  vt_now += MIN (vt_request_duration, (gint64) vt_request_timeout_ms * 1000);
+  task_status = report_status = vt_status_after_request;
+  if (vt_code == 0)
+    return NULL;
+
+  http_scanner_resp_t response = g_malloc0 (sizeof (*response));
+  response->code = vt_pending_requests-- > 0 ? 503 : vt_code;
+  response->body = g_strdup (vt_body);
+  response->header = g_strdup (vt_version);
+  return response;
+}
+
 int __real_quiesce_openvasd_scan (task_t, report_t, gboolean);
 
 scan_lifecycle_result_t
@@ -165,6 +270,7 @@ __wrap_scan_cluster_handler_finish_owned (gboolean canceled)
 Describe (manage_scan_cluster_openvasd);
 BeforeEach (manage_scan_cluster_openvasd)
 {
+  reset_vt_feed_case ();
   task_status = report_status = TASK_STATUS_REQUESTED;
   latest_report = global_current_report = TEST_REPORT;
   report_ended = FALSE;
@@ -328,13 +434,14 @@ __wrap_report_uuid (report_t report)
 http_scanner_connector_t
 __wrap_http_scanner_connect (scanner_t scanner, const char *scan_id)
 {
-  assert_that (deletion_scanner_type == SCANNER_TYPE_OPENVASD
+  assert_that (deletion_scanner_type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+                 || deletion_scanner_type == SCANNER_TYPE_OPENVASD
                  || deletion_scanner_type == SCANNER_TYPE_OPENVASD_SENSOR,
                is_true);
   assert_that (scanner, is_equal_to (12));
   assert_that (scan_id, is_equal_to_string (TEST_SCAN_ID));
   assert_that (transaction_open, is_false);
-  return (http_scanner_connector_t) g_malloc0 (1);
+  return vt_connect_fails ? NULL : (http_scanner_connector_t) g_malloc0 (1);
 }
 
 http_scanner_resp_t
@@ -938,6 +1045,7 @@ Ensure (manage_scan_cluster_openvasd,
 static void
 reset_real_scan_case (void)
 {
+  reset_vt_feed_case ();
   reset_deletion_case (TASK_STATUS_REQUESTED,
                        SCANNER_TYPE_SCAN_CLUSTER_OPENVASD);
   handler_owned = own_after_setup = TRUE;
@@ -1206,6 +1314,150 @@ Ensure (manage_scan_cluster_openvasd,
   assert_that (instance_finishes, is_equal_to (1));
 }
 
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_precedes_submission)
+{
+  vt_pending_requests = 2;
+  assert_that (handle_scan_cluster_openvasd_scan_start (
+                 TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
+  assert_that (vt_requests, is_equal_to (3));
+  assert_that (vt_now, is_equal_to (4 * G_TIME_SPAN_SECOND));
+  assert_that (vt_request_timeout_ms, is_equal_to (1000));
+  assert_that (submissions, is_equal_to (1));
+  assert_that (instance_cleanups, is_equal_to (0));
+}
+
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_bounds_requests_and_delays)
+{
+  const long codes[] = {200, 503, 408, 429, 500, -1, 0};
+  for (guint i = 0; i < G_N_ELEMENTS (codes); i++)
+    for (int stalled = 0; stalled <= 1; stalled++)
+      {
+        reset_real_scan_case ();
+        vt_code = codes[i];
+        vt_body = "[]";
+        vt_interval = 10;
+        vt_request_duration = stalled ? 10 * G_TIME_SPAN_SECOND : 0;
+        assert_that (handle_scan_cluster_openvasd_scan_start (
+                       TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                     is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+        assert_that (vt_now, is_equal_to (5 * G_TIME_SPAN_SECOND));
+        assert_that (vt_requests, is_equal_to (1));
+        assert_that (submissions, is_equal_to (0));
+        assert_that (remote_quiesces, is_equal_to (0));
+        assert_that (instance_cleanups, is_equal_to (1));
+        assert_that (instance_finishes, is_equal_to (1));
+        assert_that (task_status, is_equal_to (TASK_STATUS_INTERRUPTED));
+        assert_that (error_results, is_equal_to (1));
+        assert_that (strstr (last_error, "Timed out"), is_not_null);
+      }
+}
+
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_rejects_bad_responses)
+{
+  const char *bodies[] = {
+    NULL, "", "{", "{}", "[42]", "[\"\"]", "[\"oid\"] trailing"};
+  for (guint i = 0; i < G_N_ELEMENTS (bodies); i++)
+    {
+      reset_real_scan_case ();
+      vt_body = bodies[i];
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+      assert_that (vt_requests, is_equal_to (1));
+      assert_that (submissions, is_equal_to (0));
+      assert_that (instance_cleanups, is_equal_to (1));
+      assert_that (strstr (last_error, "Invalid VT list"), is_not_null);
+    }
+
+  const long codes[] = {201, 301, 401, 403, 404};
+  for (guint i = 0; i < G_N_ELEMENTS (codes); i++)
+    {
+      reset_real_scan_case ();
+      vt_code = codes[i];
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+      assert_that (vt_requests, is_equal_to (1));
+      assert_that (submissions, is_equal_to (0));
+      assert_that (instance_cleanups, is_equal_to (1));
+      assert_that (strstr (last_error, "HTTP status"), is_not_null);
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_requires_available_version)
+{
+  const char *versions[] = {NULL, "", "unavailable"};
+  for (guint i = 0; i < G_N_ELEMENTS (versions); i++)
+    {
+      reset_real_scan_case ();
+      vt_version = versions[i];
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+      assert_that (vt_requests, is_equal_to (3));
+      assert_that (submissions, is_equal_to (0));
+      assert_that (instance_cleanups, is_equal_to (1));
+    }
+}
+
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_honors_stop_and_deletion)
+{
+  const task_status_t statuses[] = {TASK_STATUS_STOP_REQUESTED,
+                                    TASK_STATUS_DELETE_REQUESTED,
+                                    TASK_STATUS_DELETE_ULTIMATE_REQUESTED};
+  for (guint i = 0; i < G_N_ELEMENTS (statuses); i++)
+    for (int during_request = 0; during_request <= 1; during_request++)
+      for (int queued = 0; queued <= 1; queued++)
+        {
+          reset_real_scan_case ();
+          vt_code = 503;
+          if (during_request)
+            {
+              vt_status_after_request = statuses[i];
+              /* Pending lifecycle requests win even over timeout/errors. */
+              vt_request_duration = 10 * G_TIME_SPAN_SECOND;
+              vt_code = 403;
+            }
+          else
+            vt_status_during_sleep = statuses[i];
+          assert_that (handle_scan_cluster_openvasd_scan_start (
+                         TEST_TASK, 77, TEST_SCAN_ID, 0, queued, &discovery),
+                       is_equal_to (i == 0 ? SCAN_LIFECYCLE_STOPPED
+                                           : SCAN_LIFECYCLE_DELETED));
+          assert_that (vt_requests, is_equal_to (1));
+          assert_that (vt_sleeps, is_equal_to (during_request ? 0 : 1));
+          assert_that (submissions, is_equal_to (0));
+          assert_that (remote_quiesces, is_equal_to (0));
+          assert_that (instance_cleanups, is_equal_to (1));
+          assert_that (error_results, is_equal_to (0));
+          assert_that (delete_calls, is_equal_to (i == 0 ? 0 : 1));
+        }
+}
+
+Ensure (manage_scan_cluster_openvasd, vt_feed_wait_handles_local_failures)
+{
+  for (int failure = 0; failure < 5; failure++)
+    {
+      reset_real_scan_case ();
+      vt_connect_fails = failure == 0;
+      vt_timeout_option_fails = failure == 1;
+      vt_sleep_fails = failure == 2;
+      if (failure == 2)
+        vt_code = 503;
+      if (failure == 3)
+        vt_timeout = 0;
+      if (failure == 4)
+        vt_interval = 0;
+      assert_that (handle_scan_cluster_openvasd_scan_start (
+                     TEST_TASK, 77, TEST_SCAN_ID, 0, FALSE, &discovery),
+                   is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+      assert_that (submissions, is_equal_to (0));
+      assert_that (instance_cleanups, is_equal_to (1));
+      assert_that (error_results, is_equal_to (1));
+    }
+}
+
 int
 main (void)
 {
@@ -1273,6 +1525,18 @@ main (void)
   add_test_with_context (
     suite, manage_scan_cluster_openvasd,
     failed_submission_guard_reports_error_without_scanner_requests);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_precedes_submission);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_bounds_requests_and_delays);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_rejects_bad_responses);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_requires_available_version);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_honors_stop_and_deletion);
+  add_test_with_context (suite, manage_scan_cluster_openvasd,
+                         vt_feed_wait_handles_local_failures);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);

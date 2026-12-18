@@ -84,6 +84,8 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
+  # TODO: Raise libgvm_http_scanner requirement after the release containing
+  # HTTP_SCANNER_REQUEST_TIMEOUT_MS (currently available in local gvm-libs).
   pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
   pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
   pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=23.22)
@@ -1051,6 +1053,9 @@ if(ENABLE_SCAN_CLUSTER)
     PRIVATE
       "-Wl,--wrap=sql_table_shared_lock_wait"
       "-Wl,--wrap=report_set_processing_required"
+      "-Wl,--wrap=set_task_run_status_no_notify"
+      "-Wl,--wrap=set_report_scan_run_status"
+      "-Wl,--wrap=notify_task_run_status_changed"
       "-Wl,--wrap=scan_queue_remove"
       "-Wl,--wrap=lockfile_lock_nb"
       "-Wl,--wrap=scan_cluster_operation_for_report"
@@ -1106,26 +1111,26 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=scan_cluster_handler_finish_owned"
       "-Wl,--wrap=delete_http_scanner_scan_with_retry"
       "-Wl,--wrap=delete_task"
-      "-Wl,--wrap=get_max_active_scan_handlers"
       "-Wl,--wrap=handle_openvasd_scan_end"
+      "-Wl,--wrap=get_vt_feed_timeout"
+      "-Wl,--wrap=get_vt_feed_poll_interval"
+      "-Wl,--wrap=g_get_monotonic_time"
+      "-Wl,--wrap=gvm_usleep"
+      "-Wl,--wrap=http_scanner_connector_builder"
+      "-Wl,--wrap=http_scanner_send_request"
+      "-Wl,--wrap=http_scanner_reset_stream"
       "-Wl,--wrap=http_scanner_connect"
       "-Wl,--wrap=http_scanner_connector_free"
       "-Wl,--wrap=http_scanner_stop_scan"
-      "-Wl,--wrap=report_progress"
       "-Wl,--wrap=report_scan_run_status"
       "-Wl,--wrap=report_task"
       "-Wl,--wrap=report_uuid"
       "-Wl,--wrap=resource_with_id_exists"
-      "-Wl,--wrap=scan_queue_length"
       "-Wl,--wrap=scanner_type"
       "-Wl,--wrap=set_report_scan_run_status"
-      "-Wl,--wrap=set_report_slave_progress"
       "-Wl,--wrap=set_scan_end_time_epoch"
-      "-Wl,--wrap=set_scan_start_time_epoch"
-      "-Wl,--wrap=set_task_end_time"
       "-Wl,--wrap=set_task_end_time_epoch"
       "-Wl,--wrap=set_task_run_status"
-      "-Wl,--wrap=set_task_start_time_epoch"
       "-Wl,--wrap=sql"
       "-Wl,--wrap=sql_begin_immediate"
       "-Wl,--wrap=sql_commit"
@@ -1136,7 +1141,6 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=task_running_report"
       "-Wl,--wrap=task_last_report_any_status"
       "-Wl,--wrap=task_scanner"
-      "-Wl,--wrap=update_report_modification_time"
   )
 endif()
 

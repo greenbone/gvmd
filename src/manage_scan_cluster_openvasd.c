@@ -19,6 +19,9 @@
 #include "manage_sql_scan_cluster.h"
 #include "utils.h"
 
+#include <cjson/cJSON.h>
+#include <limits.h>
+
 /**
  * @brief Set a scan's terminal status and end times.
  *
@@ -106,6 +109,182 @@ scan_cluster_openvasd_scan_lifecycle (task_t task, report_t report)
     return SCAN_LIFECYCLE_INVALID_CONTEXT;
 
   return SCAN_LIFECYCLE_CONTINUE;
+}
+
+/**
+ * @brief Wait for the assigned scanner's VT feed before submitting a scan.
+ *
+ * Keep the instance owned and the scan Requested, without holding database
+ * transactions over requests or waits. Stop/deletion takes priority over
+ * request errors and timeouts. This does not update gvmd's VT cache.
+ *
+ * @param[in]  task     Task associated with the scan.
+ * @param[in]  report   Report associated with the scan.
+ * @param[in]  scan_id  UUID of the scan report.
+ * @param[out] error    Allocated start-error description, or NULL on success
+ *                     or lifecycle interruption. Free with g_free().
+ *
+ * @return \ref scan_lifecycle_result_t; CONTINUE when the feed is loaded,
+ *         START_FAILED on error/timeout, or the lifecycle interruption result.
+ */
+static scan_lifecycle_result_t
+wait_for_scan_cluster_vt_feed (task_t task, report_t report,
+                               const char *scan_id, char **error)
+{
+  *error = NULL;
+  scan_lifecycle_result_t rc =
+    scan_cluster_openvasd_scan_lifecycle (task, report);
+  if (rc != SCAN_LIFECYCLE_CONTINUE)
+    return rc;
+
+  int timeout = get_vt_feed_timeout ();
+  int interval = get_vt_feed_poll_interval ();
+  if (timeout <= 0 || interval <= 0)
+    {
+      *error = g_strdup ("Invalid scan cluster VT feed wait configuration.");
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  gint64 deadline =
+    g_get_monotonic_time () + (gint64) timeout * G_TIME_SPAN_SECOND;
+  http_scanner_connector_t connector =
+    http_scanner_connect (task_scanner (task), scan_id);
+  if (!connector)
+    {
+      *error = g_strdup ("Could not connect to the scan cluster instance "
+                         "to check its VT feed.");
+      return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  for (;;)
+    {
+      rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+      if (rc != SCAN_LIFECYCLE_CONTINUE)
+        break;
+
+      gint64 remaining = deadline - g_get_monotonic_time ();
+      if (remaining <= 0)
+        goto timed_out;
+
+      /* Bound the whole request, including connection setup, by the remaining
+       * feed deadline. Clamp before conversion for platforms with 32-bit long.
+       */
+      long request_timeout_ms =
+        (long) MIN (MAX (remaining / 1000, 1), LONG_MAX);
+      if (http_scanner_connector_builder (
+            connector, HTTP_SCANNER_REQUEST_TIMEOUT_MS, &request_timeout_ms)
+          != HTTP_SCANNER_OK)
+        {
+          *error = g_strdup ("Could not configure the scan cluster VT feed "
+                             "request timeout.");
+          rc = SCAN_LIFECYCLE_START_FAILED;
+          break;
+        }
+
+      /* Request OIDs only, rather than downloading complete VT metadata.
+       * /vts returns 503 during feed loading. The feed-version header also
+       * reports 'unavailable' during loading; do not infer readiness from an
+       * HTTP success or an empty list alone.
+       */
+      http_scanner_resp_t response = http_scanner_send_request (
+        connector, HTTP_SCANNER_GET, "/vts", NULL, "feed-version");
+      http_scanner_reset_stream (connector);
+      rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+      if (rc != SCAN_LIFECYCLE_CONTINUE)
+        {
+          http_scanner_response_cleanup (response);
+          break;
+        }
+      if (g_get_monotonic_time () >= deadline)
+        {
+          http_scanner_response_cleanup (response);
+          goto timed_out;
+        }
+
+      gboolean ready = FALSE;
+      if (response && response->code == 200)
+        {
+          cJSON *oids = response->body
+                          ? cJSON_ParseWithOpts (response->body, NULL, TRUE)
+                          : NULL;
+          gboolean valid = cJSON_IsArray (oids);
+          cJSON *oid;
+          cJSON_ArrayForEach (oid, oids)
+            {
+              if (!cJSON_IsString (oid) || !oid->valuestring[0])
+                {
+                  valid = FALSE;
+                  break;
+                }
+            }
+          if (!valid)
+            *error = g_strdup ("Invalid VT list returned by the scan cluster "
+                               "instance.");
+          else
+            ready = cJSON_GetArraySize (oids) > 0 && response->header
+                    && response->header[0]
+                    && strcmp (response->header, "unavailable") != 0;
+          cJSON_Delete (oids);
+        }
+      /* Retry transport errors, throttling, and server failures within the
+       * feed deadline. Other statuses indicate a permanent request failure.
+       */
+      else if (response && response->code > 0 && response->code != 408
+               && response->code != 429
+               && (response->code < 500 || response->code >= 600))
+        *error = g_strdup_printf ("Scan cluster VT feed request failed "
+                                  "with HTTP status %ld.",
+                                  response->code);
+      if (!ready && !*error)
+        g_debug ("%s: report %llu VT feed not ready (HTTP status %ld)",
+                 __func__, report, response ? response->code : -1L);
+      http_scanner_response_cleanup (response);
+
+      if (*error)
+        {
+          rc = SCAN_LIFECYCLE_START_FAILED;
+          break;
+        }
+      if (ready)
+        {
+          if (g_get_monotonic_time () >= deadline)
+            goto timed_out;
+          g_message ("%s: VT feed ready for report %llu", __func__, report);
+          break;
+        }
+
+      gint64 until = MIN (deadline, g_get_monotonic_time ()
+                                      + (gint64) interval * G_TIME_SPAN_SECOND);
+      for (;;)
+        {
+          rc = scan_cluster_openvasd_scan_lifecycle (task, report);
+          if (rc != SCAN_LIFECYCLE_CONTINUE)
+            goto out;
+          gint64 now = g_get_monotonic_time ();
+          if (now >= deadline)
+            goto timed_out;
+          if (now >= until)
+            break;
+          if (gvm_usleep ((unsigned int) MIN (until - now, G_TIME_SPAN_SECOND)))
+            {
+              *error =
+                g_strdup ("Could not wait for the scan cluster VT feed.");
+              rc = SCAN_LIFECYCLE_START_FAILED;
+              goto out;
+            }
+        }
+    }
+  goto out;
+
+timed_out:
+  *error =
+    g_strdup ("Timed out waiting for the scan cluster instance VT feed.");
+  rc = SCAN_LIFECYCLE_START_FAILED;
+out:
+  http_scanner_connector_free (connector);
+  if (*error)
+    g_warning ("%s: report %llu: %s", __func__, report, *error);
+  return rc;
 }
 
 /**
@@ -296,8 +475,10 @@ handle_scan_cluster_openvasd_scan_start (task_t task, target_t target,
     }
 
   char *error = NULL;
-  rc = submit_openvasd_scan (task, target, scan_id, 0, &error, discovery_out,
-                             check_scan_cluster_submission);
+  rc = wait_for_scan_cluster_vt_feed (task, report, scan_id, &error);
+  if (rc == SCAN_LIFECYCLE_CONTINUE)
+    rc = submit_openvasd_scan (task, target, scan_id, 0, &error, discovery_out,
+                               check_scan_cluster_submission);
   if (rc == SCAN_LIFECYCLE_START_FAILED && !error)
     error = g_strdup ("Could not prepare scan cluster scanner submission.");
   if (rc == SCAN_LIFECYCLE_STARTED)

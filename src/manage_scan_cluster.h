@@ -54,6 +54,12 @@ int
 get_instance_readiness_timeout (void);
 
 int
+get_vt_feed_poll_interval (void);
+
+int
+get_vt_feed_timeout (void);
+
+int
 get_node_manager_connect_timeout (void);
 
 int
