@@ -25,6 +25,7 @@ static int remote_stop_code, remote_delete_result;
 static gboolean missing_stop_response, report_uuid_missing;
 static task_status_t expected_quiesce_status;
 static GString *quiesce_order;
+static int submission_checks, abort_submission_at;
 
 void __real_http_scanner_response_cleanup (http_scanner_resp_t);
 
@@ -48,6 +49,7 @@ BeforeEach (manage_openvasd)
   missing_stop_response = report_uuid_missing = FALSE;
   expected_quiesce_status = TASK_STATUS_RUNNING;
   quiesce_order = g_string_new (NULL);
+  submission_checks = abort_submission_at = 0;
 }
 AfterEach (manage_openvasd)
 {
@@ -532,7 +534,8 @@ Ensure (manage_openvasd, submission_requires_create_and_start_acceptance)
       create_code = cases[i].create;
       start_code = cases[i].start;
       assert_that (create_and_start_openvasd_scan (
-                     (http_scanner_connector_t) &connector_token, "{}", &error),
+                     (http_scanner_connector_t) &connector_token, "{}", &error,
+                     TEST_TASK, TEST_REPORT, NULL),
                    is_equal_to (cases[i].accepted
                                   ? SCAN_LIFECYCLE_STARTED
                                   : SCAN_LIFECYCLE_START_FAILED));
@@ -554,17 +557,19 @@ Ensure (manage_openvasd, submission_requires_create_and_start_acceptance)
 Ensure (manage_openvasd, missing_configuration_or_response_fails_submission)
 {
   char *error = NULL;
-  assert_that (create_and_start_openvasd_scan (
-                 (http_scanner_connector_t) &connector_token, NULL, &error),
-               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (
+    create_and_start_openvasd_scan ((http_scanner_connector_t) &connector_token,
+                                    NULL, &error, TEST_TASK, TEST_REPORT, NULL),
+    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
   assert_that (error, contains_string ("configuration"));
   assert_that (create_requests, is_equal_to (0));
   g_clear_pointer (&error, g_free);
 
   missing_create_response = TRUE;
-  assert_that (create_and_start_openvasd_scan (
-                 (http_scanner_connector_t) &connector_token, "{}", &error),
-               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (
+    create_and_start_openvasd_scan ((http_scanner_connector_t) &connector_token,
+                                    "{}", &error, TEST_TASK, TEST_REPORT, NULL),
+    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
   assert_that (error, contains_string ("create"));
   assert_that (start_requests, is_equal_to (0));
   assert_that (response_frees, is_equal_to (0));
@@ -573,9 +578,10 @@ Ensure (manage_openvasd, missing_configuration_or_response_fails_submission)
   missing_create_response = FALSE;
   missing_start_response = TRUE;
   create_requests = 0;
-  assert_that (create_and_start_openvasd_scan (
-                 (http_scanner_connector_t) &connector_token, "{}", &error),
-               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (
+    create_and_start_openvasd_scan ((http_scanner_connector_t) &connector_token,
+                                    "{}", &error, TEST_TASK, TEST_REPORT, NULL),
+    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
   assert_that (error, contains_string ("start"));
   assert_that (start_requests, is_equal_to (1));
   assert_that (response_frees, is_equal_to (1));
@@ -587,9 +593,9 @@ Ensure (manage_openvasd, submission_leaves_outcome_policy_to_its_caller)
   char *error = NULL;
   gboolean discovery = TRUE;
   task_status = report_status = TASK_STATUS_REQUESTED;
-  assert_that (
-    submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error, &discovery),
-    is_equal_to (SCAN_LIFECYCLE_STARTED));
+  assert_that (submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error,
+                                     &discovery, NULL),
+               is_equal_to (SCAN_LIFECYCLE_STARTED));
   assert_that (resume_calls, is_equal_to (1));
   assert_that (error, is_null);
   assert_that (discovery, is_true);
@@ -597,9 +603,9 @@ Ensure (manage_openvasd, submission_leaves_outcome_policy_to_its_caller)
   assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
 
   resume_result = -1;
-  assert_that (
-    submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error, &discovery),
-    is_equal_to (SCAN_LIFECYCLE_START_FAILED));
+  assert_that (submit_openvasd_scan (TEST_TASK, 77, "scan-id", 1, &error,
+                                     &discovery, NULL),
+               is_equal_to (SCAN_LIFECYCLE_START_FAILED));
   assert_that (error, is_equal_to_string ("resume failed"));
   assert_that (task_status, is_equal_to (TASK_STATUS_REQUESTED));
   assert_that (report_status, is_equal_to (TASK_STATUS_REQUESTED));
@@ -739,6 +745,38 @@ Ensure (manage_openvasd, shared_quiesce_needs_an_existing_report_uuid)
   assert_that (end_times, is_equal_to (0));
 }
 
+static scan_lifecycle_result_t
+check_submission_request (task_t task, report_t report)
+{
+  assert_that (task, is_equal_to (TEST_TASK));
+  assert_that (report, is_equal_to (TEST_REPORT));
+  submission_checks++;
+  return submission_checks == abort_submission_at ? SCAN_LIFECYCLE_DELETED
+                                                  : SCAN_LIFECYCLE_CONTINUE;
+}
+
+Ensure (manage_openvasd, submission_rechecks_lifecycle_before_each_http_request)
+{
+  for (int abort_at = 0; abort_at <= 2; abort_at++)
+    {
+      char *error = NULL;
+      submission_checks = create_requests = start_requests = response_frees = 0;
+      abort_submission_at = abort_at;
+      assert_that (create_and_start_openvasd_scan (
+                     (http_scanner_connector_t) &connector_token, "{}", &error,
+                     TEST_TASK, TEST_REPORT, check_submission_request),
+                   is_equal_to (abort_at ? SCAN_LIFECYCLE_DELETED
+                                         : SCAN_LIFECYCLE_STARTED));
+      assert_that (submission_checks, is_equal_to (abort_at == 1 ? 1 : 2));
+      assert_that (create_requests, is_equal_to (abort_at != 1));
+      assert_that (start_requests, is_equal_to (abort_at == 0));
+      assert_that (response_frees, is_equal_to (abort_at == 0   ? 2
+                                                : abort_at == 1 ? 0
+                                                                : 1));
+      assert_that (error, is_null);
+    }
+}
+
 int
 main (void)
 {
@@ -774,6 +812,9 @@ main (void)
                          shared_quiesce_accepts_absent_scan_during_deletion);
   add_test_with_context (suite, manage_openvasd,
                          shared_quiesce_needs_an_existing_report_uuid);
+  add_test_with_context (
+    suite, manage_openvasd,
+    submission_rechecks_lifecycle_before_each_http_request);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);

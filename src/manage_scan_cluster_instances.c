@@ -29,6 +29,7 @@ typedef struct
 {
   scan_lock_context_t scan;
   scan_cluster_operation_t operation;
+  gboolean scan_requested;
 } scan_cluster_handler_t;
 
 /**
@@ -130,6 +131,10 @@ scan_cluster_handler_new (task_t task, report_t report,
   *handler = NULL;
   scan_cluster_handler_t *candidate = g_new0 (scan_cluster_handler_t, 1);
   candidate->operation = *operation;
+  candidate->scan_requested =
+    operation->start_state == SCAN_CLUSTER_START_HANDED_OVER
+    && operation->cleanup_state != SCAN_CLUSTER_CLEANUP_ACCEPTED
+    && operation->cleanup_state != SCAN_CLUSTER_CLEANUP_FAILED;
   gchar *name =
     g_strdup_printf ("gvm-scan-cluster-start-%s.lock", operation->uuid);
   scan_lock_result_t locked =
@@ -489,13 +494,67 @@ scan_cluster_handler_begin_update (gboolean stopping)
 }
 
 /**
+ * @brief Mark that scanner submission may create a remote scan.
+ *
+ * Recheck the requested run immediately before its first create request.
+ * Process-local tracking covers partial submission; queued claimants restore
+ * this flag from persisted HANDED_OVER state. No transaction spans HTTP.
+ *
+ * @return TRUE if submission may proceed, FALSE without an open transaction.
+ */
+gboolean
+scan_cluster_handler_begin_submission (void)
+{
+  if (!scan_cluster_handler_begin_update (FALSE))
+    return FALSE;
+  task_status_t report_status;
+  gboolean ready = scan_cluster_handler->operation.start_state
+                     == SCAN_CLUSTER_START_SCAN_START
+                   && task_run_status (scan_cluster_handler->scan.task)
+                        == TASK_STATUS_REQUESTED
+                   && !report_scan_run_status (scan_cluster_handler->scan.report,
+                                                &report_status)
+                   && report_status == TASK_STATUS_REQUESTED;
+  sql_commit ();
+  if (ready)
+    scan_cluster_handler->scan_requested = TRUE;
+  return ready;
+}
+
+/**
+ * @brief Whether an owned report may still have a remote scanner scan.
+ */
+gboolean
+scan_cluster_handler_scan_requested (report_t report)
+{
+  return scan_cluster_handler_owned (report)
+         && scan_cluster_handler->scan_requested;
+}
+
+/**
+ * @brief Record completed scanner requests before instance cancellation.
+ *
+ * Called after successful scan completion or a best-effort stop/delete attempt;
+ * this is process-local bookkeeping, not confirmation of remote deletion.
+ */
+void
+scan_cluster_handler_scan_quiesced (void)
+{
+  if (scan_cluster_handler)
+    scan_cluster_handler->scan_requested = FALSE;
+}
+
+/**
  * @brief Prepare setup handoff under locked lifecycle checks.
  *
- * On success the caller publishes Running and commits the open transaction.
+ * Called after accepted scanner submission. The caller commits the open
+ * transaction without inventing a scanner queue/running status.
  */
 gboolean
 scan_cluster_handler_started (void)
 {
+  if (!scan_cluster_handler || !scan_cluster_handler->scan_requested)
+    return FALSE;
   if (!scan_cluster_handler_begin_update (FALSE))
     return FALSE;
   if (scan_cluster_start_finish (scan_cluster_handler->operation.id,
@@ -682,14 +741,19 @@ scan_cluster_handler_complete_queue (gboolean processing, gboolean canceled,
   if (!scan_cluster_handler_begin_transaction ())
     return FALSE;
   report_t report = scan_cluster_handler->scan.report;
+  task_t task = scan_cluster_handler->scan.task;
+  gboolean notify_running = FALSE;
   if (processing)
     {
-      task_status_t status;
+      task_status_t status, task_status;
       if (!scan_cluster_handler->operation.report
           || report_scan_run_status (report, &status)
-          || status != TASK_STATUS_RUNNING
-          || task_run_status (scan_cluster_handler->scan.task)
-               != TASK_STATUS_RUNNING
+          || (status != TASK_STATUS_REQUESTED && status != TASK_STATUS_QUEUED
+              && status != TASK_STATUS_RUNNING)
+          || ((task_status = task_run_status (scan_cluster_handler->scan.task))
+                != TASK_STATUS_REQUESTED
+              && task_status != TASK_STATUS_QUEUED
+              && task_status != TASK_STATUS_RUNNING)
           || !scan_cluster_handler_is_current_run ())
         {
           sql_rollback ();
@@ -697,6 +761,15 @@ scan_cluster_handler_complete_queue (gboolean processing, gboolean canceled,
         }
       /* TODO: Shared report-processing claims in step 13 must also serialize
        * the periodic processor and the direct backend's completion path. */
+      /* The existing periodic processor selects Running reports. A scan can
+       * finish before the first Queued/Running update was observed; adapt that
+       * confirmed completion here rather than leaving Requested work stranded. */
+      if (status != TASK_STATUS_RUNNING || task_status != TASK_STATUS_RUNNING)
+        {
+          set_task_run_status_no_notify (task, TASK_STATUS_RUNNING);
+          set_report_scan_run_status (report, TASK_STATUS_RUNNING);
+          notify_running = TRUE;
+        }
       report_set_processing_required (report, 1, in_assets);
     }
   scan_queue_remove (report);
@@ -707,6 +780,8 @@ scan_cluster_handler_complete_queue (gboolean processing, gboolean canceled,
     }
   sql_commit ();
   scan_cluster_handler_release ();
+  if (notify_running)
+    notify_task_run_status_changed (task, TASK_STATUS_RUNNING);
   return TRUE;
 }
 

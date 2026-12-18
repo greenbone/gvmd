@@ -31,6 +31,7 @@ static gboolean store_fails, yield_fails, claim_fails, running, stop_on_cancel;
 static int processing_calls, removals;
 static report_t latest_report;
 static gboolean report_ended;
+static int running_notifications;
 static scan_cluster_readiness_result_t creation_result, readiness_result;
 static scan_cluster_cancel_result_t cancel_result;
 static gchar *creation_key;
@@ -46,6 +47,7 @@ BeforeEach (manage_scan_cluster_instances)
   processing_calls = removals = 0;
   latest_report = REPORT;
   report_ended = FALSE;
+  running_notifications = 0;
   descriptor = -1;
   table_lock_result = 1;
   acquiring = create_fails = FALSE;
@@ -435,6 +437,7 @@ start (void)
 {
   assert_that (scan_cluster_handler_prepare_instance (TASK, REPORT, NULL),
                is_equal_to (SCAN_CLUSTER_READINESS_READY));
+  assert_that (scan_cluster_handler_begin_submission (), is_true);
   assert_that (scan_cluster_handler_started (), is_true);
   assert_that (transaction, is_true);
   sql_commit ();
@@ -452,7 +455,6 @@ Ensure (manage_scan_cluster_instances, failed_queue_fork_restores_waiting)
                is_equal_to (SCAN_CLUSTER_HANDLER_WAITING));
   assert_that (scan_cluster_handler_owned (REPORT), is_false);
 }
-
 
 Ensure (manage_scan_cluster_instances, failed_claim_and_yield_roll_back)
 {
@@ -472,7 +474,6 @@ Ensure (manage_scan_cluster_instances, failed_claim_and_yield_roll_back)
   assert_that (scan_cluster_handler_owned (REPORT), is_false);
 }
 
-
 Ensure (manage_scan_cluster_instances,
         missing_queue_operation_does_not_acquire_ownership)
 {
@@ -483,7 +484,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (descriptor, is_equal_to (-1));
   assert_that (transaction, is_false);
 }
-
 
 Ensure (manage_scan_cluster_instances,
         create_never_adopts_an_existing_operation)
@@ -499,7 +499,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (claims, is_equal_to (0));
 }
 
-
 Ensure (manage_scan_cluster_instances, failed_creation_leaves_no_active_context)
 {
   create_fails = TRUE;
@@ -510,7 +509,6 @@ Ensure (manage_scan_cluster_instances, failed_creation_leaves_no_active_context)
   assert_that (exists, is_false);
   assert_that (fcntl (descriptor, F_GETFD), is_equal_to (-1));
 }
-
 
 Ensure (manage_scan_cluster_instances,
         failed_table_lock_leaves_no_active_context)
@@ -523,7 +521,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (exists, is_false);
   assert_that (fcntl (descriptor, F_GETFD), is_equal_to (-1));
 }
-
 
 Ensure (manage_scan_cluster_instances,
         repeated_claim_preserves_the_active_context)
@@ -538,7 +535,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (claims, is_equal_to (0));
 }
 
-
 Ensure (manage_scan_cluster_instances,
         stop_update_accepts_the_current_stopping_report)
 {
@@ -549,7 +545,6 @@ Ensure (manage_scan_cluster_instances,
   if (transaction)
     sql_commit ();
 }
-
 
 Ensure (manage_scan_cluster_instances, file_lock_failure_leaves_no_operation)
 {
@@ -564,7 +559,6 @@ Ensure (manage_scan_cluster_instances, file_lock_failure_leaves_no_operation)
     }
 }
 
-
 Ensure (manage_scan_cluster_instances, release_preserves_persisted_ownership)
 {
   prepare_handed_over_operation ();
@@ -577,7 +571,6 @@ Ensure (manage_scan_cluster_instances, release_preserves_persisted_ownership)
                is_equal_to (SCAN_CLUSTER_START_HANDED_OVER));
 }
 
-
 Ensure (manage_scan_cluster_instances, ended_report_keeps_update_ownership)
 {
   prepare_handed_over_operation ();
@@ -588,7 +581,6 @@ Ensure (manage_scan_cluster_instances, ended_report_keeps_update_ownership)
     sql_commit ();
 }
 
-
 Ensure (manage_scan_cluster_instances, old_report_cannot_update_a_newer_run)
 {
   prepare_handed_over_operation ();
@@ -597,7 +589,6 @@ Ensure (manage_scan_cluster_instances, old_report_cannot_update_a_newer_run)
   assert_that (transaction, is_false);
   assert_that (scan_cluster_handler_owned (REPORT), is_true);
 }
-
 
 Ensure (manage_scan_cluster_instances, update_rejects_stop_and_deleted_reports)
 {
@@ -610,7 +601,6 @@ Ensure (manage_scan_cluster_instances, update_rejects_stop_and_deleted_reports)
   assert_that (transaction, is_false);
 }
 
-
 Ensure (manage_scan_cluster_instances, ownership_change_prevents_updates)
 {
   prepare_handed_over_operation ();
@@ -618,7 +608,6 @@ Ensure (manage_scan_cluster_instances, ownership_change_prevents_updates)
   assert_that (scan_cluster_handler_begin_update (FALSE), is_false);
   assert_that (transaction, is_false);
 }
-
 
 Ensure (manage_scan_cluster_instances, assignment_survives_queue_handover)
 {
@@ -640,7 +629,6 @@ Ensure (manage_scan_cluster_instances, assignment_survives_queue_handover)
                is_equal_to (SCAN_CLUSTER_START_HANDED_OVER));
 }
 
-
 Ensure (manage_scan_cluster_instances, stopping_setup_cleans_known_instance)
 {
   readiness_result = SCAN_CLUSTER_READINESS_ABORTED;
@@ -650,7 +638,6 @@ Ensure (manage_scan_cluster_instances, stopping_setup_cleans_known_instance)
   assert_that (canceled, is_equal_to (1));
   assert_that (record.start_state, is_equal_to (SCAN_CLUSTER_START_CANCELED));
 }
-
 
 Ensure (manage_scan_cluster_instances,
         cleanup_failure_is_final_without_later_retries)
@@ -666,7 +653,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (record.cleanup_state, is_equal_to (SCAN_CLUSTER_CLEANUP_FAILED));
 }
 
-
 Ensure (manage_scan_cluster_instances,
         deletion_preserves_owned_cleanup_identity)
 {
@@ -677,7 +663,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (finishes, is_equal_to (1));
 }
 
-
 Ensure (manage_scan_cluster_instances, setup_failure_cleans_assignment)
 {
   readiness_result = SCAN_CLUSTER_READINESS_FAILED;
@@ -687,7 +672,6 @@ Ensure (manage_scan_cluster_instances, setup_failure_cleans_assignment)
   assert_that (record.start_state, is_equal_to (SCAN_CLUSTER_START_FAILED));
   assert_that (canceled, is_equal_to (1));
 }
-
 
 Ensure (manage_scan_cluster_instances, file_lock_failure_prevents_requests)
 {
@@ -702,18 +686,17 @@ Ensure (manage_scan_cluster_instances, file_lock_failure_prevents_requests)
     }
 }
 
-
 Ensure (manage_scan_cluster_instances, stop_prevents_running_handoff)
 {
   assert_that (scan_cluster_handler_prepare_instance (TASK, REPORT, NULL),
                is_equal_to (SCAN_CLUSTER_READINESS_READY));
+  assert_that (scan_cluster_handler_begin_submission (), is_true);
   stop = TRUE;
   assert_that (scan_cluster_handler_started (), is_false);
   assert_that (record.start_state, is_equal_to (SCAN_CLUSTER_START_SCAN_START));
   scan_cluster_handler_finish_owned (TRUE);
   assert_that (canceled, is_equal_to (1));
 }
-
 
 Ensure (manage_scan_cluster_instances,
         queue_completion_commits_processing_and_cleanup)
@@ -729,7 +712,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (scan_cluster_handler_owned (REPORT), is_false);
 }
 
-
 Ensure (manage_scan_cluster_instances,
         stop_during_cleanup_prevents_processing_handoff)
 {
@@ -744,7 +726,6 @@ Ensure (manage_scan_cluster_instances,
   assert_that (finishes, is_equal_to (1));
 }
 
-
 Ensure (manage_scan_cluster_instances,
         persistence_failure_cancels_known_unassigned_instance)
 {
@@ -757,7 +738,6 @@ Ensure (manage_scan_cluster_instances,
   scan_cluster_handler_finish_owned (FALSE);
   assert_that (finishes, is_equal_to (1));
 }
-
 
 Ensure (manage_scan_cluster_instances,
         setup_reports_capacity_and_readiness_timeout)
@@ -781,7 +761,6 @@ Ensure (manage_scan_cluster_instances,
   scan_cluster_handler_finish_owned (FALSE);
 }
 
-
 Ensure (manage_scan_cluster_instances,
         completed_old_report_cannot_process_a_newer_run)
 {
@@ -794,6 +773,78 @@ Ensure (manage_scan_cluster_instances,
   assert_that (scan_cluster_handler_owned (REPORT), is_true);
 }
 
+Ensure (manage_scan_cluster_instances,
+        submission_tracking_survives_queue_claim_and_clears_after_requests)
+{
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_false);
+  start ();
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_true);
+  assert_that (scan_cluster_handler_scan_requested (REPORT + 1), is_false);
+  assert_that (scan_cluster_handler_yield_owned (), is_true);
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_false);
+  assert_that (scan_cluster_handler_claim_queued (TASK, REPORT),
+               is_equal_to (SCAN_CLUSTER_HANDLER_ACQUIRED));
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_true);
+  scan_cluster_handler_scan_quiesced ();
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_false);
+}
+
+Ensure (manage_scan_cluster_instances,
+        partial_submission_is_tracked_before_handover)
+{
+  assert_that (scan_cluster_handler_prepare_instance (TASK, REPORT, NULL),
+               is_equal_to (SCAN_CLUSTER_READINESS_READY));
+  assert_that (scan_cluster_handler_started (), is_false);
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_false);
+  assert_that (scan_cluster_handler_begin_submission (), is_true);
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_true);
+  assert_that (record.start_state, is_equal_to (SCAN_CLUSTER_START_SCAN_START));
+  scan_cluster_handler_scan_quiesced ();
+  stop = TRUE;
+  assert_that (scan_cluster_handler_begin_submission (), is_false);
+  assert_that (scan_cluster_handler_scan_requested (REPORT), is_false);
+}
+
+Ensure (manage_scan_cluster_instances,
+        fast_completion_can_handoff_processing_while_requested)
+{
+  start ();
+  running = FALSE;
+  report_ended = TRUE;
+  assert_that (scan_cluster_handler_complete_queue (TRUE, FALSE, 1), is_true);
+  assert_that (processing_calls, is_equal_to (1));
+  assert_that (removals, is_equal_to (1));
+  assert_that (finishes, is_equal_to (1));
+  assert_that (running, is_true);
+  assert_that (running_notifications, is_equal_to (1));
+}
+
+void
+__wrap_set_task_run_status_no_notify (task_t task, task_status_t status)
+{
+  assert_that (transaction, is_true);
+  assert_that (task, is_equal_to (TASK));
+  assert_that (status, is_equal_to (TASK_STATUS_RUNNING));
+  running = TRUE;
+}
+
+void
+__wrap_set_report_scan_run_status (report_t report, task_status_t status)
+{
+  assert_that (transaction, is_true);
+  assert_that (report, is_equal_to (REPORT));
+  assert_that (status, is_equal_to (TASK_STATUS_RUNNING));
+}
+
+void
+__wrap_notify_task_run_status_changed (task_t task, task_status_t status)
+{
+  assert_that (transaction, is_false);
+  assert_that (scan_cluster_handler, is_null);
+  assert_that (task, is_equal_to (TASK));
+  assert_that (status, is_equal_to (TASK_STATUS_RUNNING));
+  running_notifications++;
+}
 
 int
 main (void)
@@ -827,6 +878,9 @@ main (void)
   ADD (persistence_failure_cancels_known_unassigned_instance);
   ADD (setup_reports_capacity_and_readiness_timeout);
   ADD (completed_old_report_cannot_process_a_newer_run);
+  ADD (submission_tracking_survives_queue_claim_and_clears_after_requests);
+  ADD (partial_submission_is_tracked_before_handover);
+  ADD (fast_completion_can_handoff_processing_while_requested);
   TestReporter *reporter = create_text_reporter ();
   int result = run_test_suite (suite, reporter);
   destroy_reporter (reporter);

@@ -153,17 +153,29 @@ target_openvasd_add_credentials (openvasd_target_t *openvasd_target,
  * @param[in]  connector    Borrowed report-selected scanner connector.
  * @param[in]  scan_config  Borrowed JSON scan configuration.
  * @param[out] error        Allocated diagnostic on failure; caller frees it.
+ * @param[in]  task         Task passed to the lifecycle check.
+ * @param[in]  report       Report passed to the lifecycle check.
+ * @param[in]  lifecycle_check  Optional check before each scanner request.
  *
- * @return \ref scan_lifecycle_result_t submission outcome, STARTED or START_FAILED.
+ * @return \ref scan_lifecycle_result_t submission outcome or lifecycle abort.
  */
 static scan_lifecycle_result_t
 create_and_start_openvasd_scan (http_scanner_connector_t connector,
-                                char *scan_config, char **error)
+                                char *scan_config, char **error, task_t task,
+                                report_t report,
+                                openvasd_scan_lifecycle_check_t lifecycle_check)
 {
   if (!scan_config)
     {
       *error = g_strdup ("Could not build scanner scan configuration.");
       return SCAN_LIFECYCLE_START_FAILED;
+    }
+
+  if (lifecycle_check)
+    {
+      scan_lifecycle_result_t lifecycle = lifecycle_check (task, report);
+      if (lifecycle != SCAN_LIFECYCLE_CONTINUE)
+        return lifecycle;
     }
 
   const char *action = "create";
@@ -172,6 +184,12 @@ create_and_start_openvasd_scan (http_scanner_connector_t connector,
   if (response && response->code >= 200 && response->code < 300)
     {
       http_scanner_response_cleanup (response);
+      if (lifecycle_check)
+        {
+          scan_lifecycle_result_t lifecycle = lifecycle_check (task, report);
+          if (lifecycle != SCAN_LIFECYCLE_CONTINUE)
+            return lifecycle;
+        }
       action = "start";
       response = http_scanner_start_scan (connector);
     }
@@ -208,13 +226,15 @@ create_and_start_openvasd_scan (http_scanner_connector_t connector,
  * @param[out]  error          Allocated diagnostic when available; caller frees it.
  * @param[out]  discovery_out  Returns TRUE if all OIDs are labeled
  *                             as discovery in the used scan config.
+ * @param[in]   lifecycle_check  Optional lifecycle check before scanner requests.
  *
  * @return \ref scan_lifecycle_result_t submission outcome. An existing
  *         resumable scan also returns STARTED without submitting another scan.
  */
 scan_lifecycle_result_t
 submit_openvasd_scan (task_t task, target_t target, const char *scan_id,
-                      int from, char **error, gboolean *discovery_out)
+                      int from, char **error, gboolean *discovery_out,
+                      openvasd_scan_lifecycle_check_t lifecycle_check)
 {
   http_scanner_connector_t connector;
   char *hosts_str, *ports_str, *exclude_hosts_str, *finished_hosts_str;
@@ -543,7 +563,8 @@ submit_openvasd_scan (task_t task, target_t target, const char *scan_id,
     openvasd_build_scan_config_json(openvasd_target, scanner_options, vts);
 
   scan_lifecycle_result_t outcome =
-    create_and_start_openvasd_scan (connector, scan_config, error);
+    create_and_start_openvasd_scan (connector, scan_config, error, task,
+                                    global_current_report, lifecycle_check);
 
   g_slist_free_full (openvasd_targets,
                      (GDestroyNotify) openvasd_target_free);
@@ -730,7 +751,7 @@ handle_openvasd_scan_start (task_t task, target_t target, const char *scan_id,
     return deletion;
 
   outcome = submit_openvasd_scan (task, target, scan_id, start_from, &error,
-                                     discovery_out);
+                                  discovery_out, NULL);
   if (outcome == SCAN_LIFECYCLE_START_FAILED)
     {
       g_warning ("openvasd start_scan %s: %s", scan_id, error);

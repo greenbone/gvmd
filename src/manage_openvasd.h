@@ -17,8 +17,12 @@
 #include <glib.h>
 #include <gvm/openvasd/openvasd.h>
 
+typedef scan_lifecycle_result_t (*openvasd_scan_lifecycle_check_t) (task_t,
+                                                                  report_t);
+
 scan_lifecycle_result_t
-submit_openvasd_scan (task_t, target_t, const char *, int, char **, gboolean *);
+submit_openvasd_scan (task_t, target_t, const char *, int, char **, gboolean *,
+                      openvasd_scan_lifecycle_check_t);
 
 scan_lifecycle_result_t
 wait_for_openvasd_scan_activation (task_t, report_t, const char *);

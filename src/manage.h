@@ -250,7 +250,7 @@ typedef enum
   SCAN_LIFECYCLE_STOPPED = 6,
   /** Task deletion completed, including trash or an already absent task. */
   SCAN_LIFECYCLE_DELETED = 7,
-  /** Scanner failure or interrupted dummy wait. */
+  /** Scanner failure or interrupted scan handling. */
   SCAN_LIFECYCLE_INTERRUPTED = 8,
   /** Scan submission or waiting for activation failed. */
   SCAN_LIFECYCLE_START_FAILED = 9,

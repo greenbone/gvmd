@@ -143,6 +143,13 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report, task_t task,
 #endif
   task_status_t status = task_run_status (task);
   gboolean discovery_scan = FALSE;
+#if ENABLE_SCAN_CLUSTER
+  if (type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+      && status == TASK_STATUS_REQUESTED
+      && scan_cluster_handler_scan_requested (report))
+    return handle_scan (task, report, scan_id,
+                         time (NULL) + get_scan_handler_active_time ());
+#endif
 
   switch (status)
     {
@@ -155,6 +162,11 @@ handle_queued_openvasd_scan (const char *scan_id, report_t report, task_t task,
           if (rc == SCAN_LIFECYCLE_STARTED || rc == SCAN_LIFECYCLE_FINISHED
               || rc == SCAN_LIFECYCLE_ACTIVE)
             report_set_discovery (report, discovery_scan);
+#if ENABLE_SCAN_CLUSTER
+          if (type == SCANNER_TYPE_SCAN_CLUSTER_OPENVASD
+              && rc == SCAN_LIFECYCLE_FINISHED)
+            return rc;
+#endif
           return (rc == SCAN_LIFECYCLE_STARTED || rc == SCAN_LIFECYCLE_FINISHED)
                    ? SCAN_LIFECYCLE_ACTIVE
                    : rc;
