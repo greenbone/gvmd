@@ -933,6 +933,27 @@ target_link_options(
     "-Wl,--wrap=tickets_remove_task"
     "-Wl,--wrap=tickets_trash_task"
 )
+add_unit_test(manage-sql-assets "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+target_link_options(
+  manage-sql-assets-test
+  PRIVATE
+    "-Wl,--wrap=cleanup_iterator"
+    "-Wl,--wrap=init_ps_iterator"
+    "-Wl,--wrap=iterator_string"
+    "-Wl,--wrap=next"
+    "-Wl,--wrap=report_uuid"
+    "-Wl,--wrap=sql"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_int"
+    "-Wl,--wrap=sql_int64"
+    "-Wl,--wrap=sql_int64_ps"
+    "-Wl,--wrap=sql_last_insert_id"
+    "-Wl,--wrap=sql_ps"
+    "-Wl,--wrap=sql_quote"
+    "-Wl,--wrap=task_scanner"
+)
+
 add_unit_test(manage-sql-port-lists "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 target_link_options(
   manage-sql-port-lists-test
