@@ -54,6 +54,12 @@ int
 get_instance_readiness_timeout (void);
 
 int
+get_vt_feed_poll_interval (void);
+
+int
+get_vt_feed_timeout (void);
+
+int
 get_node_manager_connect_timeout (void);
 
 int
@@ -173,6 +179,12 @@ void
 scan_cluster_handler_release (void);
 scan_cluster_readiness_result_t
 scan_cluster_handler_prepare_instance (task_t, report_t, const char **);
+gboolean
+scan_cluster_handler_begin_submission (void);
+gboolean
+scan_cluster_handler_scan_requested (report_t);
+void
+scan_cluster_handler_scan_quiesced (void);
 gboolean
 scan_cluster_handler_started (void);
 gboolean

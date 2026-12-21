@@ -21,6 +21,13 @@
 http_scanner_connector_t
 http_scanner_connect(scanner_t scanner, const char* scan_id);
 
+#if ENABLE_SCAN_CLUSTER
+#include <gvm/scan_cluster/node_manager.h>
+
+http_scanner_connector_t
+http_scanner_connect_instance (const gvm_scan_cluster_instance_t *, const char *);
+#endif
+
 int
 prepare_http_scanner_scan_for_resume (http_scanner_connector_t,
                                       char **);

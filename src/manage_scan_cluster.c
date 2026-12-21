@@ -41,6 +41,8 @@ enum
 {
   SCAN_CLUSTER_TIMING_INSTANCE_READINESS_POLL_INTERVAL,
   SCAN_CLUSTER_TIMING_INSTANCE_READINESS_TIMEOUT,
+  SCAN_CLUSTER_TIMING_VT_FEED_POLL_INTERVAL,
+  SCAN_CLUSTER_TIMING_VT_FEED_TIMEOUT,
   SCAN_CLUSTER_TIMING_NODE_MANAGER_CONNECT_TIMEOUT,
   SCAN_CLUSTER_TIMING_NODE_MANAGER_REQUEST_TIMEOUT,
   SCAN_CLUSTER_TIMING_NODE_MANAGER_RETRY_WINDOW,
@@ -66,6 +68,10 @@ static struct
     {"instance_readiness_poll_interval", 2, 1, G_MAXINT, 0},
   [SCAN_CLUSTER_TIMING_INSTANCE_READINESS_TIMEOUT] =
     {"instance_readiness_timeout", 300, 1, G_MAXINT, 0},
+  [SCAN_CLUSTER_TIMING_VT_FEED_POLL_INTERVAL] = {"vt_feed_poll_interval", 2, 1,
+                                                 G_MAXINT, 0},
+  [SCAN_CLUSTER_TIMING_VT_FEED_TIMEOUT] = {"vt_feed_timeout", 300, 1, G_MAXINT,
+                                           0},
   [SCAN_CLUSTER_TIMING_NODE_MANAGER_CONNECT_TIMEOUT] =
     {"node_manager_connect_timeout", 10, 1, MIN (G_MAXINT, LONG_MAX / 1000), 0},
   [SCAN_CLUSTER_TIMING_NODE_MANAGER_REQUEST_TIMEOUT] =
@@ -522,6 +528,28 @@ get_instance_readiness_timeout (void)
 {
   return scan_cluster_timings[SCAN_CLUSTER_TIMING_INSTANCE_READINESS_TIMEOUT]
     .value;
+}
+
+/**
+ * @brief Get VT feed poll interval in seconds.
+ *
+ * @return Validated seconds, or 0 when configuration is unavailable.
+ */
+int
+get_vt_feed_poll_interval (void)
+{
+  return scan_cluster_timings[SCAN_CLUSTER_TIMING_VT_FEED_POLL_INTERVAL].value;
+}
+
+/**
+ * @brief Get VT feed readiness timeout in seconds.
+ *
+ * @return Validated seconds, or 0 when configuration is unavailable.
+ */
+int
+get_vt_feed_timeout (void)
+{
+  return scan_cluster_timings[SCAN_CLUSTER_TIMING_VT_FEED_TIMEOUT].value;
 }
 
 /**

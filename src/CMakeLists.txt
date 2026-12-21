@@ -84,8 +84,9 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
-  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.23)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.23)
+  pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=23.23)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
@@ -743,6 +744,12 @@ target_link_options(
     "-Wl,--wrap=hosts_set_max_severity"
     "-Wl,--wrap=http_scanner_connect"
     "-Wl,--wrap=http_scanner_connector_free"
+    "-Wl,--wrap=http_scanner_create_scan"
+    "-Wl,--wrap=http_scanner_start_scan"
+    "-Wl,--wrap=http_scanner_stop_scan"
+    "-Wl,--wrap=report_uuid"
+    "-Wl,--wrap=delete_http_scanner_scan_with_retry"
+    "-Wl,--wrap=http_scanner_response_cleanup"
     "-Wl,--wrap=http_scanner_delete_scan"
     "-Wl,--wrap=make_osp_result"
     "-Wl,--wrap=prepare_http_scanner_scan_for_resume"
@@ -807,6 +814,7 @@ if(ENABLE_SCAN_CLUSTER)
     manage-scan-handler-test
     PRIVATE
       "-Wl,--wrap=scan_cluster_handler_owned"
+      "-Wl,--wrap=scan_cluster_handler_scan_requested"
       "-Wl,--wrap=scan_cluster_handler_complete_queue"
       "-Wl,--wrap=scan_cluster_handler_yield_owned"
       "-Wl,--wrap=scan_cluster_handler_cleanup"
@@ -1027,6 +1035,28 @@ set(EXTRA_SRC ${ALL_MANAGE_SRC})
 add_unit_test(manage-runtime-flags "${ALL_OBJECTS}" "${EXTRA_SRC}")
 
 if(ENABLE_SCAN_CLUSTER)
+  add_unit_test(manage-http-scanner "${ALL_OBJECTS}" "${EXTRA_SRC}")
+  target_link_options(
+    manage-http-scanner-test
+    PRIVATE
+      "-Wl,--wrap=scan_cluster_config_ready"
+      "-Wl,--wrap=scanner_type"
+      "-Wl,--wrap=scanner_has_relay"
+      "-Wl,--wrap=scanner_host"
+      "-Wl,--wrap=scanner_port"
+      "-Wl,--wrap=scanner_ca_pub"
+      "-Wl,--wrap=scanner_key_pub"
+      "-Wl,--wrap=scanner_key_priv"
+      "-Wl,--wrap=find_resource_no_acl"
+      "-Wl,--wrap=scan_cluster_instance_for_report"
+      "-Wl,--wrap=gvm_scan_cluster_instance_free"
+      "-Wl,--wrap=get_scan_cluster_scanner_client_cert"
+      "-Wl,--wrap=get_scan_cluster_scanner_client_key"
+      "-Wl,--wrap=get_scan_cluster_scanner_ca_cert"
+      "-Wl,--wrap=http_scanner_connector_new"
+      "-Wl,--wrap=http_scanner_connector_builder"
+      "-Wl,--wrap=http_scanner_connector_free"
+  )
   add_unit_test(manage-scan-cluster "${ALL_OBJECTS}" "${EXTRA_SRC}")
   set(SCAN_CLUSTER_REQUEST_TEST_SRC ${EXTRA_SRC})
   list(REMOVE_ITEM SCAN_CLUSTER_REQUEST_TEST_SRC manage_scan_cluster.c)
@@ -1053,6 +1083,9 @@ if(ENABLE_SCAN_CLUSTER)
     PRIVATE
       "-Wl,--wrap=sql_table_shared_lock_wait"
       "-Wl,--wrap=report_set_processing_required"
+      "-Wl,--wrap=set_task_run_status_no_notify"
+      "-Wl,--wrap=set_report_scan_run_status"
+      "-Wl,--wrap=notify_task_run_status_changed"
       "-Wl,--wrap=scan_queue_remove"
       "-Wl,--wrap=lockfile_lock_nb"
       "-Wl,--wrap=scan_cluster_operation_for_report"
@@ -1097,31 +1130,37 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=scan_cluster_handler_prepare_instance"
       "-Wl,--wrap=scan_cluster_handler_owned"
       "-Wl,--wrap=scan_cluster_handler_started"
+      "-Wl,--wrap=scan_cluster_handler_begin_submission"
+      "-Wl,--wrap=scan_cluster_handler_scan_requested"
+      "-Wl,--wrap=scan_cluster_handler_scan_quiesced"
+      "-Wl,--wrap=submit_openvasd_scan"
+      "-Wl,--wrap=wait_for_openvasd_scan_activation"
+      "-Wl,--wrap=handle_openvasd_scan"
+      "-Wl,--wrap=quiesce_openvasd_scan"
       "-Wl,--wrap=scan_cluster_handler_cleanup"
       "-Wl,--wrap=scan_cluster_handler_finish_owned"
       "-Wl,--wrap=delete_http_scanner_scan_with_retry"
       "-Wl,--wrap=delete_task"
-      "-Wl,--wrap=get_max_active_scan_handlers"
-      "-Wl,--wrap=gvm_sleep"
       "-Wl,--wrap=handle_openvasd_scan_end"
+      "-Wl,--wrap=get_vt_feed_timeout"
+      "-Wl,--wrap=get_vt_feed_poll_interval"
+      "-Wl,--wrap=g_get_monotonic_time"
+      "-Wl,--wrap=gvm_usleep"
+      "-Wl,--wrap=http_scanner_connector_builder"
+      "-Wl,--wrap=http_scanner_send_request"
+      "-Wl,--wrap=http_scanner_reset_stream"
       "-Wl,--wrap=http_scanner_connect"
       "-Wl,--wrap=http_scanner_connector_free"
       "-Wl,--wrap=http_scanner_stop_scan"
-      "-Wl,--wrap=report_progress"
       "-Wl,--wrap=report_scan_run_status"
       "-Wl,--wrap=report_task"
       "-Wl,--wrap=report_uuid"
       "-Wl,--wrap=resource_with_id_exists"
-      "-Wl,--wrap=scan_queue_length"
       "-Wl,--wrap=scanner_type"
       "-Wl,--wrap=set_report_scan_run_status"
-      "-Wl,--wrap=set_report_slave_progress"
       "-Wl,--wrap=set_scan_end_time_epoch"
-      "-Wl,--wrap=set_scan_start_time_epoch"
-      "-Wl,--wrap=set_task_end_time"
       "-Wl,--wrap=set_task_end_time_epoch"
       "-Wl,--wrap=set_task_run_status"
-      "-Wl,--wrap=set_task_start_time_epoch"
       "-Wl,--wrap=sql"
       "-Wl,--wrap=sql_begin_immediate"
       "-Wl,--wrap=sql_commit"
@@ -1132,7 +1171,6 @@ if(ENABLE_SCAN_CLUSTER)
       "-Wl,--wrap=task_running_report"
       "-Wl,--wrap=task_last_report_any_status"
       "-Wl,--wrap=task_scanner"
-      "-Wl,--wrap=update_report_modification_time"
   )
 endif()
 

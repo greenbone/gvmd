@@ -884,6 +884,8 @@ values make the scan cluster configuration unavailable.
 | --- | --- | ---: | --- | --- |
 | `instance_readiness_poll_interval` | `GVMD_INSTANCE_READINESS_POLL_INTERVAL` | 2 | Positive | Delay between instance readiness checks. |
 | `instance_readiness_timeout` | `GVMD_INSTANCE_READINESS_TIMEOUT` | 300 | Positive | Total time allowed for instance readiness. |
+| `vt_feed_poll_interval` | `GVMD_VT_FEED_POLL_INTERVAL` | 2 | Positive | Delay between checks for a loaded VT feed on the instance. |
+| `vt_feed_timeout` | `GVMD_VT_FEED_TIMEOUT` | 300 | Positive | Total time allowed for the instance VT feed to become available. |
 | `node_manager_connect_timeout` | `GVMD_NODE_MANAGER_CONNECT_TIMEOUT` | 10 | Positive | Connection setup limit per request attempt. |
 | `node_manager_request_timeout` | `GVMD_NODE_MANAGER_REQUEST_TIMEOUT` | 60 | Positive | Total limit per request attempt, including connection setup. |
 | `node_manager_retry_window` | `GVMD_NODE_MANAGER_RETRY_WINDOW` | 60 | Nonnegative | Minimum retry window from the first attempt; zero disables retries. |
@@ -891,9 +893,12 @@ values make the scan cluster configuration unavailable.
 
 The total request timeout includes connection setup; the effective connection
 timeout is capped by the total timeout.
-Readiness requests are additionally capped by the remaining readiness deadline.
+Instance readiness requests are additionally capped by the remaining readiness
+deadline. VT feed checks have their own deadline, including requests and waits.
+Scans remain Requested until the instance and its VT feed are ready.
 
-Temporary connection or service failures can be retried automatically. The
+Temporary connection or service failures in node-manager requests can be retried
+automatically. The
 delay is the longer of `node_manager_retry_delay` and the delay requested by
 the server. A zero configured delay uses the server's delay alone; if neither
 provides a positive delay, no retry is sent. A zero
