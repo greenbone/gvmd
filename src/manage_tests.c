@@ -1584,6 +1584,138 @@ Ensure (manage, get_certificate_info_returns_serial)
 //
 // Should be easier to do after splitting Manager source code up.
 
+#if ENABLE_AGENTS
+static http_scanner_result_t
+agent_test_record (const gchar *type, const gchar *ip, const gchar *name,
+                   const gchar *value)
+{
+  return http_scanner_result_new (0, (gchar *) type, (gchar *) ip, "machine",
+                                  "1.3.6.1.4.1.25623.1.0.103997", NULL, NULL,
+                                  "message", (gchar *) name, (gchar *) value,
+                                  "agent", "controller", "Agent ID");
+}
+
+Ensure (manage, agent_results_group_multiple_agents_and_preserve_aliases)
+{
+  GSList *records = NULL;
+  GHashTable *addresses = g_hash_table_new (g_str_hash, g_str_equal);
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "agentID", "agent-a"));
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.1", NULL, NULL));
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.2", NULL, NULL));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.2",
+                                                "agentID", "agent-b"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::2",
+                                                "agentID", "agent-b"));
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  for (GSList *item = records; item; item = item->next)
+    {
+      http_scanner_result_t record = item->data;
+
+      g_hash_table_add (addresses, record->ip_address);
+      if (g_strcmp0 (record->detail_name, "agentID") == 0)
+        assert_that (
+          record->ip_address,
+          is_equal_to_string (strcmp (record->detail_value, "agent-a") == 0
+                                ? "192.0.2.1"
+                                : "192.0.2.2"));
+    }
+  assert_that (g_hash_table_size (addresses), is_equal_to (2));
+  assert_that (g_slist_length (records), is_equal_to (6));
+  assert_that (g_hash_table_size (identities), is_equal_to (4));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "2001:db8::1"))
+      ->ip_address,
+    is_equal_to_string ("192.0.2.1"));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "2001:db8::2"))
+      ->ip_address,
+    is_equal_to_string ("192.0.2.2"));
+  g_hash_table_destroy (identities);
+  g_hash_table_destroy (addresses);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage, agent_without_results_uses_first_reported_address)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "hostname", "machine"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "agentID", "agent-a"));
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  for (GSList *item = records; item; item = item->next)
+    {
+      http_scanner_result_t record = item->data;
+
+      assert_that (record->ip_address, is_equal_to_string ("2001:db8::1"));
+    }
+  assert_that (g_slist_length (records), is_equal_to (3));
+  assert_that (g_hash_table_size (identities), is_equal_to (2));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "192.0.2.1"))
+      ->ip_address,
+    is_equal_to_string ("2001:db8::1"));
+  g_hash_table_destroy (identities);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage,
+        agent_scan_rejects_conflicting_address_identity_before_rewriting)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-b"));
+  assert_that (consolidate_agent_scan_results (records, &identities), is_false);
+  assert_that (identities, is_null);
+  assert_that (g_slist_length (records), is_equal_to (2));
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage, agent_scan_keeps_unmapped_records_and_accepts_empty_results)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  assert_that (records, is_null);
+  g_hash_table_destroy (identities);
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.1", NULL, NULL));
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  assert_that (g_slist_length (records), is_equal_to (1));
+  assert_that (((http_scanner_result_t) records->data)->ip_address,
+               is_equal_to_string ("192.0.2.1"));
+  g_hash_table_destroy (identities);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+#endif /* ENABLE_AGENTS */
+
 Ensure (manage, run_task_checks_only_the_task_owner_window)
 {
   const char *requester_uuid = "requester";
@@ -1625,6 +1757,18 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+#if ENABLE_AGENTS
+  add_test_with_context (
+    suite, manage, agent_results_group_multiple_agents_and_preserve_aliases);
+  add_test_with_context (suite, manage,
+                         agent_without_results_uses_first_reported_address);
+  add_test_with_context (
+    suite, manage,
+    agent_scan_rejects_conflicting_address_identity_before_rewriting);
+  add_test_with_context (
+    suite, manage, agent_scan_keeps_unmapped_records_and_accepts_empty_results);
+#endif
 
   add_test_with_context (suite, manage,
                          run_task_checks_only_the_task_owner_window);

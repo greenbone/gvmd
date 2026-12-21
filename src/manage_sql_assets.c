@@ -4,12 +4,10 @@
  */
 
 #include "manage_sql_assets.h"
+
 #include "manage_acl.h"
 #include "manage_sql.h"
 #include "manage_sql_filters.h"
-#if ENABLE_AGENTS
-#include "manage_sql_groups.h"
-#endif
 #if ENABLE_CONTAINER_SCANNING
 #include "manage_sql_oci_image_targets.h"
 #endif
@@ -1941,76 +1939,128 @@ asset_snapshots_target (report_t report, task_t task, gboolean discovery)
 
 #if ENABLE_AGENTS
 /**
- * @brief Create agent asset snapshots for a completed report.
+ * @brief Collect an agent IP identifier when Add to Assets is enabled.
+ *
+ * @param[in] report       Report row ID.
+ * @param[in] host         Selected report-host IP.
+ * @param[in] ip           Reported IP identifier.
+ * @param[in] source_name  Agent detail source name.
+ */
+void
+host_add_agent_report_ip_identifier (report_t report, const gchar *host,
+                                     const gchar *ip, const gchar *source_name)
+{
+  gchar *uuid;
+
+  if (!sql_int ("SELECT not(value = 'no') FROM task_preferences"
+                " WHERE task = (SELECT task FROM reports WHERE id = %llu)"
+                " AND name = 'in_assets';",
+                report))
+    return;
+
+  uuid = report_uuid (report);
+  add_host_identifier_to_arrays (
+    &identifiers, &identifier_hosts, host, "ip", ip, uuid,
+    g_strcmp0 (host, ip) == 0 ? "Report Host" : "Report Host Detail",
+    source_name);
+  g_free (uuid);
+}
+
+/**
+ * @brief Create one asset snapshot per agent ID in a report.
  *
  * @param[in]  report  Report the snapshot belongs to.
  * @param[in]  task    Task that produced the report.
- * @param[in]  group   Agent group.
  */
 void
-asset_snapshots_agent (report_t report, task_t task, agent_group_t group)
+asset_snapshots_agent (report_t report, task_t task)
 {
-  agent_uuid_list_t agent_uuids;
+  iterator_t agents;
   scanner_t scanner = task_scanner (task);
 
-  agent_uuids = agent_uuid_list_from_group (group);
-  if (agent_uuids == NULL || agent_uuids->count <= 0 || agent_uuids->agent_uuids == NULL)
+  init_ps_iterator (&agents,
+                    "SELECT DISTINCT rhd.value"
+                    " FROM report_host_details rhd"
+                    " JOIN report_hosts rh ON rh.id = rhd.report_host"
+                    " WHERE rh.report = $1 AND rhd.name = 'agentID'"
+                    " AND rhd.value IS NOT NULL AND rhd.value <> ''"
+                    " ORDER BY rhd.value;",
+                    SQL_RESOURCE_PARAM (report), NULL);
+  while (next (&agents))
     {
-      if (agent_uuids)
-        agent_uuid_list_free (agent_uuids);
-      return;
-    }
-
-  for (int i = 0; i < agent_uuids->count; i++)
-    {
-      const gchar *agent_uuid = agent_uuids->agent_uuids[i];
-      gchar *agent_id = NULL;
+      const gchar *agent_id = iterator_string (&agents, 0);
       resource_t asset_snapshot = 0;
-
-      if (agent_uuid == NULL || *agent_uuid == '\0')
-        continue;
-
-      agent_id = agent_id_by_uuid (agent_uuid);
-      if (agent_id == NULL || *agent_id == '\0')
-        {
-          g_free (agent_id);
-          continue;
-        }
 
       sql_begin_immediate ();
 
+      /* Reuse the key for the same scanner and agent ID, or create one. */
       sql_ps ("INSERT INTO asset_snapshots"
               " (uuid, task_id, report_id, asset_type,"
               "  asset_key, creation_time, modification_time, scanner)"
               " VALUES"
-              " (make_uuid (), $1, $2, $3, $4, m_now (), m_now (), $5);",
-              SQL_RESOURCE_PARAM (task),
-              SQL_RESOURCE_PARAM (report),
-              SQL_INT_PARAM (ASSET_TYPE_AGENT),
-              SQL_STR_PARAM (agent_uuid),
-              SQL_RESOURCE_PARAM (scanner),
-              NULL);
+              " (make_uuid (), $1, $2, $3,"
+              "  COALESCE ((SELECT s.asset_key FROM asset_snapshots s"
+              "             JOIN asset_snapshot_identifiers i"
+              "               ON i.asset_snapshot = s.id"
+              "             WHERE s.asset_type = $3 AND s.scanner = $4"
+              "             AND i.identifier_type = $5"
+              "             AND i.identifier_value = $6"
+              "             AND s.asset_key IS NOT NULL"
+              "             ORDER BY s.modification_time DESC, s.id DESC"
+              "             LIMIT 1), make_uuid ()),"
+              "  m_now (), m_now (), $4);",
+              SQL_RESOURCE_PARAM (task), SQL_RESOURCE_PARAM (report),
+              SQL_INT_PARAM (ASSET_TYPE_AGENT), SQL_RESOURCE_PARAM (scanner),
+              SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_AGENT_ID),
+              SQL_STR_PARAM (agent_id), NULL);
 
       asset_snapshot = sql_last_insert_id ();
 
-      sql_ps ("INSERT INTO asset_snapshot_identifiers"
-              " (asset_snapshot, identifier_type, identifier_value,"
-              "  creation_time, modification_time)"
-              " VALUES"
-              " ($1, $2, $3, m_now (), m_now ())"
-              " ON CONFLICT (asset_snapshot, identifier_type, identifier_value)"
-              " DO NOTHING;",
-              SQL_RESOURCE_PARAM (asset_snapshot),
-              SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_AGENT_ID),
-              SQL_STR_PARAM (agent_id),
-              NULL);
+      asset_snapshot_insert_identifier (
+        asset_snapshot, ASSET_IDENTIFIER_TYPE_AGENT_ID, agent_id);
+
+      iterator_t hosts;
+      init_ps_iterator (&hosts,
+                        "SELECT rh.host FROM report_hosts rh"
+                        " WHERE rh.report = $1"
+                        " AND EXISTS (SELECT 1 FROM report_host_details"
+                        "             WHERE report_host = rh.id"
+                        "             AND name = 'agentID' AND value = $2);",
+                        SQL_RESOURCE_PARAM (report), SQL_STR_PARAM (agent_id),
+                        NULL);
+      while (next (&hosts))
+        {
+          const gchar *ip = iterator_string (&hosts, 0);
+          iterator_t details;
+
+          asset_snapshot_insert_identifier (asset_snapshot,
+                                            ASSET_IDENTIFIER_TYPE_IP, ip);
+          asset_snapshot_insert_host_detail_identifiers (asset_snapshot, report,
+                                                         ip);
+          init_ps_iterator (&details,
+                            "SELECT rhd.name, rhd.value"
+                            " FROM report_host_details rhd"
+                            " JOIN report_hosts rh ON rh.id = rhd.report_host"
+                            " WHERE rh.report = $1 AND rh.host = $2"
+                            " AND rhd.name IN ('hostname', 'MAC');",
+                            SQL_RESOURCE_PARAM (report), SQL_STR_PARAM (ip),
+                            NULL);
+          while (next (&details))
+            asset_snapshot_insert_identifier (
+              asset_snapshot,
+              strcmp (iterator_string (&details, 0), "hostname") == 0
+                ? ASSET_IDENTIFIER_TYPE_HOSTNAME
+                : ASSET_IDENTIFIER_TYPE_MAC,
+              iterator_string (&details, 1));
+          cleanup_iterator (&details);
+        }
+      cleanup_iterator (&hosts);
 
       sql_commit ();
-
-      g_free (agent_id);
     }
 
-  agent_uuid_list_free (agent_uuids);
+  cleanup_iterator (&agents);
+  clear_snapshot_identifiers ();
 }
 #endif /* ENABLE_AGENTS */
 
@@ -2506,7 +2556,10 @@ hosts_set_identifiers (report_t report)
             {
               gchar *quoted_identifier_name, *quoted_identifier_value;
 
-              if (strcmp (identifier->ip, ip))
+              /* IP aliases are stored on the host selected by its name and
+               * identifying details. They must not change that selection. */
+              if (strcmp (identifier->ip, ip)
+                  || strcmp (identifier->name, "ip") == 0)
                 {
                   index++;
                   continue;
