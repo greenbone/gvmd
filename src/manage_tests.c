@@ -27,6 +27,8 @@ static int handler_exit_status;
 static scan_lifecycle_result_t start_result, poll_result, finalizer_result;
 static int start_calls, poll_calls, finalizer_calls, reinit_calls, session_calls;
 static int sentry_closes;
+static gboolean mock_owner_window;
+static const char *active_window_user;
 #if ENABLE_SCAN_CLUSTER
 static gboolean mocked_cluster_config_ready;
 static int cluster_readiness_checks;
@@ -54,6 +56,8 @@ BeforeEach (manage)
   poll_result = finalizer_result = SCAN_LIFECYCLE_FINISHED;
   start_calls = poll_calls = finalizer_calls = reinit_calls = session_calls = 0;
   sentry_closes = 0;
+  mock_owner_window = FALSE;
+  active_window_user = NULL;
 #if ENABLE_SCAN_CLUSTER
   mocked_cluster_config_ready = TRUE;
   cluster_readiness_checks = 0;
@@ -86,6 +90,12 @@ AfterEach (manage)
 
 int __real_run_osp_scan_get_report (task_t, int, char **);
 gboolean __real_find_resource_no_acl (const char *, const char *, resource_t *);
+gboolean __real_find_resource_with_permission (const char *, const char *,
+                                              resource_t *, const char *, int);
+gchar *__real_resource_uuid (const gchar *, resource_t);
+char *__real_task_owner_uuid (task_t);
+char *__real_setting_maintenance_window_for_user (const char *);
+char *__real_setting_timezone_for_user (const char *);
 void __real_scan_queue_add (report_t);
 void __real_set_task_run_status (task_t, task_status_t);
 void __real_set_report_scan_run_status (report_t, task_status_t);
@@ -157,6 +167,57 @@ __wrap_run_osp_scan_get_report (task_t task, int from, char **uuid)
   global_current_report = 84 + queued_reports;
   *uuid = g_strdup_printf ("report-%d", queued_reports);
   return 0;
+}
+
+gboolean
+__wrap_find_resource_with_permission (const char *type, const char *uuid,
+                                      resource_t *resource,
+                                      const char *permission, int trash)
+{
+  if (!mock_owner_window)
+    return __real_find_resource_with_permission (type, uuid, resource,
+                                                 permission, trash);
+  *resource = 0;
+  if (strcmp (type, "task") == 0)
+    *resource = 42;
+  else if (strcmp (type, "scanner") == 0)
+    *resource = 12;
+  return FALSE;
+}
+
+gchar *
+__wrap_resource_uuid (const gchar *type, resource_t resource)
+{
+  if (!mock_owner_window)
+    return __real_resource_uuid (type, resource);
+  return g_strdup ("scanner-uuid");
+}
+
+char *
+__wrap_task_owner_uuid (task_t task)
+{
+  if (!mock_owner_window)
+    return __real_task_owner_uuid (task);
+  return g_strdup ("task-owner");
+}
+
+char *
+__wrap_setting_timezone_for_user (const char *uuid)
+{
+  if (!mock_owner_window)
+    return __real_setting_timezone_for_user (uuid);
+  return g_strdup ("UTC");
+}
+
+char *
+__wrap_setting_maintenance_window_for_user (const char *uuid)
+{
+  if (!mock_owner_window)
+    return __real_setting_maintenance_window_for_user (uuid);
+  if (g_strcmp0 (uuid, active_window_user) != 0)
+    return NULL;
+  return g_strdup ("BEGIN:VEVENT\nUID:active-maintenance-window\n"
+                   "DTSTART:20200101T000000Z\nEND:VEVENT\n");
 }
 
 gboolean
@@ -1523,6 +1584,169 @@ Ensure (manage, get_certificate_info_returns_serial)
 //
 // Should be easier to do after splitting Manager source code up.
 
+#if ENABLE_AGENTS
+static http_scanner_result_t
+agent_test_record (const gchar *type, const gchar *ip, const gchar *name,
+                   const gchar *value)
+{
+  return http_scanner_result_new (0, (gchar *) type, (gchar *) ip, "machine",
+                                  "1.3.6.1.4.1.25623.1.0.103997", NULL, NULL,
+                                  "message", (gchar *) name, (gchar *) value,
+                                  "agent", "controller", "Agent ID");
+}
+
+Ensure (manage, agent_results_group_multiple_agents_and_preserve_aliases)
+{
+  GSList *records = NULL;
+  GHashTable *addresses = g_hash_table_new (g_str_hash, g_str_equal);
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "agentID", "agent-a"));
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.1", NULL, NULL));
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.2", NULL, NULL));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.2",
+                                                "agentID", "agent-b"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::2",
+                                                "agentID", "agent-b"));
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  for (GSList *item = records; item; item = item->next)
+    {
+      http_scanner_result_t record = item->data;
+
+      g_hash_table_add (addresses, record->ip_address);
+      if (g_strcmp0 (record->detail_name, "agentID") == 0)
+        assert_that (
+          record->ip_address,
+          is_equal_to_string (strcmp (record->detail_value, "agent-a") == 0
+                                ? "192.0.2.1"
+                                : "192.0.2.2"));
+    }
+  assert_that (g_hash_table_size (addresses), is_equal_to (2));
+  assert_that (g_slist_length (records), is_equal_to (6));
+  assert_that (g_hash_table_size (identities), is_equal_to (4));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "2001:db8::1"))
+      ->ip_address,
+    is_equal_to_string ("192.0.2.1"));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "2001:db8::2"))
+      ->ip_address,
+    is_equal_to_string ("192.0.2.2"));
+  g_hash_table_destroy (identities);
+  g_hash_table_destroy (addresses);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage, agent_without_results_uses_first_reported_address)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "hostname", "machine"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "2001:db8::1",
+                                                "agentID", "agent-a"));
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  for (GSList *item = records; item; item = item->next)
+    {
+      http_scanner_result_t record = item->data;
+
+      assert_that (record->ip_address, is_equal_to_string ("2001:db8::1"));
+    }
+  assert_that (g_slist_length (records), is_equal_to (3));
+  assert_that (g_hash_table_size (identities), is_equal_to (2));
+  assert_that (
+    ((http_scanner_result_t) g_hash_table_lookup (identities, "192.0.2.1"))
+      ->ip_address,
+    is_equal_to_string ("2001:db8::1"));
+  g_hash_table_destroy (identities);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage,
+        agent_scan_rejects_conflicting_address_identity_before_rewriting)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-a"));
+  records =
+    g_slist_append (records, agent_test_record ("host_detail", "192.0.2.1",
+                                                "agentID", "agent-b"));
+  assert_that (consolidate_agent_scan_results (records, &identities), is_false);
+  assert_that (identities, is_null);
+  assert_that (g_slist_length (records), is_equal_to (2));
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+
+Ensure (manage, agent_scan_keeps_unmapped_records_and_accepts_empty_results)
+{
+  GSList *records = NULL;
+  GHashTable *identities = NULL;
+
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  assert_that (records, is_null);
+  g_hash_table_destroy (identities);
+  records = g_slist_append (
+    records, agent_test_record ("alarm", "192.0.2.1", NULL, NULL));
+  assert_that (consolidate_agent_scan_results (records, &identities), is_true);
+  assert_that (g_slist_length (records), is_equal_to (1));
+  assert_that (((http_scanner_result_t) records->data)->ip_address,
+               is_equal_to_string ("192.0.2.1"));
+  g_hash_table_destroy (identities);
+  g_slist_free_full (records, (GDestroyNotify) http_scanner_result_free);
+}
+#endif /* ENABLE_AGENTS */
+
+Ensure (manage, run_task_checks_only_the_task_owner_window)
+{
+  const char *requester_uuid = "requester";
+  gchar *saved_user_uuid = current_credentials.uuid;
+
+  mock_scan_setup = mock_owner_window = TRUE;
+  mocked_scanner_type = SCANNER_TYPE_OPENVAS;
+  set_use_scan_queue (TRUE);
+  current_credentials.uuid = g_strdup (requester_uuid);
+
+  for (expected_start_from = 0; expected_start_from <= 1; expected_start_from++)
+    {
+      char *report_id = NULL;
+      queued_reports = 0;
+
+      active_window_user = "task-owner";
+      assert_that (run_task ("shared-task", &report_id, expected_start_from),
+                   is_equal_to (RUN_TASK_MAINTENANCE));
+      assert_that (queued_reports, is_equal_to (0));
+
+      active_window_user = requester_uuid;
+      assert_that (run_task ("shared-task", &report_id, expected_start_from),
+                   is_equal_to (RUN_TASK_OK_REQUESTED));
+      assert_that (queued_reports, is_equal_to (1));
+      g_free (report_id);
+    }
+
+  g_free (current_credentials.uuid);
+  current_credentials.uuid = saved_user_uuid;
+}
+
 /* Test suite. */
 
 int
@@ -1533,6 +1757,21 @@ main (int argc, char **argv, char **env)
 
   setproctitle_init (argc, argv, env);
   suite = create_test_suite ();
+
+#if ENABLE_AGENTS
+  add_test_with_context (
+    suite, manage, agent_results_group_multiple_agents_and_preserve_aliases);
+  add_test_with_context (suite, manage,
+                         agent_without_results_uses_first_reported_address);
+  add_test_with_context (
+    suite, manage,
+    agent_scan_rejects_conflicting_address_identity_before_rewriting);
+  add_test_with_context (
+    suite, manage, agent_scan_keeps_unmapped_records_and_accepts_empty_results);
+#endif
+
+  add_test_with_context (suite, manage,
+                         run_task_checks_only_the_task_owner_window);
 
   add_test_with_context (suite, manage,
                          disabled_openvasd_stop_preserves_task_and_context);

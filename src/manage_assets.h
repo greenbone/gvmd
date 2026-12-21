@@ -148,17 +148,20 @@ void
 asset_snapshots_target(report_t, task_t, gboolean);
 
 void
-asset_snapshot_add_report_host_identifier(const gchar*,
-                                          const gchar*,
-                                          const gchar*,
-                                          const gchar*,
-                                          const gchar*);
+asset_snapshot_add_report_host_identifier (const gchar *, const gchar *,
+                                           const gchar *, const gchar *,
+                                           const gchar *);
+
 int
 asset_snapshot_collect_report_identifiers (const char *);
 
 #if ENABLE_AGENTS
 void
-asset_snapshots_agent (report_t, task_t, agent_group_t);
+host_add_agent_report_ip_identifier (report_t, const gchar *, const gchar *,
+                                     const gchar *);
+
+void
+asset_snapshots_agent (report_t, task_t);
 #endif
 
 #if ENABLE_CONTAINER_SCANNING

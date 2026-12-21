@@ -673,8 +673,19 @@ modify_setting (const gchar *uuid, const gchar *name,
                   g_free (value);
                   return MODIFY_SETTING_RESULT_SYNTAX_ERROR;
                 }
+              icalcomponent *event =
+                icalcomponent_get_first_component (ical, ICAL_VEVENT_COMPONENT);
+              int duration = icalendar_duration_from_vcalendar (ical);
+              gboolean recurring =
+                icalcomponent_get_first_property (event, ICAL_RRULE_PROPERTY)
+                || icalcomponent_get_first_property (event, ICAL_RDATE_PROPERTY);
               icalcomponent_free (ical);
               g_free (error_out);
+              if (duration < 0 || (recurring && duration == 0))
+                {
+                  g_free (value);
+                  return MODIFY_SETTING_RESULT_SYNTAX_ERROR;
+                }
             }
         }
 

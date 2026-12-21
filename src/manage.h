@@ -1155,6 +1155,9 @@ run_status_name (task_status_t);
 void
 set_task_interrupted (task_t, const gchar *);
 
+gboolean
+task_blocked_by_maintenance_window (task_t);
+
 run_task_return_t
 start_task (const char *, char**);
 

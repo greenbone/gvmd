@@ -41296,6 +41296,12 @@ END:VCALENDAR
       <p>
         The client uses the modify_role command to change an existing role.
       </p>
+      <p>
+        Omit the name or comment element to keep its current value. An empty
+        element supplies an empty string. For a predefined role, any supplied
+        name or comment must match the current value. The manager rejects
+        requests that attempt to change either field on a predefined role.
+      </p>
     </description>
     <pattern>
       <attrib>
@@ -41338,7 +41344,7 @@ END:VCALENDAR
       <pattern>text</pattern>
     </ele>
     <example>
-      <summary>Modify the name of a role</summary>
+      <summary>Rename a custom role while keeping its current comment</summary>
       <request>
         <modify_role role_id='914b59f8-25f5-4c8f-832c-2379cd625236'>
           <name>SCAP User</name>
