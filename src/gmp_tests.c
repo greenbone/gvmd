@@ -2013,6 +2013,24 @@ Ensure (gmp, get_overrides_reset_frees_embedded_get_data)
   run_get_command_with_conflicting_id ("get_overrides", "override_id");
 }
 
+Ensure (gmp, tag_details_escape_values_once)
+{
+  gmp_parser_t parser = {0};
+  int ret;
+
+  parser.client_writer = capture_client_writer;
+  ret = send_tag_details (&parser, "port_list", 1,
+                          "A & B < C > D \" ' literal &amp;", 1);
+
+  assert_that (ret, is_equal_to (0));
+  assert_that (captured_output->str,
+               is_equal_to_string ("<resources><type>port_list</type>"
+                                   "<count><total>1</total></count></resources>"
+                                   "<value>A &amp; B &lt; C &gt; D &quot; "
+                                   "&apos; literal &amp;amp;</value>"
+                                   "<active>1</active></tag>"));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -2021,6 +2039,7 @@ main (int argc, char **argv)
 
   suite = create_test_suite ();
 
+  add_test_with_context (suite, gmp, tag_details_escape_values_once);
   add_test_with_context (suite, gmp, deletion_request_results_preserve_responses);
 
   add_test_with_context (suite, gmp,
