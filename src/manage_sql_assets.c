@@ -1374,30 +1374,6 @@ DEF_ACCESS (asset_snapshot_iterator_asset_key, AS_COL_ASSET_KEY);
 DEF_ACCESS (asset_snapshot_iterator_scanner, AS_COL_SCANNER);
 
 /**
- * @brief Get modification time for an asset_key.
- *
- * @param[in] asset_key Asset key string.
- *
- * @return Last modification time as time_t, or 0 if not found/error.
- */
-static time_t
-asset_target_get_last_modification_time (const char *asset_key)
-{
-  long long int modification_time;
-  sql_int64_ps (&modification_time,
-                "SELECT modification_time"
-                "  FROM asset_snapshots"
-                " WHERE asset_key = $1"
-                "   AND asset_type = $2"
-                " ORDER BY modification_time DESC"
-                " LIMIT 1;",
-                SQL_STR_PARAM (asset_key),
-                SQL_INT_PARAM (ASSET_TYPE_TARGET),
-                NULL);
-  return modification_time;
-}
-
-/**
  * @brief Load target observation identifiers from an asset snapshot.
  *
  * @param[in,out] obs             Observation to fill.
@@ -1453,175 +1429,93 @@ asset_identifier_type_is_target_matchable (int identifier_type)
 }
 
 /**
- * @brief Find an existing candidate by asset_key.
+ * @brief Load matching snapshots with their IP, hostname and MAC values.
  *
- * @param[in] candidates  Candidate array.
- * @param[in] asset_key   Asset key to find.
+ * Use the report end time. Keep snapshots with the same asset key separate.
  *
- * @return Existing candidate, or NULL if not found.
- */
-static asset_candidate_t *
-asset_candidate_find (GPtrArray *candidates, const char *asset_key)
-{
-  if (!candidates || !asset_key || !*asset_key)
-    return NULL;
-
-  for (guint i = 0; i < candidates->len; i++)
-    {
-      asset_candidate_t *candidate = g_ptr_array_index (candidates, i);
-
-      if (g_strcmp0 (candidate->asset_key, asset_key) == 0)
-        return candidate;
-    }
-
-  return NULL;
-}
-
-/**
- * @brief Find or create a candidate by asset_key.
- *
- * @param[in,out] candidates  Candidate array.
- * @param[in]     asset_key   Asset key.
- *
- * @return Existing or newly created candidate, or NULL on error.
- */
-static asset_candidate_t *
-asset_candidate_find_or_add (GPtrArray *candidates, const char *asset_key)
-{
-  asset_candidate_t *candidate;
-
-  if (!candidates || !asset_key || !*asset_key)
-    return NULL;
-
-  candidate = asset_candidate_find (candidates, asset_key);
-  if (candidate)
-    return candidate;
-
-  candidate = asset_candidate_new (asset_key);
-  if (!candidate)
-    return NULL;
-
-  g_ptr_array_add (candidates, candidate);
-
-  return candidate;
-}
-
-/**
- * @brief Load all identifiers for a candidate asset_key.
- *
- * Loads identifiers from all target snapshots with the same asset_key and
- * scanner.
- *
- * @param[in,out] candidate  Candidate to fill.
- * @param[in]     scanner    Scanner ID.
- */
-static void
-asset_candidate_load_identifiers (asset_candidate_t *candidate,
-                                  scanner_t scanner)
-{
-  iterator_t identifier;
-
-  if (!candidate || !candidate->asset_key || !*candidate->asset_key
-      || !candidate->identifiers)
-    return;
-
-  init_ps_iterator (&identifier,
-                    "SELECT DISTINCT i.identifier_type, i.identifier_value"
-                    " FROM asset_snapshots s"
-                    " JOIN asset_snapshot_identifiers i"
-                    "   ON i.asset_snapshot = s.id"
-                    " WHERE s.asset_type = $1"
-                    "   AND s.asset_key = $2"
-                    "   AND s.scanner = $3"
-                    "   AND i.identifier_type IN ($4, $5, $6);",
-                    SQL_INT_PARAM (ASSET_TYPE_TARGET),
-                    SQL_STR_PARAM (candidate->asset_key),
-                    SQL_RESOURCE_PARAM (scanner),
-                    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_IP),
-                    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_HOSTNAME),
-                    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_MAC),
-                    NULL);
-
-  while (next (&identifier))
-    {
-      int type = iterator_int (&identifier, 0);
-      const char *value = iterator_string (&identifier, 1);
-
-      if (!value || !*value)
-        continue;
-
-      asset_identifier_map_add (candidate->identifiers, type, value);
-    }
-
-  cleanup_iterator (&identifier);
-}
-
-/**
- * @brief Add candidates matching one identifier value.
- *
- * Finds existing target asset_keys with the same identifier value.
- *
- * @param[in,out] candidates        Candidate array.
- * @param[in]     identifier_type   Identifier type.
- * @param[in]     identifier_value  Identifier value.
- * @param[in]     scanner           Scanner ID.
+ * @param[in,out] candidates       Owned snapshot candidates to extend.
+ * @param[in,out] snapshots        Candidates indexed by snapshot ID.
+ * @param[in] identifier_type      IP, hostname or MAC type.
+ * @param[in] identifier_value     Raw value to match.
+ * @param[in] scanner              Scanner that supplied the snapshots.
  */
 static void
 asset_target_add_candidates_for_identifier (GPtrArray *candidates,
+                                            GHashTable *snapshots,
                                             int identifier_type,
                                             const char *identifier_value,
                                             scanner_t scanner)
 {
   iterator_t it;
 
-  if (!candidates || !identifier_value || !*identifier_value)
+  if (!candidates || !snapshots || !identifier_value || !*identifier_value
+      || !asset_identifier_type_is_target_matchable (identifier_type))
     return;
 
-  if (!asset_identifier_type_is_target_matchable (identifier_type))
-    return;
-
-  init_ps_iterator (&it,
-                    "SELECT DISTINCT s.asset_key"
-                    " FROM asset_snapshots s"
-                    " JOIN asset_snapshot_identifiers i"
-                    "   ON i.asset_snapshot = s.id"
-                    " WHERE s.asset_type = $1"
-                    "   AND s.asset_key IS NOT NULL"
-                    "   AND s.scanner = $2"
-                    "   AND i.identifier_type = $3"
-                    "   AND i.identifier_value = $4"
-                    " ORDER BY s.asset_key;",
-                    SQL_INT_PARAM (ASSET_TYPE_TARGET),
-                    SQL_RESOURCE_PARAM (scanner),
-                    SQL_INT_PARAM (identifier_type),
-                    SQL_STR_PARAM (identifier_value),
-                    NULL);
+  init_ps_iterator (
+    &it,
+    "SELECT s.id, s.asset_key, NULLIF (r.end_time, 0),"
+    "       i.identifier_type, i.identifier_value"
+    " FROM asset_snapshots s"
+    " LEFT JOIN reports r ON r.id = s.report_id"
+    " JOIN asset_snapshot_identifiers i"
+    "   ON i.asset_snapshot = s.id"
+    " WHERE s.asset_type = $1"
+    "   AND s.asset_key IS NOT NULL"
+    "   AND s.scanner = $2"
+    "   AND i.identifier_type IN ($5, $6, $7)"
+    "   AND EXISTS (SELECT 1 FROM asset_snapshot_identifiers m"
+    "               WHERE m.asset_snapshot = s.id"
+    "                 AND m.identifier_type = $3"
+    "                 AND m.identifier_value = $4)"
+    " ORDER BY s.id, i.id;",
+    SQL_INT_PARAM (ASSET_TYPE_TARGET), SQL_RESOURCE_PARAM (scanner),
+    SQL_INT_PARAM (identifier_type), SQL_STR_PARAM (identifier_value),
+    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_IP),
+    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_HOSTNAME),
+    SQL_INT_PARAM (ASSET_IDENTIFIER_TYPE_MAC), NULL);
 
   while (next (&it))
     {
-      const char *asset_key = iterator_string (&it, 0);
+      gint64 snapshot_id = iterator_int64 (&it, 0);
+      const char *asset_key = iterator_string (&it, 1);
+      const char *value = iterator_string (&it, 4);
+      asset_candidate_t *candidate;
 
-      if (!asset_key || !*asset_key)
+      if (!asset_key || !*asset_key || !value || !*value)
         continue;
 
-      asset_candidate_find_or_add (candidates, asset_key);
+      candidate = g_hash_table_lookup (snapshots, &snapshot_id);
+      if (!candidate)
+        {
+          gint64 *key = g_new (gint64, 1);
+          *key = snapshot_id;
+          candidate = asset_candidate_new (asset_key);
+          candidate->last_seen =
+            iterator_null (&it, 2) ? 0 : iterator_int64 (&it, 2);
+          g_ptr_array_add (candidates, candidate);
+          g_hash_table_insert (snapshots, key, candidate);
+        }
+      asset_identifier_map_add (candidate->identifiers, iterator_int (&it, 3),
+                                value);
     }
 
   cleanup_iterator (&it);
 }
 
 /**
- * @brief Add candidates matching values from one identifier set.
+ * @brief Add snapshots that match an identifier set.
  *
  * @param[in,out] candidates       Candidate array.
+ * @param[in,out] snapshots        Candidates indexed by snapshot ID.
  * @param[in]     identifier_type  Identifier type.
  * @param[in]     values           String set of identifier values.
  * @param[in]     scanner          Scanner ID.
  */
 static void
 asset_target_add_candidates_for_values (GPtrArray *candidates,
-                                        int identifier_type,
-                                        GHashTable *values,
+                                        GHashTable *snapshots,
+                                        int identifier_type, GHashTable *values,
                                         scanner_t scanner)
 {
   GHashTableIter iter;
@@ -1635,17 +1529,13 @@ asset_target_add_candidates_for_values (GPtrArray *candidates,
     {
       const char *identifier_value = key;
 
-      asset_target_add_candidates_for_identifier (candidates,
-                                                  identifier_type,
-                                                  identifier_value,
-                                                  scanner);
+      asset_target_add_candidates_for_identifier (
+        candidates, snapshots, identifier_type, identifier_value, scanner);
     }
 }
 
 /**
- * @brief Add candidates matching any identifier in an observation.
- *
- * A candidate is added if any IP, hostname or MAC identifier matches.
+ * @brief Add snapshots with a matching IP, hostname or MAC.
  *
  * @param[in,out] candidates  Candidate array.
  * @param[in]     obs         Target observation.
@@ -1656,32 +1546,25 @@ asset_target_add_candidates (GPtrArray *candidates,
                              const asset_target_obs_t *obs,
                              scanner_t scanner)
 {
+  GHashTable *snapshots;
   GHashTableIter iter;
   gpointer key, value;
 
   if (!candidates || !obs || !obs->identifiers)
     return;
 
+  snapshots = g_hash_table_new_full (g_int64_hash, g_int64_equal, g_free, NULL);
   g_hash_table_iter_init (&iter, obs->identifiers);
   while (g_hash_table_iter_next (&iter, &key, &value))
     {
       int identifier_type = GPOINTER_TO_INT (key);
       GHashTable *values = value;
 
-      asset_target_add_candidates_for_values (candidates,
-                                              identifier_type,
-                                              values,
-                                              scanner);
+      asset_target_add_candidates_for_values (candidates, snapshots,
+                                              identifier_type, values, scanner);
     }
 
-  for (guint i = 0; i < candidates->len; i++)
-    {
-      asset_candidate_t *candidate = g_ptr_array_index (candidates, i);
-
-      asset_candidate_load_identifiers (candidate, scanner);
-      candidate->last_seen =
-        asset_target_get_last_modification_time (candidate->asset_key);
-    }
+  g_hash_table_unref (snapshots);
 }
 
 /**
@@ -1699,7 +1582,8 @@ asset_target_merge_apply_sql (asset_snapshot_t row_id,
   GPtrArray *candidates;
   asset_candidate_t *cand_array = NULL;
   size_t cand_len = 0;
-  asset_merge_decision_t decision;
+  asset_merge_decision_t decision = {0};
+  GError *error = NULL;
   gchar *new_key = NULL;
   const char *selected_key;
 
@@ -1721,7 +1605,15 @@ asset_target_merge_apply_sql (asset_snapshot_t row_id,
     }
 
   /* Decide */
-  asset_keys_target_merge_decide (obs, cand_array, cand_len, &decision);
+  if (!asset_keys_target_merge_decide (obs, cand_array, cand_len, &decision,
+                                       &error))
+    {
+      g_warning ("%s: Cannot reconcile asset snapshot %llu: %s", __func__,
+                 (unsigned long long) row_id,
+                 error ? error->message : "Unknown reconciliation error");
+      g_clear_error (&error);
+      goto cleanup;
+    }
 
   /* Choose key */
   selected_key =
@@ -1769,6 +1661,7 @@ asset_target_merge_apply_sql (asset_snapshot_t row_id,
         }
     }
 
+cleanup:
   asset_merge_decision_reset (&decision);
   g_free (new_key);
   g_free (cand_array);
@@ -1776,10 +1669,9 @@ asset_target_merge_apply_sql (asset_snapshot_t row_id,
 }
 
 /**
- * @brief Set asset_key for target asset snapshot rows.
+ * @brief Assign keys to target snapshots.
  *
- * Loads identifiers from asset_snapshot_identifiers, collects candidate
- * asset_keys for the same scanner, and applies the target merge decision.
+ * Match stored snapshots from the same scanner and apply each decision.
  *
  * @param[in] scanner  Scanner ID.
  */
