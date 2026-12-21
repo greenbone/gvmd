@@ -7690,11 +7690,131 @@ run_openvasd_task (task_t task, int from, char **report_id)
 #if ENABLE_AGENTS
 
 /**
- * @brief Handle an agent controller scan, retrieving the scan result.
+ * @brief Check whether an agent record contains a result.
  *
- * @param[in]  task     The task.
- * @param[in]  report   The report.
- * @param[in]  scan_id  The UUID of the scan on the scanner.
+ * @param[in] result  Scanner record.
+ *
+ * @return FALSE for host_detail, host_start and host_end; TRUE otherwise.
+ */
+static gboolean
+agent_scan_record_has_result (http_scanner_result_t result)
+{
+  return g_strcmp0 (result->type, "host_detail")
+         && g_strcmp0 (result->type, "host_start")
+         && g_strcmp0 (result->type, "host_end");
+}
+
+/**
+ * @brief Consolidate agent records under one report-host IP per agent ID.
+ *
+ * @param[in,out] results  Records updated to the selected report-host IP.
+ * @param[out] identities_out  Owned IP-to-agentID map with borrowed records,
+ *                            or NULL on failure.
+ *
+ * @return TRUE on success, FALSE for conflicting agent IDs on one IP.
+ */
+static gboolean
+consolidate_agent_scan_results (GSList *results, GHashTable **identities_out)
+{
+  GHashTable *identities, *hosts;
+
+  *identities_out = NULL;
+  identities = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, NULL);
+  hosts = g_hash_table_new (g_str_hash, g_str_equal);
+
+  /* Identity details can follow the findings in the response. */
+  for (GSList *item = results; item; item = item->next)
+    {
+      http_scanner_result_t result = item->data;
+      http_scanner_result_t existing;
+
+      if (g_strcmp0 (result->type, "host_detail")
+          || g_strcmp0 (result->detail_name, "agentID") || !result->detail_value
+          || !*result->detail_value || !result->ip_address
+          || !*result->ip_address)
+        continue;
+
+      existing = g_hash_table_lookup (identities, result->ip_address);
+      if (existing && g_strcmp0 (existing->detail_value, result->detail_value))
+        {
+          g_hash_table_destroy (hosts);
+          g_hash_table_destroy (identities);
+          return FALSE;
+        }
+      g_hash_table_insert (identities, g_strdup (result->ip_address), result);
+    }
+
+  for (GSList *item = results; item; item = item->next)
+    {
+      http_scanner_result_t result = item->data;
+      http_scanner_result_t identity, host;
+
+      if (!result->ip_address)
+        continue;
+      identity = g_hash_table_lookup (identities, result->ip_address);
+      if (!identity)
+        continue;
+      host = g_hash_table_lookup (hosts, identity->detail_value);
+      if (!host
+          || (!agent_scan_record_has_result (host)
+              && agent_scan_record_has_result (result)))
+        g_hash_table_insert (hosts, identity->detail_value, result);
+    }
+
+  for (GSList *item = results; item; item = item->next)
+    {
+      http_scanner_result_t result = item->data;
+      http_scanner_result_t identity, host;
+
+      if (!result->ip_address)
+        continue;
+      identity = g_hash_table_lookup (identities, result->ip_address);
+      if (!identity)
+        continue;
+      host = g_hash_table_lookup (hosts, identity->detail_value);
+      if (g_strcmp0 (host->ip_address, result->ip_address))
+        {
+          g_free (result->ip_address);
+          result->ip_address = g_strdup (host->ip_address);
+        }
+    }
+
+  g_hash_table_destroy (hosts);
+  *identities_out = identities;
+  return TRUE;
+}
+
+/**
+ * @brief Collect agent IP identifiers for their selected report hosts.
+ *
+ * @param[in] report      Report row ID.
+ * @param[in] identities  Original IP-to-grouped agentID map.
+ */
+static void
+store_agent_scan_addresses (report_t report, GHashTable *identities)
+{
+  GHashTableIter iterator;
+  gpointer address, value;
+
+  sql_begin_immediate ();
+  g_hash_table_iter_init (&iterator, identities);
+  while (g_hash_table_iter_next (&iterator, &address, &value))
+    {
+      http_scanner_result_t identity = value;
+
+      host_add_agent_report_ip_identifier (report, identity->ip_address,
+                                           address,
+                                           identity->detail_source_name);
+    }
+  sql_commit ();
+}
+
+/**
+ * @brief Fetch and import grouped Agent Controller results.
+ *
+ * @param[in] task     Scan task.
+ * @param[in] report   Destination report.
+ * @param[in] scan_id  Scan UUID on the Agent Controller.
  *
  * @return 0 on success, -1 on error.
  */
@@ -7704,6 +7824,7 @@ handle_agent_controller_scan (task_t task, report_t report, const char *scan_id)
   scanner_t scanner = 0;
   http_scanner_connector_t connector = NULL;
   GSList *results = NULL;
+  GHashTable *identities = NULL;
 
   if (!task || !report || !scan_id || !*scan_id)
     return -1;
@@ -7749,9 +7870,21 @@ handle_agent_controller_scan (task_t task, report_t report, const char *scan_id)
       return -1;
     }
 
-  /* Parse and import into the report */
-  // Expect: agent controller results should be the same as openvasd result
+  if (!consolidate_agent_scan_results (results, &identities))
+    {
+      result_t r = make_osp_result (
+        task, "", "", "", threat_message_type ("Error"),
+        "Agent Controller: an IP address has conflicting agent IDs", "", "",
+        QOD_DEFAULT, NULL, NULL);
+      report_add_result (report, r);
+      g_slist_free_full (results, (GDestroyNotify) http_scanner_result_free);
+      http_scanner_connector_free (connector);
+      return -1;
+    }
+
   parse_http_scanner_report (task, report, results, time (NULL), time (NULL));
+  store_agent_scan_addresses (report, identities);
+  g_hash_table_destroy (identities);
 
   if (results)
     g_slist_free_full (results, (GDestroyNotify) http_scanner_result_free);
@@ -7981,7 +8114,7 @@ fork_agent_controller_scan_handler (task_t task, agent_group_t agent_group,
       hosts_set_identifiers (global_current_report);
       hosts_set_max_severity (global_current_report, NULL, NULL);
       hosts_set_details (global_current_report);
-      asset_snapshots_agent (global_current_report, task, agent_group);
+      asset_snapshots_agent (global_current_report, task);
       set_task_run_status (task, TASK_STATUS_DONE);
       set_report_scan_run_status (global_current_report, TASK_STATUS_DONE);
       if (feature_enabled (FEATURE_ID_SECURITY_INTELLIGENCE_EXPORT))
