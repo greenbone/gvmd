@@ -594,12 +594,6 @@ modify_role (const char *role_id, const char *name, const char *comment,
 
   if (predefined)
     {
-      if (!acl_user_is_super_admin (current_credentials.uuid))
-        {
-          sql_rollback ();
-          return 99;
-        }
-
       sql_ps ("UPDATE roles SET modification_time = m_now () WHERE id = $1;",
               SQL_RESOURCE_PARAM (role), NULL);
     }
