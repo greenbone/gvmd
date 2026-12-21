@@ -84,11 +84,9 @@ else(ENABLE_AD_INTEGRATION)
 endif(ENABLE_AD_INTEGRATION)
 
 if(ENABLE_SCAN_CLUSTER)
-  # TODO: Raise libgvm_http_scanner requirement after the release containing
-  # HTTP_SCANNER_REQUEST_TIMEOUT_MS (currently available in local gvm-libs).
-  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.22)
-  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.22)
-  pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=23.22)
+  pkg_check_modules(LIBGVM_GVM_SCAN_CLUSTER REQUIRED libgvm_scan_cluster>=23.23)
+  pkg_check_modules(LIBGVM_HTTP REQUIRED libgvm_http>=23.23)
+  pkg_check_modules(LIBGVM_HTTP_SCANNER REQUIRED libgvm_http_scanner>=23.23)
 else(ENABLE_SCAN_CLUSTER)
   message(STATUS "ENABLE_SCAN_CLUSTER flag is not enabled")
 endif(ENABLE_SCAN_CLUSTER)
