@@ -967,16 +967,9 @@ icalendar_next_time_from_recurrence (struct icalrecurrencetype recurrence,
   if (icaltime_is_null_time (recur_time))
     {
       // Use DTSTART if there are no recurrence rule times
-      if (icaltime_compare (dtstart, reference_time) < 0)
-        {
-          prev_time = dtstart;
-          next_time = icaltime_null_time ();
-        }
-      else
-        {
-          prev_time = icaltime_null_time ();
-          next_time = dtstart;
-        }
+      int comparison = icaltime_compare (dtstart, reference_time);
+      prev_time = comparison <= 0 ? dtstart : icaltime_null_time ();
+      next_time = comparison >= 0 ? dtstart : icaltime_null_time ();
     }
   else
     {
@@ -1256,16 +1249,17 @@ icalendar_first_time_from_vcalendar (icalcomponent *vcalendar,
   return icaltime_as_timet_with_zone (dtstart, tz);
 }
 
-/* @brief  Check if the current time is within the window of the
-           given VCALENDAR string.
+/**
+ * @brief Check whether the current time is within a maintenance window.
+ *
+ * A zero-duration window stays active once it starts.
  *
  * @param[in]  ical_string     The VCALENDAR string to check.
  * @param[in]  current_time    The current time to check against the VCALENDAR.
  * @param[in]  tzid            Timezone id to use for checking the time.
  *
  * @return Whether the current time is within the window of the VCALENDAR.
-
-*/
+ */
 gboolean
 icalendar_is_window_active (const char *ical_string,
                             time_t current_time,
@@ -1308,10 +1302,10 @@ icalendar_is_window_active (const char *ical_string,
   icalcomponent_free (vcalendar);
   g_free (error);
 
-  if (start <= 0 || duration <= 0)
+  if (start <= 0 || current_time < start || duration < 0)
     return FALSE;
 
-  return (current_time >= start && current_time < (start + duration));
+  return duration == 0 || current_time - start < duration;
 }
 
 /**
