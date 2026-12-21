@@ -18960,6 +18960,38 @@ handle_get_system_reports (gmp_parser_t *gmp_parser, GError **error)
 }
 
 /**
+ * @brief Send the tag-specific fields of a get_tags response.
+ *
+ * @param[in]  gmp_parser     GMP parser.
+ * @param[in]  resource_type  Tagged resource type.
+ * @param[in]  resource_count Number of tagged resources.
+ * @param[in]  value          Unescaped tag value.
+ * @param[in]  active         Whether the tag is active.
+ *
+ * @return 0 on success, nonzero on write failure.
+ */
+static int
+send_tag_details (gmp_parser_t *gmp_parser, const char *resource_type,
+                  int resource_count, const char *value, int active)
+{
+  gchar *xml;
+  int ret;
+
+  xml = g_markup_printf_escaped ("<resources>"
+                                 "<type>%s</type>"
+                                 "<count><total>%d</total></count>"
+                                 "</resources>"
+                                 "<value>%s</value>"
+                                 "<active>%d</active>"
+                                 "</tag>",
+                                 resource_type, resource_count, value, active);
+  ret = send_to_client (xml, gmp_parser->client_writer,
+                        gmp_parser->client_writer_data);
+  g_free (xml);
+  return ret;
+}
+
+/**
  * @brief Handle end of GET_TAGS element.
  *
  * @param[in]  gmp_parser   GMP parser.
@@ -19031,25 +19063,17 @@ handle_get_tags (gmp_parser_t *gmp_parser, GError **error)
                                  tag_name_iterator_name (&tags));
       else
         {
-          gchar* value;
-
-          value = g_markup_escape_text (tag_iterator_value (&tags), -1);
-
           SEND_GET_COMMON (tag, &get_tags_data->get, &tags);
 
-          SENDF_TO_CLIENT_OR_FAIL ("<resources>"
-                                   "<type>%s</type>"
-                                   "<count><total>%d</total></count>"
-                                   "</resources>"
-                                   "<value>%s</value>"
-                                   "<active>%d</active>"
-                                   "</tag>",
-                                   tag_iterator_resource_type (&tags),
-                                   tag_iterator_resources (&tags),
-                                   value,
-                                   tag_iterator_active (&tags));
-
-          g_free (value);
+          if (send_tag_details (gmp_parser,
+                                tag_iterator_resource_type (&tags),
+                                tag_iterator_resources (&tags),
+                                tag_iterator_value (&tags),
+                                tag_iterator_active (&tags)))
+            {
+              error_send_to_client (error);
+              return;
+            }
         }
       count++;
     }
