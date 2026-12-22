@@ -7,6 +7,7 @@
 #include "manage_auth_tokens.h"
 
 #include <cgreen/cgreen.h>
+#include <cgreen/mocks.h>
 #include <glib/gstdio.h>
 #include <unistd.h>
 
@@ -38,6 +39,7 @@ static stop_task_return_t mock_task_stop_result;
 static delete_task_return_t mock_task_delete_result;
 static gboolean mock_delete_ultimate;
 static int task_request_calls, task_request_logs;
+static gboolean mock_move_task_lookup;
 #if ENABLE_AD_INTEGRATION
 static verify_ad_return_t mock_verify_result;
 static get_ad_objects_return_t mock_search_result;
@@ -71,6 +73,7 @@ BeforeEach (gmp)
   mock_task_delete_result = DELETE_TASK_OK_DELETED;
   mock_delete_ultimate = FALSE;
   task_request_calls = task_request_logs = 0;
+  mock_move_task_lookup = FALSE;
 #if ENABLE_AD_INTEGRATION
   mock_search_result = GET_AD_OBJECTS_OK;
   mock_verify_result = VERIFY_AD_CREDENTIAL_OK;
@@ -1342,8 +1345,20 @@ __wrap_modify_permission (const char *permission_id, const char *name,
 int
 __wrap_acl_user_may (const char *permission)
 {
-  (void) permission;
-  return 0;
+  return mock_move_task_lookup && strcmp (permission, "modify_task") == 0;
+}
+
+gboolean __real_find_task_with_permission (const char *, task_t *, const char *);
+
+gboolean
+__wrap_find_task_with_permission (const char *uuid, task_t *task,
+                                  const char *permission)
+{
+  if (!mock_move_task_lookup)
+    return __real_find_task_with_permission (uuid, task, permission);
+
+  *task = 0;
+  return mock (uuid, permission);
 }
 
 int __real_init_get (gchar *, get_data_t *, const gchar *, int *);
@@ -1825,6 +1840,32 @@ Ensure (gmp, move_task_with_empty_task_id_restores_authenticated_state)
                                                         attribute_values);
 }
 
+Ensure (gmp, move_task_requires_task_level_modify_permission)
+{
+  const gchar *attribute_names[] = { "task_id", "slave_id", NULL };
+  const gchar *attribute_values[] = { "shared-task", "scanner", NULL };
+  gmp_parser_t parser = { 0 };
+  GError *error = NULL;
+
+  mock_move_task_lookup = TRUE;
+  expect (__wrap_find_task_with_permission,
+          when (uuid, is_equal_to_string ("shared-task")),
+          when (permission, is_equal_to_string ("modify_task")),
+          will_return (FALSE));
+  parser.client_writer = capture_client_writer;
+  client_state = CLIENT_AUTHENTIC;
+
+  gmp_xml_handle_start_element (NULL, "move_task", attribute_names,
+                                attribute_values, &parser, &error);
+  gmp_xml_handle_end_element (NULL, "move_task", &parser, &error);
+
+  assert_that (error, is_null);
+  assert_that (captured_output->str, is_equal_to_string (
+    "<move_task_response status=\"404\""
+    " status_text=\"Failed to find Task 'shared-task'\"/>"));
+  assert_that (client_state, is_equal_to (CLIENT_AUTHENTIC));
+}
+
 #if ENABLE_AGENTS
 Ensure (gmp, scan_config_xml_decodes_excluded_path_backslash_pairs)
 {
@@ -2113,6 +2154,8 @@ main (int argc, char **argv)
   add_test_with_context
     (suite, gmp, modify_oci_image_target_restores_authenticated_state);
 #endif
+  add_test_with_context
+    (suite, gmp, move_task_requires_task_level_modify_permission);
   add_test_with_context
     (suite, gmp, move_task_with_empty_task_id_restores_authenticated_state);
   add_test_with_context

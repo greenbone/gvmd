@@ -2721,7 +2721,7 @@ move_task (const char *task_id, const char *slave_id)
 
   /* Find the task. */
 
-  if (find_task_with_permission (task_id, &task, "get_tasks"))
+  if (find_task_with_permission (task_id, &task, "modify_task"))
     return -1;
   if (task == 0)
     return 2;
