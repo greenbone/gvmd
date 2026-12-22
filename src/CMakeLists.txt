@@ -610,6 +610,7 @@ target_link_options(
     "-Wl,--wrap=acl_user_may"
     "-Wl,--wrap=create_credential"
     "-Wl,--wrap=find_report_export_with_permission"
+    "-Wl,--wrap=find_task_with_permission"
     "-Wl,--wrap=get_iterator_resource"
     "-Wl,--wrap=init_get"
     "-Wl,--wrap=init_report_export_iterator"
