@@ -110,7 +110,8 @@ if(NOT PostgreSQL_FOUND)
   message(SEND_ERROR "The PostgreSQL library is required.")
 endif(NOT PostgreSQL_FOUND)
 string(
-  REGEX MATCH "^[ \t]*\([0-9]+\)\\.\([0-9]+\)\(.*\)"
+  REGEX MATCH
+  "^[ \t]*\([0-9]+\)\\.\([0-9]+\)\(.*\)"
   TEMP
   "${PostgreSQL_VERSION_STRING}"
 )
@@ -897,6 +898,11 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+add_unit_test(
+  manage-sql-report-formats
+  "${ALL_OBJECTS}"
+  "${ALL_MANAGE_SQL_SRC}"
+)
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(
     manage-sql-scan-cluster

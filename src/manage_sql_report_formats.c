@@ -543,6 +543,15 @@ save_report_format_files (const gchar *report_id, array_t *files,
   gchar *dir, *report_dir, *file_name;
   int index;
 
+  index = 0;
+  while ((file_name = (gchar*) g_ptr_array_index (files, index++)))
+    if (strchr (file_name, '/'))
+      {
+        g_warning ("%s: Report format file name must not contain '/'",
+                   __func__);
+        return -1;
+      }
+
   dir = g_build_filename (GVMD_STATE_DIR,
                           "report_formats",
                           current_credentials.uuid,
