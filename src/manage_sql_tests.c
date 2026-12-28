@@ -170,6 +170,10 @@ __wrap_sql_string (const char *format, ...)
 {
   if (g_str_has_prefix (format, "SELECT uuid FROM users WHERE id = "))
     return g_strdup ("test-user");
+  if (g_str_has_prefix (format, "SELECT hosts FROM targets WHERE id = "))
+    return g_strdup ("192.0.2.1-192.0.2.3");
+  if (g_str_has_prefix (format, "SELECT exclude_hosts FROM targets WHERE id = "))
+    return g_strdup ("192.0.2.3");
   if (mock_task_deletion)
     return g_strdup ("request-task");
   assert_that (format,
@@ -221,6 +225,19 @@ __wrap_find_resource_with_permission (const char *type, const char *uuid,
       return FALSE;
     }
   return __wrap_find_resource_no_acl (type, uuid, resource);
+}
+
+int
+__wrap_copy_resource_lock (const char *type, const char *name,
+                           const char *comment, const char *resource_id,
+                           const char *columns, int make_name_unique,
+                           resource_t *new_resource, resource_t *old_resource)
+{
+  assert_that (type, is_equal_to_string ("target"));
+  assert_that (resource_id, is_equal_to_string ("test-target"));
+  *new_resource = 2;
+  *old_resource = 1;
+  return 0;
 }
 
 void __real_sql_commit (void);
@@ -803,6 +820,19 @@ Ensure (manage_sql, target_host_validation_rolls_back_rejections)
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
+Ensure (manage_sql, copy_target_rejects_an_oversized_stored_target)
+{
+  target_t copied_target = 0;
+
+  manage_set_max_hosts (2);
+  assert_that (copy_target ("test-target-copy", NULL, "test-target",
+                            &copied_target),
+               is_equal_to (3));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (copied_target, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
 Ensure (manage_sql, user_host_validation_rejects_malformed_restrictions)
 {
   gchar *name = NULL;
@@ -835,6 +865,8 @@ main (int argc, char **argv)
                          bearer_authentication_cannot_request_a_new_session);
   add_test_with_context (suite, manage_sql,
                          target_host_validation_rolls_back_rejections);
+  add_test_with_context (suite, manage_sql,
+                         copy_target_rejects_an_oversized_stored_target);
   add_test_with_context (suite, manage_sql,
                          user_host_validation_rejects_malformed_restrictions);
 

@@ -24855,6 +24855,19 @@ gmp_xml_handle_end_element (/* unused */ GMarkupParseContext* context,
                     }
                   log_event_fail ("target", "Target", NULL, "created");
                   break;
+                case 3:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("create_target",
+                                      "Host specification exceeds maximum number"
+                                      " of hosts"));
+                  log_event_fail ("target", "Target", NULL, "created");
+                  break;
+                case 4:
+                  SEND_TO_CLIENT_OR_FAIL
+                   (XML_ERROR_SYNTAX ("create_target",
+                                      "Error in host specification"));
+                  log_event_fail ("target", "Target", NULL, "created");
+                  break;
                 case 99:
                   SEND_TO_CLIENT_OR_FAIL
                    (XML_ERROR_SYNTAX ("create_target",
