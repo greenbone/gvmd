@@ -747,7 +747,16 @@ lockfile_lock_with_retry (lockfile_t *lock, const gchar *name,
 int
 is_uuid (const char *uuid)
 {
-  while (*uuid) if (isxdigit (*uuid) || (*uuid == '-')) uuid++; else return 0;
+  if (uuid == NULL || strlen (uuid) != 36)
+    return 0;
+  for (int index = 0; index < 36; index++)
+    if (index == 8 || index == 13 || index == 18 || index == 23)
+      {
+        if (uuid[index] != '-')
+          return 0;
+      }
+    else if (!g_ascii_isxdigit (uuid[index]))
+      return 0;
   return 1;
 }
 

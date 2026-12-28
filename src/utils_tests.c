@@ -11,6 +11,46 @@ Describe (utils);
 BeforeEach (utils) {}
 AfterEach (utils) {}
 
+/* is_uuid */
+
+Ensure (utils, is_uuid_accepts_standard_uuids)
+{
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcdef"), is_equal_to (1));
+  assert_that (is_uuid ("01234567-89AB-CDEF-0123-456789ABCDEF"), is_equal_to (1));
+  assert_that (is_uuid ("00000000-0000-0000-0000-000000000000"), is_equal_to (1));
+}
+
+Ensure (utils, is_uuid_rejects_null_and_invalid_lengths)
+{
+  assert_that (is_uuid (NULL), is_equal_to (0));
+  assert_that (is_uuid (""), is_equal_to (0));
+  assert_that (is_uuid ("-"), is_equal_to (0));
+  assert_that (is_uuid ("a1b2"), is_equal_to (0));
+  assert_that (is_uuid ("0123456789abcdef0123456789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcdef0"), is_equal_to (0));
+}
+
+Ensure (utils, is_uuid_rejects_misplaced_hyphens)
+{
+  assert_that (is_uuid ("012345678-9ab-cdef-0123-456789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89abc-def-0123-456789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef0-123-456789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-01234-56789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde-"), is_equal_to (0));
+  assert_that (is_uuid ("------------------------------------"), is_equal_to (0));
+}
+
+Ensure (utils, is_uuid_rejects_non_hexadecimal_characters)
+{
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcdeg"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde/"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde."), is_equal_to (0));
+  assert_that (is_uuid (" 1234567-89ab-cdef-0123-456789abcdef"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde\n"), is_equal_to (0));
+  assert_that (is_uuid ("01234567-89ab-cdef-0123-456789abcde\xff"), is_equal_to (0));
+}
+
 /* gvm_usleep */
 
 Ensure (utils, gvm_usleep_sleep_for_0)
@@ -196,6 +236,12 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, utils, is_uuid_accepts_standard_uuids);
+  add_test_with_context (suite, utils, is_uuid_rejects_null_and_invalid_lengths);
+  add_test_with_context (suite, utils, is_uuid_rejects_misplaced_hyphens);
+  add_test_with_context (suite, utils,
+                         is_uuid_rejects_non_hexadecimal_characters);
 
   add_test_with_context (suite, utils, gvm_usleep_sleep_for_0);
   add_test_with_context (suite, utils, gvm_usleep_sleep_for_1);
