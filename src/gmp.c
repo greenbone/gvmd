@@ -140,6 +140,7 @@
 #include "manage_targets.h"
 #include "manage_tls_certificates.h"
 #include "manage_users.h"
+#include "manage_utils.h"
 #include "sql.h"
 #include "utils.h"
 
@@ -290,27 +291,28 @@ get_pgp_public_key_info (const char *key_str, gpgme_protocol_t protocol,
 static note_or_override_scope_status_t
 validate_notes_or_overrides_scope (const gchar *value)
 {
-  int n = 0;
+  size_t host_count;
+  manage_host_count_status_t status;
 
   if (value == NULL || *value == '\0')
     return NOTE_OR_OVERRIDE_SCOPE_OK;
 
 #if ENABLE_CONTAINER_SCANNING
   /* Try digests first and fallback to hosts otherwise */
-  n = manage_count_oci_image_digests (value);
-  if (n > 0)
+  int digest_count = manage_count_oci_image_digests (value);
+  if (digest_count > 0)
     {
-      if (n > get_oci_target_max_images ())
+      if (digest_count > get_oci_target_max_images ())
         return NOTE_OR_OVERRIDE_SCOPE_TOO_MANY;
       return NOTE_OR_OVERRIDE_SCOPE_OK;
     }
 #endif
 
-  n = manage_count_hosts (value, NULL);
-  if (n == -1)
-    return NOTE_OR_OVERRIDE_SCOPE_INVALID;
-  if (n > manage_max_hosts ())
+  status = manage_count_hosts (value, NULL, &host_count);
+  if (status == MANAGE_HOST_COUNT_LIMIT_EXCEEDED)
     return NOTE_OR_OVERRIDE_SCOPE_TOO_MANY;
+  if (status != MANAGE_HOST_COUNT_OK)
+    return NOTE_OR_OVERRIDE_SCOPE_INVALID;
 
   return NOTE_OR_OVERRIDE_SCOPE_OK;
 }
@@ -19274,6 +19276,7 @@ handle_get_targets (gmp_parser_t *gmp_parser, GError **error)
           credential_t esxi_credential, snmp_credential;
           credential_t ssh_elevate_credential, krb5_credential;
           int port_list_trash, max_hosts, port_list_available;
+          size_t host_count;
           int ssh_credential_available;
           int smb_credential_available;
           int esxi_credential_available;
@@ -19511,7 +19514,12 @@ handle_get_targets (gmp_parser_t *gmp_parser, GError **error)
           source = target_iterator_source (&targets);
           hosts = target_iterator_hosts (&targets);
           exclude_hosts = target_iterator_exclude_hosts (&targets);
-          max_hosts = manage_count_hosts_max (hosts, exclude_hosts, 0);
+          if (manage_count_hosts_max (hosts, exclude_hosts, 0, &host_count)
+                == MANAGE_HOST_COUNT_OK
+              && host_count <= G_MAXINT)
+            max_hosts = (int) host_count;
+          else
+            max_hosts = -1;
           reverse_lookup_only = target_iterator_reverse_lookup_only
                                   (&targets);
           reverse_lookup_unify = target_iterator_reverse_lookup_unify

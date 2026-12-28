@@ -2054,6 +2054,22 @@ Ensure (gmp, get_overrides_reset_frees_embedded_get_data)
   run_get_command_with_conflicting_id ("get_overrides", "override_id");
 }
 
+Ensure (gmp, note_and_override_scope_validation_checks_host_limit)
+{
+  int previous_limit = manage_max_hosts ();
+  note_or_override_scope_status_t at_limit, over_limit, invalid;
+
+  manage_set_max_hosts (2);
+  at_limit = validate_notes_or_overrides_scope ("192.0.2.1-192.0.2.2");
+  over_limit = validate_notes_or_overrides_scope ("192.0.2.1-192.0.2.3");
+  invalid = validate_notes_or_overrides_scope ("invalid-host-!!!");
+  manage_set_max_hosts (previous_limit);
+
+  assert_that (at_limit, is_equal_to (NOTE_OR_OVERRIDE_SCOPE_OK));
+  assert_that (over_limit, is_equal_to (NOTE_OR_OVERRIDE_SCOPE_TOO_MANY));
+  assert_that (invalid, is_equal_to (NOTE_OR_OVERRIDE_SCOPE_INVALID));
+}
+
 Ensure (gmp, tag_details_escape_values_once)
 {
   gmp_parser_t parser = {0};
@@ -2080,6 +2096,8 @@ main (int argc, char **argv)
 
   suite = create_test_suite ();
 
+  add_test_with_context (suite, gmp,
+                         note_and_override_scope_validation_checks_host_limit);
   add_test_with_context (suite, gmp, tag_details_escape_values_once);
   add_test_with_context (suite, gmp, deletion_request_results_preserve_responses);
 

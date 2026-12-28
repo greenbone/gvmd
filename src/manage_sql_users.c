@@ -643,6 +643,7 @@ create_user (const gchar * name, const gchar * password, const gchar *comment,
   gchar *quoted_hosts, *quoted_method, *quoted_name, *hash;
   gchar *quoted_comment, *clean, *generated;
   int index, max, ret;
+  size_t host_count;
   user_t user;
   GArray *cache_users;
 
@@ -713,11 +714,13 @@ create_user (const gchar * name, const gchar * password, const gchar *comment,
 
   max = manage_max_hosts ();
   manage_set_max_hosts (MANAGE_USER_MAX_HOSTS);
-  if (hosts && (manage_count_hosts (hosts, NULL) < 0))
+  if (hosts
+      && manage_count_hosts (hosts, NULL, &host_count) != MANAGE_HOST_COUNT_OK)
     {
       manage_set_max_hosts (max);
       sql_rollback ();
       g_free (generated);
+      g_free (quoted_name);
       return 3;
     }
   manage_set_max_hosts (max);
@@ -1821,6 +1824,7 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
   gchar *quoted_new_name, *quoted_comment;
   user_t user;
   int max, was_admin, is_admin;
+  size_t host_count;
   GArray *cache_users;
 
   if (r_errdesc)
@@ -1915,10 +1919,12 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
 
   max = manage_max_hosts ();
   manage_set_max_hosts (MANAGE_USER_MAX_HOSTS);
-  if (hosts && (manage_count_hosts (hosts, NULL) < 0))
+  if (hosts
+      && manage_count_hosts (hosts, NULL, &host_count) != MANAGE_HOST_COUNT_OK)
     {
       manage_set_max_hosts (max);
       sql_rollback ();
+      g_free (uuid);
       return 6;
     }
   manage_set_max_hosts (max);

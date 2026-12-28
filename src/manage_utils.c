@@ -50,52 +50,34 @@ add_months (time_t time, int months)
 }
 
 /**
- * @brief Return number of hosts described by a hosts string.
+ * @brief Count hosts after applying exclusions.
  *
  * @param[in]  given_hosts      String describing hosts.
  * @param[in]  exclude_hosts    String describing hosts excluded from given set.
- * @param[in]  max_hosts        Max hosts.
+ * @param[in]  max_hosts        Expansion cap for each list, or 0 for no cap.
+ * @param[out] count            Required count output, written only on success.
  *
- * @return Number of hosts, or -1 on error.
+ * @return Status of the count operation.
  */
-int
+manage_host_count_status_t
 manage_count_hosts_max (const char *given_hosts, const char *exclude_hosts,
-                        int max_hosts)
+                        int max_hosts, size_t *count)
 {
-  int count;
-  gvm_hosts_t *hosts;
-  gchar *clean_hosts;
+  gvm_hosts_count_status_t status;
+  gchar *clean_hosts, *clean_exclude_hosts;
 
   clean_hosts = clean_hosts_string (given_hosts);
-
-  hosts = gvm_hosts_new_with_max (clean_hosts, max_hosts);
-  if (hosts == NULL)
-    {
-      g_free (clean_hosts);
-      return -1;
-    }
-
-  if (exclude_hosts)
-    {
-      gchar *clean_exclude_hosts;
-
-      clean_exclude_hosts = clean_hosts_string (exclude_hosts);
-      if (gvm_hosts_exclude_with_max (hosts, clean_exclude_hosts, max_hosts)
-          < 0)
-        {
-          gvm_hosts_free (hosts);
-          g_free (clean_hosts);
-          g_free (clean_exclude_hosts);
-          return -1;
-        }
-      g_free (clean_exclude_hosts);
-    }
-
-  count = gvm_hosts_count (hosts);
-  gvm_hosts_free (hosts);
+  clean_exclude_hosts = clean_hosts_string (exclude_hosts);
+  status = gvm_hosts_count_with_max (clean_hosts, clean_exclude_hosts,
+                                     max_hosts, count);
   g_free (clean_hosts);
+  g_free (clean_exclude_hosts);
 
-  return count;
+  if (status == GVM_HOSTS_COUNT_OK)
+    return MANAGE_HOST_COUNT_OK;
+  if (status == GVM_HOSTS_COUNT_LIMIT_EXCEEDED)
+    return MANAGE_HOST_COUNT_LIMIT_EXCEEDED;
+  return MANAGE_HOST_COUNT_INVALID;
 }
 
 /**

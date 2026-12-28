@@ -10,7 +10,8 @@
 
 static gboolean cluster_scanner_exists;
 static scanner_type_t stored_scanner_type;
-static GPtrArray *scanner_writes;
+/* The SQL write and rollback records are shared by the tests in this suite. */
+static GPtrArray *sql_writes;
 static int scanner_permission, scanner_begins, scanner_rollbacks;
 static gboolean check_read_permissions, lookup_error;
 static const char *missing_resource_type;
@@ -18,6 +19,7 @@ static gboolean mock_task_deletion, deletion_in_trash;
 static int deletion_commits, deletion_lock_calls, deletion_stop_calls;
 static int deletion_lock_result, deletion_hidden, deletion_reports_result;
 static int deletion_report_calls, deletion_side_effects, saved_lock_retries;
+static int saved_host_limit;
 static task_status_t deletion_written_status;
 static stop_task_return_t deletion_stop_result;
 
@@ -26,7 +28,7 @@ BeforeEach (manage_sql)
 {
   cluster_scanner_exists = FALSE;
   stored_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
-  scanner_writes = g_ptr_array_new_with_free_func (g_free);
+  sql_writes = g_ptr_array_new_with_free_func (g_free);
   scanner_permission = 1;
   scanner_begins = scanner_rollbacks = 0;
   check_read_permissions = lookup_error = FALSE;
@@ -41,11 +43,13 @@ BeforeEach (manage_sql)
   saved_lock_retries = get_max_table_lock_retries ();
   set_max_table_lock_retries (1);
   current_credentials.uuid = g_strdup ("test-user");
+  saved_host_limit = manage_max_hosts ();
 }
 AfterEach (manage_sql)
 {
   set_max_table_lock_retries (saved_lock_retries);
-  g_ptr_array_free (scanner_writes, TRUE);
+  manage_set_max_hosts (saved_host_limit);
+  g_ptr_array_free (sql_writes, TRUE);
   g_clear_pointer (&current_credentials.uuid, g_free);
 }
 
@@ -116,8 +120,20 @@ __wrap_sql_int (const char *format, ...)
                ? cluster_scanner_exists
                : 1;
   else if (g_str_has_prefix (statement,
-                             "SELECT COUNT(*) FROM scanners WHERE name = "))
+                             "SELECT COUNT(*) FROM scanners WHERE name = ")
+           || g_str_has_prefix (statement,
+                                "SELECT COUNT(*) FROM targets WHERE name = ")
+           || g_str_has_prefix (statement,
+                                "SELECT COUNT(*) FROM users WHERE name = ")
+           || g_str_has_prefix (statement,
+                                "SELECT count(*) FROM tasks WHERE target = ")
+           || g_str_has_prefix (statement,
+                                " SELECT EXISTS (SELECT * FROM permissions")
+           || g_str_has_prefix (statement, "SELECT count (*) FROM role_users"))
     result = 0;
+  else if (g_str_has_prefix (statement, "SELECT NOT EXISTS (SELECT * FROM "
+                                        "targets_login_data"))
+    result = 1;
   else
     {
       assert_that (statement,
@@ -137,7 +153,7 @@ __wrap_sql (const char *format, ...)
   va_start (args, format);
   statement = g_strdup_vprintf (format, args);
   va_end (args);
-  g_ptr_array_add (scanner_writes, statement);
+  g_ptr_array_add (sql_writes, statement);
   if (mock_task_deletion)
     {
       unsigned int status;
@@ -152,6 +168,8 @@ __wrap_sql (const char *format, ...)
 char *
 __wrap_sql_string (const char *format, ...)
 {
+  if (g_str_has_prefix (format, "SELECT uuid FROM users WHERE id = "))
+    return g_strdup ("test-user");
   if (mock_task_deletion)
     return g_strdup ("request-task");
   assert_that (format,
@@ -296,13 +314,13 @@ Ensure (manage_sql, deletion_request_checks_and_private_busy_codes)
                is_equal_to (DELETE_TASK_REPORTS_BUSY));
   assert_that (scanner_rollbacks, is_equal_to (before + 1));
   assert_that (deletion_report_calls, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 
   task_t task = 42;
   /* CREATE_TASK cleanup keeps its legacy busy 3; public busy is 4. */
   assert_that (request_delete_task (&task), is_equal_to (3));
   assert_that (deletion_commits, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, pending_deletion_and_private_hidden_are_distinct)
@@ -312,19 +330,19 @@ Ensure (manage_sql, pending_deletion_and_private_hidden_are_distinct)
   deletion_hidden = 1;
   assert_that (delete_task_lock (task, 1), is_equal_to (1));
   assert_that (deletion_commits, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 
   deletion_hidden = 0;
   deletion_stop_result = STOP_TASK_OK_STOP_REQUESTED;
   for (int ultimate = 0; ultimate <= 1; ultimate++)
     {
-      g_ptr_array_set_size (scanner_writes, 0);
+      g_ptr_array_set_size (sql_writes, 0);
       assert_that (request_delete_task_uuid ("request-task", ultimate),
                    is_equal_to (DELETE_TASK_OK_REQUESTED));
       assert_that (deletion_written_status,
                    is_equal_to (ultimate ? TASK_STATUS_DELETE_ULTIMATE_REQUESTED
                                          : TASK_STATUS_DELETE_REQUESTED));
-      assert_that (scanner_writes->len, is_equal_to (1));
+      assert_that (sql_writes->len, is_equal_to (1));
     }
   assert_that (deletion_commits, is_equal_to (2));
   assert_that (deletion_report_calls, is_equal_to (0));
@@ -337,28 +355,26 @@ Ensure (manage_sql, synchronous_deletion_preserves_trash_and_ultimate_paths)
                is_equal_to (DELETE_TASK_OK_DELETED));
   assert_that (deletion_lock_calls, is_equal_to (0));
   assert_that (deletion_side_effects > 0, is_true);
-  assert_that ((char *) g_ptr_array_index (scanner_writes,
-                                          scanner_writes->len - 1),
+  assert_that ((char *) g_ptr_array_index (sql_writes, sql_writes->len - 1),
                contains_string ("UPDATE tasks SET hidden = 2"));
 
-  g_ptr_array_set_size (scanner_writes, 0);
+  g_ptr_array_set_size (sql_writes, 0);
   assert_that (request_delete_task_uuid ("request-task", 1),
                is_equal_to (DELETE_TASK_OK_DELETED));
   assert_that (deletion_lock_calls, is_equal_to (1));
   assert_that (deletion_report_calls, is_equal_to (1));
-  assert_that ((char *) g_ptr_array_index (scanner_writes,
-                                          scanner_writes->len - 1),
+  assert_that ((char *) g_ptr_array_index (sql_writes, sql_writes->len - 1),
                contains_string ("DELETE FROM tasks"));
   assert_that (deletion_commits, is_equal_to (2));
 
   int before = scanner_rollbacks;
   deletion_reports_result = 1;
-  g_ptr_array_set_size (scanner_writes, 0);
+  g_ptr_array_set_size (sql_writes, 0);
   assert_that (request_delete_task_uuid ("request-task", 1),
                is_equal_to (DELETE_TASK_INTERNAL_ERROR));
   assert_that (scanner_rollbacks, is_equal_to (before + 1));
   assert_that (deletion_commits, is_equal_to (2));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, already_trashed_request_preserves_existing_behavior)
@@ -370,7 +386,7 @@ Ensure (manage_sql, already_trashed_request_preserves_existing_behavior)
                is_equal_to (DELETE_TASK_OK_DELETED));
   assert_that (deletion_stop_calls, is_equal_to (0));
   assert_that (deletion_report_calls, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
   assert_that (deletion_commits, is_equal_to (1));
 }
 
@@ -458,7 +474,7 @@ Ensure (manage_sql, scan_cluster_task_accepts_an_openvas_config)
     }
   stored_scanner_type = SCANNER_TYPE_NONE;
   assert_that (create_task_check_scanner_type (1), is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, unsupported_scanners_reject_performance_reports)
@@ -486,7 +502,7 @@ Ensure (manage_sql, unsupported_scanners_reject_performance_reports)
                    is_equal_to (SYSTEM_REPORT_UNSUPPORTED_SCANNER));
       assert_that (report, is_null);
     }
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_task_modification_keeps_config_compatibility)
@@ -506,7 +522,7 @@ Ensure (manage_sql, scan_cluster_task_modification_keeps_config_compatibility)
     assert_that (
       modify_task_check_config_scanner (1, cases[i].config, cases[i].scanner),
       is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_task_compatibility_preserves_lookup_errors)
@@ -524,7 +540,7 @@ Ensure (manage_sql, scan_cluster_task_compatibility_preserves_lookup_errors)
   assert_that (modify_task_check_config_scanner (
                  1, "config-uuid", SCANNER_UUID_SCAN_CLUSTER_OPENVASD),
                is_equal_to (-1));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_scanner_is_provisioned_once)
@@ -534,13 +550,13 @@ Ensure (manage_sql, scan_cluster_scanner_is_provisioned_once)
   assert_that (check_db_scanners (), is_equal_to (0));
   assert_that (check_db_scanners (), is_equal_to (0));
 #if ENABLE_SCAN_CLUSTER
-  assert_that (scanner_writes->len, is_equal_to (1));
-  assert_that (g_ptr_array_index (scanner_writes, 0),
+  assert_that (sql_writes->len, is_equal_to (1));
+  assert_that (g_ptr_array_index (sql_writes, 0),
                contains_string ("VALUES ('" SCANNER_UUID_SCAN_CLUSTER_OPENVASD
                                 "', NULL, 'Scan Cluster OpenVASD', '', 0, 12,"
                                 " NULL, NULL, m_now (), m_now ())"));
 #else
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 #endif
 }
 
@@ -548,7 +564,7 @@ Ensure (manage_sql, existing_scan_cluster_scanner_is_preserved)
 {
   cluster_scanner_exists = TRUE;
   assert_that (check_db_scanners (), is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_scanner_creation_is_rejected)
@@ -560,7 +576,7 @@ Ensure (manage_sql, scan_cluster_scanner_creation_is_rejected)
                is_equal_to (CREATE_SCANNER_INVALID_TYPE));
   assert_that (scanner, is_equal_to (0));
   assert_that (scanner_rollbacks, is_equal_to (1));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_scanner_modification_is_rejected)
@@ -573,7 +589,7 @@ Ensure (manage_sql, scan_cluster_scanner_modification_is_rejected)
                                  NULL),
                  is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
   assert_that (scanner_rollbacks, is_equal_to (3));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, conversion_to_scan_cluster_scanner_is_rejected)
@@ -583,7 +599,7 @@ Ensure (manage_sql, conversion_to_scan_cluster_scanner_is_rejected)
                                "12", NULL, NULL, NULL, NULL),
                is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
   assert_that (scanner_rollbacks, is_equal_to (1));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_scanner_copy_is_rejected)
@@ -594,7 +610,7 @@ Ensure (manage_sql, scan_cluster_scanner_copy_is_rejected)
     copy_scanner ("copy", NULL, SCANNER_UUID_SCAN_CLUSTER_OPENVASD, &scanner),
     is_equal_to (96));
   assert_that (scanner, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, predefined_scanner_deletion_is_rejected_and_rolled_back)
@@ -607,7 +623,7 @@ Ensure (manage_sql, predefined_scanner_deletion_is_rejected_and_rolled_back)
       assert_that (delete_scanner (uuids[i], ultimate), is_equal_to (3));
   assert_that (scanner_begins, is_equal_to (6));
   assert_that (scanner_rollbacks, is_equal_to (6));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, scan_cluster_scanner_deletion_preserves_permission_check)
@@ -616,7 +632,7 @@ Ensure (manage_sql, scan_cluster_scanner_deletion_preserves_permission_check)
   assert_that (delete_scanner (SCANNER_UUID_SCAN_CLUSTER_OPENVASD, 1),
                is_equal_to (99));
   assert_that (scanner_rollbacks, is_equal_to (1));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 Ensure (manage_sql, cli_scan_cluster_scanner_deletion_is_rejected_before_setup)
@@ -625,7 +641,7 @@ Ensure (manage_sql, cli_scan_cluster_scanner_deletion_is_rejected_before_setup)
     manage_delete_scanner (NULL, NULL, SCANNER_UUID_SCAN_CLUSTER_OPENVASD),
     is_equal_to (3));
   assert_that (scanner_begins, is_equal_to (0));
-  assert_that (scanner_writes->len, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 /* truncate_text */
@@ -760,6 +776,53 @@ Ensure (manage_sql, print_report_clean_filter_handles_null_term)
 
 /* Test suite. */
 
+static void
+assert_target_host_rejection (const char *hosts, const char *exclude_hosts,
+                              int expected)
+{
+  int rollbacks = scanner_rollbacks;
+
+  assert_that (create_target ("test-target", NULL, hosts, exclude_hosts, NULL,
+                              "test-port-list", NULL, 0, 0, NULL, 0, 0, 0, 0,
+                              NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+               is_equal_to (expected));
+  assert_that (scanner_rollbacks, is_equal_to (rollbacks + 1));
+  assert_that (modify_target ("test-target", NULL, hosts, exclude_hosts, NULL,
+                              NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
+                              NULL, NULL, NULL, NULL, NULL, NULL),
+               is_equal_to (expected));
+  assert_that (scanner_rollbacks, is_equal_to (rollbacks + 2));
+}
+
+Ensure (manage_sql, target_host_validation_rolls_back_rejections)
+{
+  manage_set_max_hosts (2);
+  assert_target_host_rejection ("192.0.2.1-192.0.2.3", "", 3);
+  assert_target_host_rejection ("invalid-host-!!!", "", 2);
+  assert_target_host_rejection ("192.0.2.1", "192.0.2.1", 2);
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, user_host_validation_rejects_malformed_restrictions)
+{
+  gchar *name = NULL;
+  const char *hosts = "invalid-host-!!!";
+
+  gvm_disable_password_policy ();
+  manage_set_max_hosts (2);
+  assert_that (create_user ("test-user", "Example-password-726!", NULL, hosts,
+                            1, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0),
+               is_equal_to (3));
+  assert_that (manage_max_hosts (), is_equal_to (2));
+  assert_that (modify_user ("test-user", &name, NULL, NULL, NULL, hosts, 1,
+                            NULL, NULL, NULL, NULL, NULL, NULL),
+               is_equal_to (6));
+  assert_that (scanner_rollbacks, is_equal_to (2));
+  assert_that (sql_writes->len, is_equal_to (0));
+  assert_that (manage_max_hosts (), is_equal_to (2));
+  g_free (name);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -770,6 +833,10 @@ main (int argc, char **argv)
 
   add_test_with_context (suite, manage_sql,
                          bearer_authentication_cannot_request_a_new_session);
+  add_test_with_context (suite, manage_sql,
+                         target_host_validation_rolls_back_rejections);
+  add_test_with_context (suite, manage_sql,
+                         user_host_validation_rejects_malformed_restrictions);
 
   add_test_with_context (suite, manage_sql,
                          deletion_request_checks_and_private_busy_codes);

@@ -39,8 +39,15 @@ add_months (time_t, int);
 time_t
 next_time (time_t, int, int, int, const char *, int);
 
-int
-manage_count_hosts_max (const char *, const char *, int);
+typedef enum
+{
+  MANAGE_HOST_COUNT_OK,
+  MANAGE_HOST_COUNT_INVALID,
+  MANAGE_HOST_COUNT_LIMIT_EXCEEDED
+} manage_host_count_status_t;
+
+manage_host_count_status_t
+manage_count_hosts_max (const char *, const char *, int, size_t *);
 
 double
 level_min_severity (const char *);
