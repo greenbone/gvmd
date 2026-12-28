@@ -7,6 +7,7 @@
 #define _GVMD_MANAGE_TARGETS_H
 
 #include "manage_resources.h"
+#include "manage_utils.h"
 
 /**
  * @brief Absolute maximum number of IPs per target.
@@ -31,8 +32,8 @@ manage_max_hosts ();
 void
 manage_set_max_hosts (int);
 
-int
-manage_count_hosts (const char *, const char *);
+manage_host_count_status_t
+manage_count_hosts (const char *, const char *, size_t *);
 
 int
 trash_target_readable (target_t);

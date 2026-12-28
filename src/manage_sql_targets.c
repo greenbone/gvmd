@@ -10,6 +10,7 @@
 #include "manage_sql_port_lists.h"
 #include "manage_sql_resources.h"
 #include "manage_sql_tags.h"
+#include "manage_utils.h"
 #include "sql.h"
 
 #include <assert.h>
@@ -30,19 +31,40 @@
 #define G_LOG_DOMAIN "md manage"
 
 /**
- * @brief Return number of hosts described by a hosts string.
+ * @brief Count hosts after exclusions using the configured per-list cap.
  *
  * @param[in]  given_hosts      String describing hosts.
  * @param[in]  exclude_hosts    String describing hosts excluded from given set.
+ * @param[out] count            Required count output, written only on success.
  *
- * @return Number of hosts, or -1 on error.
+ * @return Status of the count operation.
  */
-int
-manage_count_hosts (const char *given_hosts, const char *exclude_hosts)
+manage_host_count_status_t
+manage_count_hosts (const char *given_hosts, const char *exclude_hosts,
+                    size_t *count)
 {
-  return manage_count_hosts_max (given_hosts,
-                                 exclude_hosts,
-                                 manage_max_hosts ());
+  return manage_count_hosts_max (given_hosts, exclude_hosts,
+                                 manage_max_hosts (), count);
+}
+
+/**
+ * @brief Check the per-list cap and require at least one host after exclusions.
+ *
+ * @param[in] hosts          Included host specification.
+ * @param[in] exclude_hosts  Excluded host specification.
+ *
+ * @return Host count status, or MANAGE_HOST_COUNT_INVALID when no hosts remain.
+ */
+static manage_host_count_status_t
+check_target_host_count (const char *hosts, const char *exclude_hosts)
+{
+  size_t count;
+  manage_host_count_status_t status;
+
+  status = manage_count_hosts (hosts, exclude_hosts, &count);
+  if (status == MANAGE_HOST_COUNT_OK && count == 0)
+    return MANAGE_HOST_COUNT_INVALID;
+  return status;
 }
 
 /**
@@ -799,7 +821,8 @@ create_target (const char* name, const char* asset_hosts_filter,
   gchar *port_list_comment, *quoted_ssh_port, *clean, *clean_exclude;
   gchar *chosen_hosts;
   port_list_t port_list;
-  int ret, alive_test, max;
+  int ret, alive_test;
+  manage_host_count_status_t host_status;
   target_t new_target;
 
   assert (current_credentials.uuid);
@@ -908,27 +931,20 @@ create_target (const char* name, const char* asset_hosts_filter,
     }
 
 
-  clean = clean_hosts (chosen_hosts, &max);
+  clean = clean_hosts (chosen_hosts, NULL);
   g_free (chosen_hosts);
   if (exclude_hosts)
     clean_exclude = clean_hosts (exclude_hosts, NULL);
   else
     clean_exclude = g_strdup ("");
 
-  max = manage_count_hosts (clean, clean_exclude);
-  if (max <= 0)
+  host_status = check_target_host_count (clean, clean_exclude);
+  if (host_status != MANAGE_HOST_COUNT_OK)
     {
       g_free (clean);
       g_free (clean_exclude);
       sql_rollback ();
-      return 2;
-    }
-  if (max > manage_max_hosts ())
-    {
-      g_free (clean);
-      g_free (clean_exclude);
-      sql_rollback ();
-      return 3;
+      return host_status == MANAGE_HOST_COUNT_LIMIT_EXCEEDED ? 3 : 2;
     }
   quoted_hosts = sql_quote (clean);
   quoted_exclude_hosts = sql_quote (clean_exclude);
@@ -1650,7 +1666,7 @@ modify_target (const char *target_id, const char *name, const char *hosts,
   if (exclude_hosts)
     {
       gchar *quoted_exclude_hosts, *quoted_hosts, *clean, *clean_exclude;
-      int max;
+      manage_host_count_status_t host_status;
 
       if (target_in_use (target))
         {
@@ -1670,24 +1686,16 @@ modify_target (const char *target_id, const char *name, const char *hosts,
           return 14;
         }
 
-      clean = clean_hosts (hosts, &max);
+      clean = clean_hosts (hosts, NULL);
       clean_exclude = clean_hosts (exclude_hosts, NULL);
 
-      max = manage_count_hosts (clean, clean_exclude);
-      if (max <= 0)
+      host_status = check_target_host_count (clean, clean_exclude);
+      if (host_status != MANAGE_HOST_COUNT_OK)
         {
           g_free (clean);
           g_free (clean_exclude);
           sql_rollback ();
-          return 2;
-        }
-
-      if (max > manage_max_hosts ())
-        {
-          g_free (clean);
-          g_free (clean_exclude);
-          sql_rollback ();
-          return 3;
+          return host_status == MANAGE_HOST_COUNT_LIMIT_EXCEEDED ? 3 : 2;
         }
       quoted_hosts = sql_quote (clean);
       quoted_exclude_hosts = sql_quote (clean_exclude);

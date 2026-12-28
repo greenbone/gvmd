@@ -381,12 +381,72 @@ Ensure (manage_utils, clean_hosts_string_zeroes)
 
 /* manage_count_hosts_max */
 
+Ensure (manage_utils, manage_count_hosts_max_normalizes_before_excluding)
+{
+  size_t count = 42;
+
+  assert_that (
+    manage_count_hosts_max ("192.0.2.001,192.0.2.2", "192.0.2.1", 2, &count),
+    is_equal_to (MANAGE_HOST_COUNT_OK));
+  assert_that (count, is_equal_to (1));
+}
+
+Ensure (manage_utils, manage_count_hosts_max_accepts_zero_remaining_hosts)
+{
+  size_t count = 42;
+
+  assert_that (manage_count_hosts_max ("192.0.2.1", "192.0.2.1", 2, &count),
+               is_equal_to (MANAGE_HOST_COUNT_OK));
+  assert_that (count, is_equal_to (0));
+}
+
+Ensure (manage_utils, manage_count_hosts_max_invalid_include)
+{
+  size_t count = 42;
+
+  assert_that (manage_count_hosts_max ("invalid-host-!!!", NULL, 2, &count),
+               is_equal_to (MANAGE_HOST_COUNT_INVALID));
+  assert_that (count, is_equal_to (42));
+}
+
 Ensure (manage_utils, manage_count_hosts_max_invalid_exclude)
 {
-  int count;
+  size_t count = 42;
 
-  count = manage_count_hosts_max ("192.168.1.1", "invalid-host-!!!", 100);
-  assert_that (count, is_equal_to (-1));
+  assert_that (
+    manage_count_hosts_max ("192.0.2.1", "invalid-host-!!!", 2, &count),
+    is_equal_to (MANAGE_HOST_COUNT_INVALID));
+  assert_that (count, is_equal_to (42));
+}
+
+Ensure (manage_utils, manage_count_hosts_max_reports_include_limit)
+{
+  size_t count = 42;
+
+  assert_that (
+    manage_count_hosts_max ("192.0.2.1-192.0.2.3", "192.0.2.3", 2, &count),
+    is_equal_to (MANAGE_HOST_COUNT_LIMIT_EXCEEDED));
+  assert_that (count, is_equal_to (42));
+}
+
+Ensure (manage_utils, manage_count_hosts_max_reports_exclude_limit)
+{
+  size_t count = 42;
+
+  assert_that (
+    manage_count_hosts_max ("192.0.2.1", "192.0.2.2-192.0.2.4", 2, &count),
+    is_equal_to (MANAGE_HOST_COUNT_LIMIT_EXCEEDED));
+  assert_that (count, is_equal_to (42));
+}
+
+Ensure (manage_utils, manage_count_hosts_max_accepts_zero_as_unlimited)
+{
+  size_t count = 42;
+
+  assert_that (manage_count_hosts_max ("192.168.0.0-192.168.16.0",
+                                       "192.168.0.1", 0, &count),
+               is_equal_to (MANAGE_HOST_COUNT_OK));
+  assert_that (count, is_equal_to (4096));
 }
 
 /* concat_error_messages tests */
@@ -558,7 +618,19 @@ main (int argc, char **argv)
   add_test_with_context (suite, manage_utils, clean_hosts_all_duplicates);
 
   add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_normalizes_before_excluding);
+  add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_accepts_zero_remaining_hosts);
+  add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_invalid_include);
+  add_test_with_context (suite, manage_utils,
                          manage_count_hosts_max_invalid_exclude);
+  add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_reports_include_limit);
+  add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_reports_exclude_limit);
+  add_test_with_context (suite, manage_utils,
+                         manage_count_hosts_max_accepts_zero_as_unlimited);
 
   add_test_with_context (suite, manage_utils,
                          concat_error_messages_null_array_returns_null);
