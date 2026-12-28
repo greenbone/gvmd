@@ -401,34 +401,58 @@ target_krb5_credential (target_t target)
  * @param[in]  name        Name of new target.  NULL to copy from existing.
  * @param[in]  comment     Comment on new target.  NULL to copy from existing.
  * @param[in]  target_id   UUID of existing target.
- * @param[out] new_target  New target.
+ * @param[out] new_target  New target, written on success.
  *
  * @return 0 success, 1 target exists already, 2 failed to find existing
- *         target, 99 permission denied, -1 error.
+ *         target, 3 too many hosts, 4 invalid or empty host specification,
+ *         99 permission denied, -1 error.
  */
 int
 copy_target (const char* name, const char* comment, const char *target_id,
              target_t* new_target)
 {
   int ret;
-  target_t old_target;
+  target_t copied_target, old_target;
+  char *hosts, *exclude_hosts;
+  manage_host_count_status_t host_status;
 
   assert (new_target);
+  assert (current_credentials.uuid);
 
-  ret = copy_resource ("target", name, comment, target_id,
-                       "hosts, exclude_hosts, port_list, reverse_lookup_only,"
-                       " reverse_lookup_unify, alive_test,"
-                       " allow_simultaneous_ips, source",
-                       1, new_target, &old_target);
+  sql_begin_immediate ();
+
+  ret =
+    copy_resource_lock ("target", name, comment, target_id,
+                        "hosts, exclude_hosts, port_list, reverse_lookup_only,"
+                        " reverse_lookup_unify, alive_test,"
+                        " allow_simultaneous_ips, source",
+                        1, &copied_target, &old_target);
   if (ret)
-    return ret;
+    {
+      sql_rollback ();
+      return ret;
+    }
+
+  hosts = target_hosts (copied_target);
+  exclude_hosts = target_exclude_hosts (copied_target);
+  host_status = check_target_host_count (hosts, exclude_hosts);
+  g_free (hosts);
+  g_free (exclude_hosts);
+
+  if (host_status != MANAGE_HOST_COUNT_OK)
+    {
+      sql_rollback ();
+      return host_status == MANAGE_HOST_COUNT_LIMIT_EXCEEDED ? 3 : 4;
+    }
 
   sql ("INSERT INTO targets_login_data (target, type, credential, port)"
        " SELECT %llu, type, credential, port"
        "   FROM targets_login_data"
        "  WHERE target = %llu;",
-       *new_target, old_target);
+       copied_target, old_target);
 
+  sql_commit ();
+  *new_target = copied_target;
   return 0;
 }
 

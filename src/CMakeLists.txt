@@ -989,6 +989,7 @@ target_link_options(
     "-Wl,--wrap=feature_enabled"
     "-Wl,--wrap=acl_user_may"
     "-Wl,--wrap=acl_user_owns_uuid"
+    "-Wl,--wrap=copy_resource_lock"
     "-Wl,--wrap=delete_permissions_cache_for_resource"
     "-Wl,--wrap=delete_reports"
     "-Wl,--wrap=event"
