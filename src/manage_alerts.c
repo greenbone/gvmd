@@ -4189,11 +4189,12 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
                   gchar **script_message)
 {
   int ret;
-  char *credential_id;
+  char *credential_id = NULL;
   get_data_t *alert_filter_get;
   filter_t filter;
   credential_t credential;
-  char *base_url, *session_type, *client_id, *username, *password;
+  char *base_url = NULL, *session_type = NULL, *client_id = NULL;
+  char *username = NULL, *password = NULL;
   char *report_formats_str;
   gchar **report_formats, **point;
   char reports_dir[] = "/tmp/gvmd_XXXXXX";
@@ -4203,8 +4204,8 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
   char *report_zone;
   gchar *host_summary;
   iterator_t data_iterator;
-  GTree *call_input;
-  char *description_template;
+  GTree *call_input = NULL;
+  char *description_template = NULL;
 
   if ((event == EVENT_TICKET_RECEIVED)
       || (event == EVENT_ASSIGNED_TICKET_CHANGED)
@@ -4303,11 +4304,9 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
             {
               g_warning ("%s: Failed to generate report", __func__);
 
-              get_data_reset (alert_filter_get);
-              g_free (alert_filter_get);
               alert_report_data_free (alert_report_item);
-              g_strfreev (report_formats);
-              return -1;
+              ret = -1;
+              goto cleanup;
             }
 
           alert_report_item->report_format_name
@@ -4336,11 +4335,10 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
                          alert_report_item->local_filename,
                          error->message);
 
-              get_data_reset (alert_filter_get);
-              g_free (alert_filter_get);
+              g_error_free (error);
               alert_report_data_free (alert_report_item);
-              g_strfreev (report_formats);
-              return -1;
+              ret = -1;
+              goto cleanup;
             }
           g_ptr_array_add (reports, alert_report_item);
           is_first_report = FALSE;
@@ -4348,25 +4346,19 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
 
       point ++;
     }
-  g_strfreev (report_formats);
-
   // Find vFire credential
   credential_id = alert_data (alert, "method",
                               "vfire_credential");
   if (find_credential_with_permission (credential_id, &credential,
                                        "get_credentials"))
     {
-      get_data_reset (alert_filter_get);
-      g_free (alert_filter_get);
-      free (credential_id);
-      return -1;
+      ret = -1;
+      goto cleanup;
     }
   else if (credential == 0)
     {
-      get_data_reset (alert_filter_get);
-      g_free (alert_filter_get);
-      free (credential_id);
-      return -4;
+      ret = -4;
+      goto cleanup;
     }
 
   // vFire General data
@@ -4430,7 +4422,7 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
                        password, reports, call_input, description_template,
                        script_message);
 
-  // Cleanup
+cleanup:
   gvm_file_remove_recurse (reports_dir);
 
   if (alert_filter_get)
@@ -4438,6 +4430,10 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
       get_data_reset (alert_filter_get);
       g_free (alert_filter_get);
     }
+  g_strfreev (report_formats);
+  free (credential_id);
+  free (report_zone);
+  g_free (host_summary);
   free (base_url);
   free (session_type);
   free (client_id);
@@ -4445,7 +4441,8 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
   free (password);
   g_ptr_array_free (reports, TRUE);
   g_string_free (format_names, TRUE);
-  g_tree_destroy (call_input);
+  if (call_input)
+    g_tree_destroy (call_input);
   free (description_template);
 
   return ret;

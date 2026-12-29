@@ -11,6 +11,10 @@ static gchar *test_dir, *reports_dir, *export_format, *task_title;
 static GPtrArray *local_paths;
 static guint attachment_count, script_calls;
 static gint script_status;
+static guint generated_reports, written_reports;
+static gboolean fail_generation, fail_write;
+static int credential_result;
+static credential_t found_credential;
 
 Describe (manage_alerts);
 BeforeEach (manage_alerts)
@@ -24,6 +28,10 @@ BeforeEach (manage_alerts)
   attachment_count = 1;
   script_calls = 0;
   script_status = 1;
+  generated_reports = written_reports = 0;
+  fail_generation = fail_write = FALSE;
+  credential_result = 0;
+  found_credential = 1;
 }
 AfterEach (manage_alerts)
 {
@@ -85,6 +93,8 @@ __wrap_alert_data (alert_t alert, const char *part, const char *name)
 {
   if (strcmp (name, "report_formats") == 0)
     return g_strdup (attachment_count == 2 ? "format1,format2" : "format1");
+  if (strcmp (name, "vfire_credential") == 0)
+    return g_strdup ("test-credential");
   if (strcmp (name, "vfire_base_url") == 0)
     return g_strdup ("https://vfire.example.invalid");
   if (strcmp (name, "vfire_client_id") == 0)
@@ -110,6 +120,13 @@ __wrap_manage_report (report_t report, report_t delta, const get_data_t *get,
                       gchar **content_type, gchar **term, gchar **zone,
                       gchar **summary)
 {
+  generated_reports++;
+  if (zone)
+    *zone = g_strdup ("UTC");
+  if (summary)
+    *summary = g_strdup ("test summary");
+  if (fail_generation && generated_reports == 2)
+    return NULL;
   *length = 3;
   *content_type = g_strdup ("application/xml");
   return g_memdup2 ("a\0b", *length);
@@ -170,8 +187,8 @@ __wrap_find_credential_with_permission (const char *uuid,
                                         credential_t *credential,
                                         const char *permission)
 {
-  *credential = 1;
-  return 0;
+  *credential = found_credential;
+  return credential_result;
 }
 
 gchar *
@@ -200,6 +217,23 @@ __wrap_next (iterator_t *iterator)
 void
 __wrap_cleanup_iterator (iterator_t *iterator)
 {
+}
+
+gboolean
+__real_g_file_set_contents (const gchar *, const gchar *, gssize, GError **);
+
+gboolean
+__wrap_g_file_set_contents (const gchar *filename, const gchar *contents,
+                            gssize length, GError **error)
+{
+  written_reports++;
+  if (fail_write && written_reports == 2)
+    {
+      g_set_error_literal (error, G_FILE_ERROR, G_FILE_ERROR_NOSPC,
+                           "simulated write failure");
+      return FALSE;
+    }
+  return __real_g_file_set_contents (filename, contents, length, error);
 }
 
 gboolean
@@ -269,6 +303,47 @@ check_vfire_report_storage (void)
   g_free (message);
 }
 
+static void
+check_vfire_early_failure (int expected)
+{
+  get_data_t get = {0};
+  gchar *message = NULL;
+
+  attachment_count = 2;
+  assert_that (trigger_to_vfire (1, 1, 1, EVENT_TASK_RUN_STATUS_CHANGED, NULL,
+                                 ALERT_METHOD_VFIRE, 0, &get, 0, 0, &message),
+               is_equal_to (expected));
+  assert_that (generated_reports, is_equal_to (2));
+  assert_that (script_calls, is_equal_to (0));
+  assert_that (reports_dir, is_not_null);
+  assert_that (g_file_test (reports_dir, G_FILE_TEST_EXISTS), is_false);
+  g_free (message);
+}
+
+Ensure (manage_alerts, vfire_cleans_reports_after_generation_failure)
+{
+  fail_generation = TRUE;
+  check_vfire_early_failure (-1);
+}
+
+Ensure (manage_alerts, vfire_cleans_reports_after_write_failure)
+{
+  fail_write = TRUE;
+  check_vfire_early_failure (-1);
+}
+
+Ensure (manage_alerts, vfire_cleans_reports_after_credential_lookup_failure)
+{
+  credential_result = -1;
+  check_vfire_early_failure (-1);
+}
+
+Ensure (manage_alerts, vfire_cleans_reports_after_missing_credential)
+{
+  found_credential = 0;
+  check_vfire_early_failure (-4);
+}
+
 Ensure (manage_alerts, vfire_cleans_reports_after_successful_delivery)
 {
   script_status = 0;
@@ -322,6 +397,15 @@ main (int argc, char **argv)
   add_test_with_context (
     suite, manage_alerts,
     vfire_keeps_reports_with_identical_export_names_separate);
+
+  add_test_with_context (suite, manage_alerts,
+                         vfire_cleans_reports_after_generation_failure);
+  add_test_with_context (suite, manage_alerts,
+                         vfire_cleans_reports_after_write_failure);
+  add_test_with_context (suite, manage_alerts,
+                         vfire_cleans_reports_after_credential_lookup_failure);
+  add_test_with_context (suite, manage_alerts,
+                         vfire_cleans_reports_after_missing_credential);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());
