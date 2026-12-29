@@ -923,6 +923,11 @@ target_link_options(
     "-Wl,--wrap=sql_rollback"
     "-Wl,--wrap=sql_string"
 )
+add_unit_test(
+  manage-sql-report-formats
+  "${ALL_OBJECTS}"
+  "${ALL_MANAGE_SQL_SRC}"
+)
 if(ENABLE_SCAN_CLUSTER)
   add_unit_test(
     manage-sql-scan-cluster
