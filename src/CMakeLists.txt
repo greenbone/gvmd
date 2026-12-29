@@ -853,6 +853,7 @@ target_link_options(
     "-Wl,--wrap=init_alert_vfire_call_iterator"
     "-Wl,--wrap=next"
     "-Wl,--wrap=cleanup_iterator"
+    "-Wl,--wrap=g_file_set_contents"
     "-Wl,--wrap=g_spawn_sync"
 )
 
