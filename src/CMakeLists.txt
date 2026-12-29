@@ -831,6 +831,30 @@ if(ENABLE_SCAN_CLUSTER)
 endif()
 
 add_unit_test(manage-alerts "${ALL_OBJECTS}" "${ALL_MANAGE_SRC}")
+target_link_options(
+  manage-alerts-test
+  PRIVATE
+    "-Wl,--wrap=mkdtemp"
+    "-Wl,--wrap=alert_filter_id"
+    "-Wl,--wrap=alert_data"
+    "-Wl,--wrap=find_report_format_with_permission"
+    "-Wl,--wrap=manage_report"
+    "-Wl,--wrap=report_format_name"
+    "-Wl,--wrap=setting_value"
+    "-Wl,--wrap=report_uuid"
+    "-Wl,--wrap=report_creation_time"
+    "-Wl,--wrap=report_modification_time"
+    "-Wl,--wrap=report_task"
+    "-Wl,--wrap=task_name"
+    "-Wl,--wrap=report_format_extension"
+    "-Wl,--wrap=find_credential_with_permission"
+    "-Wl,--wrap=credential_value"
+    "-Wl,--wrap=credential_encrypted_value"
+    "-Wl,--wrap=init_alert_vfire_call_iterator"
+    "-Wl,--wrap=next"
+    "-Wl,--wrap=cleanup_iterator"
+    "-Wl,--wrap=g_spawn_sync"
+)
 
 set(
   ALL_OBJECTS

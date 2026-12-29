@@ -4321,10 +4321,9 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
           alert_report_item->remote_filename
             = generate_report_filename (report, report_format, NULL, TRUE);
 
+          /* Export names may contain paths; keep local storage independent. */
           alert_report_item->local_filename
-            = g_build_filename (reports_dir,
-                                alert_report_item->remote_filename,
-                                NULL);
+            = g_strdup_printf ("%s/report_%u", reports_dir, reports->len);
 
           g_file_set_contents (alert_report_item->local_filename,
                                report_content, content_length,
@@ -4445,6 +4444,7 @@ trigger_to_vfire (alert_t alert, task_t task, report_t report, event_t event,
   free (username);
   free (password);
   g_ptr_array_free (reports, TRUE);
+  g_string_free (format_names, TRUE);
   g_tree_destroy (call_input);
   free (description_template);
 
