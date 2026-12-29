@@ -922,6 +922,7 @@ target_link_options(
     "-Wl,--wrap=sql_quote"
     "-Wl,--wrap=sql_rollback"
     "-Wl,--wrap=sql_string"
+    "-Wl,--wrap=sql_table_lock_wait"
 )
 add_unit_test(
   manage-sql-report-formats

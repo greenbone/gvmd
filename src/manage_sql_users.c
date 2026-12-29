@@ -1757,6 +1757,30 @@ copy_user (const char* name, const char* comment, const char *user_id,
 }
 
 /**
+ * @brief Clear a user's cached credentials in the caller's transaction.
+ *
+ * @return 0 success, -1 error.
+ */
+static int
+invalidate_user_auth_cache (user_t user)
+{
+  int ret;
+
+  /* Match authentication's lock order: auth_cache before users. */
+  if (sql_table_lock_wait ("auth_cache", 30000) != 1)
+    {
+      g_warning ("%s: Failed to acquire auth_cache lock", __func__);
+      return -1;
+    }
+
+  ret = sql_error_ps (
+    "DELETE FROM auth_cache"
+    " WHERE username = (SELECT name FROM users WHERE id = $1);",
+    SQL_RESOURCE_PARAM (user), NULL);
+  return ret ? -1 : 0;
+}
+
+/**
  * @brief Modify a user.
  *
  * @param[in]  user_id      The UUID of the user.  Overrides name.
@@ -1878,6 +1902,13 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
           return -1;
         }
       g_free (user_name);
+
+      if (invalidate_user_auth_cache (user))
+        {
+          g_free (uuid);
+          sql_rollback ();
+          return -1;
+        }
     }
 
   /* Check hosts. */
@@ -2366,6 +2397,7 @@ set_password (const gchar *name, const gchar *uuid, const gchar *password,
     }
 
   if (find_resource_no_acl ("user", uuid, &owner) || owner == 0
+      || invalidate_user_auth_cache (owner)
       || revoke_user_refresh_tokens (owner))
     return -1;
 

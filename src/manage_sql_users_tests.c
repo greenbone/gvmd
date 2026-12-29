@@ -6,11 +6,15 @@
 #include "manage_sql_users.c"
 
 #include <cgreen/cgreen.h>
+#include <stdarg.h>
 
 static int begins, commits, rollbacks, sessions, session_index;
 static int revocations, password_writes;
 static gboolean transaction_active, reject_password, missing_user;
 static gboolean fail_lock, fail_revocation, fail_password, fail_commit;
+static int cache_deletions;
+static gboolean fail_cache_delete, fail_cache_lock, cache_locked;
+static gboolean cached_password_valid, cache_delete_pending;
 
 Describe (manage_sql_users);
 BeforeEach (manage_sql_users)
@@ -20,6 +24,10 @@ BeforeEach (manage_sql_users)
   sessions = 2;
   transaction_active = reject_password = missing_user = FALSE;
   fail_lock = fail_revocation = fail_password = fail_commit = FALSE;
+  cache_deletions = 0;
+  fail_cache_delete = fail_cache_lock = cache_locked = FALSE;
+  cached_password_valid = TRUE;
+  cache_delete_pending = FALSE;
   current_credentials.uuid = g_strdup ("user-uuid");
   current_credentials.username = g_strdup ("user");
 }
@@ -78,6 +86,9 @@ __wrap_sql_commit_error (void)
   if (fail_commit)
     return -1;
   transaction_active = FALSE;
+  if (cache_delete_pending)
+    cached_password_valid = FALSE;
+  cache_delete_pending = cache_locked = FALSE;
   commits++;
   return 0;
 }
@@ -87,6 +98,7 @@ __wrap_sql_rollback (void)
 {
   assert_that (transaction_active, is_true);
   transaction_active = FALSE;
+  cache_delete_pending = cache_locked = FALSE;
   rollbacks++;
 }
 
@@ -150,6 +162,7 @@ int
 __wrap_sql_int64_ps (long long int *result, const char *query, ...)
 {
   assert_that (transaction_active, is_true);
+  assert_that (cache_locked, is_true);
   assert_that (strstr (query, "FOR UPDATE"), is_non_null);
   if (strstr (query, "FROM users"))
     {
@@ -164,6 +177,18 @@ __wrap_sql_int64_ps (long long int *result, const char *query, ...)
       *result = session_index;
     }
   return 0;
+}
+
+int
+__wrap_sql_table_lock_wait (const char *table, int timeout)
+{
+  assert_that (transaction_active, is_true);
+  assert_that (table, is_equal_to_string ("auth_cache"));
+  assert_that (timeout, is_equal_to (30000));
+  assert_that (password_writes, is_equal_to (0));
+  assert_that (revocations, is_equal_to (0));
+  cache_locked = !fail_cache_lock;
+  return cache_locked ? 1 : 0;
 }
 
 void
@@ -200,6 +225,25 @@ int
 __wrap_sql_error_ps (const char *query, ...)
 {
   assert_that (transaction_active, is_true);
+  if (strstr (query, "DELETE FROM auth_cache"))
+    {
+      va_list args;
+      const sql_param_t *owner;
+
+      assert_that (cache_locked, is_true);
+      assert_that (strstr (query, "WHERE username = (SELECT name FROM users"),
+                   is_non_null);
+      assert_that (strstr (query, "WHERE id = $1)"), is_non_null);
+      va_start (args, query);
+      owner = va_arg (args, const sql_param_t *);
+      assert_that (owner->value.resource_value, is_equal_to (42));
+      va_end (args);
+      cache_deletions++;
+      if (fail_cache_delete)
+        return -1;
+      cache_delete_pending = TRUE;
+      return 0;
+    }
   if (strstr (query, "UPDATE refresh_tokens"))
     {
       assert_that (strstr (query, "revocation_time = m_now ()"), is_non_null);
@@ -228,6 +272,8 @@ Ensure (manage_sql_users, password_change_revokes_all_sessions_atomically)
   assert_that (rollbacks, is_equal_to (0));
   assert_that (revocations, is_equal_to (2));
   assert_that (password_writes, is_equal_to (1));
+  assert_that (cache_deletions, is_equal_to (1));
+  assert_that (cached_password_valid, is_false);
 }
 
 Ensure (manage_sql_users, password_change_without_sessions_succeeds)
@@ -237,6 +283,8 @@ Ensure (manage_sql_users, password_change_without_sessions_succeeds)
   assert_that (commits, is_equal_to (1));
   assert_that (revocations, is_equal_to (0));
   assert_that (password_writes, is_equal_to (1));
+  assert_that (cache_deletions, is_equal_to (1));
+  assert_that (cached_password_valid, is_false);
 }
 
 Ensure (manage_sql_users, revocation_failure_rolls_back_password_change)
@@ -255,6 +303,7 @@ Ensure (manage_sql_users, password_write_failure_rolls_back_revocation)
   assert_that (revocations, is_equal_to (2));
   assert_that (rollbacks, is_equal_to (1));
   assert_that (commits, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
 }
 
 Ensure (manage_sql_users, commit_failure_is_reported)
@@ -263,6 +312,8 @@ Ensure (manage_sql_users, commit_failure_is_reported)
   assert_that (change_password (), is_equal_to (-1));
   assert_that (rollbacks, is_equal_to (1));
   assert_that (commits, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
+  assert_that (cached_password_valid, is_true);
 }
 
 Ensure (manage_sql_users, missing_user_or_lock_failure_prevents_password_write)
@@ -284,6 +335,8 @@ Ensure (manage_sql_users, rejected_password_preserves_sessions)
   assert_that (revocations, is_equal_to (0));
   assert_that (password_writes, is_equal_to (0));
   assert_that (rollbacks, is_equal_to (1));
+  assert_that (cache_deletions, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
 }
 
 static int
@@ -302,6 +355,8 @@ Ensure (manage_sql_users, administrative_reset_revokes_sessions)
   assert_that (password_writes, is_equal_to (1));
   assert_that (begins, is_equal_to (1));
   assert_that (commits, is_equal_to (1));
+  assert_that (cache_deletions, is_equal_to (1));
+  assert_that (cached_password_valid, is_false);
 }
 
 Ensure (manage_sql_users, administrative_reset_rolls_back_on_revocation_failure)
@@ -312,6 +367,7 @@ Ensure (manage_sql_users, administrative_reset_rolls_back_on_revocation_failure)
   assert_that (password_writes, is_equal_to (1));
   assert_that (rollbacks, is_equal_to (1));
   assert_that (commits, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
 }
 
 Ensure (manage_sql_users, user_update_without_password_preserves_sessions)
@@ -320,6 +376,33 @@ Ensure (manage_sql_users, user_update_without_password_preserves_sessions)
   assert_that (revocations, is_equal_to (0));
   assert_that (password_writes, is_equal_to (0));
   assert_that (commits, is_equal_to (1));
+  assert_that (cache_deletions, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
+}
+
+Ensure (manage_sql_users, cache_deletion_failure_aborts_password_changes)
+{
+  fail_cache_delete = TRUE;
+  assert_that (change_password (), is_equal_to (-1));
+  assert_that (reset_password ("password"), is_equal_to (-1));
+  assert_that (password_writes, is_equal_to (0));
+  assert_that (revocations, is_equal_to (0));
+  assert_that (rollbacks, is_equal_to (2));
+  assert_that (commits, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
+}
+
+Ensure (manage_sql_users, cache_lock_failure_aborts_password_changes)
+{
+  fail_cache_lock = TRUE;
+  assert_that (change_password (), is_equal_to (-1));
+  assert_that (reset_password ("password"), is_equal_to (-1));
+  assert_that (cache_deletions, is_equal_to (0));
+  assert_that (password_writes, is_equal_to (0));
+  assert_that (revocations, is_equal_to (0));
+  assert_that (rollbacks, is_equal_to (2));
+  assert_that (commits, is_equal_to (0));
+  assert_that (cached_password_valid, is_true);
 }
 
 int
@@ -347,6 +430,10 @@ main (int argc, char **argv)
                          administrative_reset_rolls_back_on_revocation_failure);
   add_test_with_context (suite, manage_sql_users,
                          user_update_without_password_preserves_sessions);
+  add_test_with_context (suite, manage_sql_users,
+                         cache_deletion_failure_aborts_password_changes);
+  add_test_with_context (suite, manage_sql_users,
+                         cache_lock_failure_aborts_password_changes);
 
   if (argc > 1)
     ret = run_single_test (suite, argv[1], create_text_reporter ());

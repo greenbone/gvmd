@@ -219,7 +219,9 @@ preserves its prior authentication state. Existing access JWTs remain valid unti
 they expire; logout prevents further refreshes.
 
 Changing or resetting a user's password revokes all of that user's refresh
-sessions. Existing access JWTs remain valid until they expire.
+sessions and clears their cached credentials. The password update, cache
+invalidation, and session revocation succeed or fail together. Existing access
+JWTs remain valid until they expire.
 
 The `token="1"` attribute selects token logout and requires both token elements.
 Bare `<logout/>` keeps its existing behavior for authenticated connections and
