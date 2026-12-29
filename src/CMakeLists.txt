@@ -897,6 +897,33 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+add_unit_test(manage-sql-users "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+target_link_options(
+  manage-sql-users-test
+  PRIVATE
+    "-Wl,--wrap=acl_user_can_super_everyone"
+    "-Wl,--wrap=acl_user_is_admin"
+    "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=cache_all_permissions_for_users"
+    "-Wl,--wrap=cleanup_iterator"
+    "-Wl,--wrap=find_resource_no_acl"
+    "-Wl,--wrap=find_resource_with_permission"
+    "-Wl,--wrap=gvm_validate_password"
+    "-Wl,--wrap=init_ps_iterator"
+    "-Wl,--wrap=iterator_string"
+    "-Wl,--wrap=manage_authentication_hash"
+    "-Wl,--wrap=next"
+    "-Wl,--wrap=sql"
+    "-Wl,--wrap=sql_begin_immediate"
+    "-Wl,--wrap=sql_commit"
+    "-Wl,--wrap=sql_commit_error"
+    "-Wl,--wrap=sql_error_ps"
+    "-Wl,--wrap=sql_int64_ps"
+    "-Wl,--wrap=sql_quote"
+    "-Wl,--wrap=sql_rollback"
+    "-Wl,--wrap=sql_string"
+    "-Wl,--wrap=sql_table_lock_wait"
+)
 add_unit_test(
   manage-sql-report-formats
   "${ALL_OBJECTS}"
@@ -934,6 +961,7 @@ endif()
 target_link_options(
   manage-sql-test
   PRIVATE
+    "-Wl,--wrap=feature_enabled"
     "-Wl,--wrap=acl_user_may"
     "-Wl,--wrap=acl_user_owns_uuid"
     "-Wl,--wrap=delete_permissions_cache_for_resource"

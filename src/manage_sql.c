@@ -5453,6 +5453,9 @@ authenticate (credentials_t* credentials)
 
   if (credentials->jwt)
     {
+      if (credentials->jwt_requested)
+        return 1;
+
 #if ENABLE_JWT_AUTH
       const char *sub;
       gboolean token_expired = FALSE;

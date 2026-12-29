@@ -461,11 +461,19 @@ modify_setting (const gchar *uuid, const gchar *name,
           value_size = 0;
         }
 
+      sql_begin_immediate ();
       ret = set_password (current_credentials.username,
                           current_credentials.uuid,
                           value,
                           r_errdesc);
       g_free (value);
+      if (ret)
+        sql_rollback ();
+      else if (sql_commit_error ())
+        {
+          sql_rollback ();
+          ret = MODIFY_SETTING_RESULT_ERROR;
+        }
       return ret;
     }
 
