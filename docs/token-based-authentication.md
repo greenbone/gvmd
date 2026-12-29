@@ -92,6 +92,10 @@ The expiration time is the stored refresh-token expiration as Unix seconds.
 Successful `refresh_token` responses return the same three elements, with the
 replacement token's expiration time.
 
+Requesting a new token pair requires username and password authentication.
+Combining an access JWT with `token="1"` is rejected. Use `refresh_token` to
+rotate an existing session's tokens.
+
 ## GMP Requests with Token
 
 To support a single authentication mechanism GMP might be extended for token
@@ -213,6 +217,9 @@ Token logout is accepted before authentication and on authenticated connections.
 Successful logout leaves the GMP connection unauthenticated. A failed logout
 preserves its prior authentication state. Existing access JWTs remain valid until
 they expire; logout prevents further refreshes.
+
+Changing or resetting a user's password revokes all of that user's refresh
+sessions. Existing access JWTs remain valid until they expire.
 
 The `token="1"` attribute selects token logout and requires both token elements.
 Bare `<logout/>` keeps its existing behavior for authenticated connections and
