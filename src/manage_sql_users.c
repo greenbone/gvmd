@@ -5,6 +5,7 @@
 
 #include "manage_sql_users.h"
 #include "manage_acl.h"
+#include "manage_auth_tokens.h"
 #include "manage_authentication.h"
 #include "manage_sql.h"
 #include "manage_sql_filters.h"
@@ -1976,6 +1977,13 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
          user);
   g_free (hash);
 
+  if (password && revoke_user_refresh_tokens (user))
+    {
+      g_free (uuid);
+      sql_rollback ();
+      return -1;
+    }
+
   /* Update the user groups. */
 
   if (groups)
@@ -2327,6 +2335,8 @@ manage_get_users (GSList *log_config, const db_conn_info_t *database,
 /**
  * @brief Set the password of a user.
  *
+ * The caller must start and end the transaction.
+ *
  * @param[in]  name      Name of user.
  * @param[in]  uuid      User UUID.
  * @param[in]  password  New password.
@@ -2340,6 +2350,8 @@ set_password (const gchar *name, const gchar *uuid, const gchar *password,
               gchar **r_errdesc)
 {
   gchar *errstr, *hash;
+  user_t owner = 0;
+  int ret;
 
   assert (name && uuid);
 
@@ -2352,13 +2364,18 @@ set_password (const gchar *name, const gchar *uuid, const gchar *password,
         g_free (errstr);
       return -1;
     }
+
+  if (find_resource_no_acl ("user", uuid, &owner) || owner == 0
+      || revoke_user_refresh_tokens (owner))
+    return -1;
+
   hash = manage_authentication_hash (password);
-  sql ("UPDATE users SET password = '%s', modification_time = m_now ()"
-       " WHERE uuid = '%s';",
-       hash,
-       uuid);
+  ret = sql_error_ps (
+    "UPDATE users SET password = $1, modification_time = m_now ()"
+    " WHERE uuid = $2;",
+    SQL_STR_PARAM (hash), SQL_STR_PARAM (uuid), NULL);
   g_free (hash);
-  return 0;
+  return ret ? -1 : 0;
 }
 
 /**

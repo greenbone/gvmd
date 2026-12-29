@@ -391,7 +391,7 @@ revoke_refresh_token (const gchar *user_uuid, const gchar *token_hash)
 /**
  * @brief Revoke refresh tokens in the user's existing sessions.
  *
- * Starts and ends its own transaction.
+ * The caller must start and end the transaction.
  *
  * @param[in] owner  User row ID.
  *
@@ -401,11 +401,17 @@ int
 revoke_user_refresh_tokens (user_t owner)
 {
   iterator_t sessions;
+  user_t locked_owner;
   int ret;
 
   g_return_val_if_fail (owner > 0, -1);
 
-  sql_begin_immediate ();
+  /* Serialize with new logins and refreshes before enumerating sessions. */
+  if (sql_int64_ps (&locked_owner,
+                    "SELECT id FROM users WHERE id = $1 FOR UPDATE;",
+                    SQL_RESOURCE_PARAM (owner), NULL))
+    return -1;
+
   init_ps_iterator (&sessions,
                     "SELECT session_id FROM refresh_tokens WHERE owner = $1"
                     " GROUP BY session_id ORDER BY min (id);",
@@ -420,17 +426,11 @@ revoke_user_refresh_tokens (user_t owner)
               && revoke_refresh_token_session_rows (owner, session_id)))
         {
           cleanup_iterator (&sessions);
-          sql_rollback ();
           return -1;
         }
     }
   cleanup_iterator (&sessions);
 
-  if (sql_commit_error ())
-    {
-      sql_rollback ();
-      return -1;
-    }
   return 0;
 }
 
