@@ -113,6 +113,7 @@ find_refresh_token (user_t, const gchar *, refresh_token_data_t *);
 int
 revoke_refresh_token_session (user_t, const gchar *);
 
+/* Requires a transaction owned by the caller. */
 int
 revoke_user_refresh_tokens (user_t);
 

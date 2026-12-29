@@ -49,6 +49,25 @@ AfterEach (manage_sql)
   g_clear_pointer (&current_credentials.uuid, g_free);
 }
 
+gboolean
+__real_feature_enabled (feature_id_t);
+
+gboolean
+__wrap_feature_enabled (feature_id_t feature)
+{
+  return feature == FEATURE_ID_JWT_AUTH ? TRUE : __real_feature_enabled (feature);
+}
+
+Ensure (manage_sql, bearer_authentication_cannot_request_a_new_session)
+{
+  credentials_t credentials = {0};
+
+  credentials.jwt = "access-token";
+  credentials.jwt_requested = 1;
+  assert_that (authenticate (&credentials), is_equal_to (1));
+  assert_that (credentials.refresh_token, is_null);
+}
+
 int
 __wrap_acl_user_may (const char *permission)
 {
@@ -748,6 +767,9 @@ main (int argc, char **argv)
   TestSuite *suite;
 
   suite = create_test_suite ();
+
+  add_test_with_context (suite, manage_sql,
+                         bearer_authentication_cannot_request_a_new_session);
 
   add_test_with_context (suite, manage_sql,
                          deletion_request_checks_and_private_busy_codes);

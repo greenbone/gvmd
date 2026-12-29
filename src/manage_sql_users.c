@@ -5,6 +5,7 @@
 
 #include "manage_sql_users.h"
 #include "manage_acl.h"
+#include "manage_auth_tokens.h"
 #include "manage_authentication.h"
 #include "manage_sql.h"
 #include "manage_sql_filters.h"
@@ -1756,6 +1757,30 @@ copy_user (const char* name, const char* comment, const char *user_id,
 }
 
 /**
+ * @brief Clear a user's cached credentials in the caller's transaction.
+ *
+ * @return 0 success, -1 error.
+ */
+static int
+invalidate_user_auth_cache (user_t user)
+{
+  int ret;
+
+  /* Match authentication's lock order: auth_cache before users. */
+  if (sql_table_lock_wait ("auth_cache", 30000) != 1)
+    {
+      g_warning ("%s: Failed to acquire auth_cache lock", __func__);
+      return -1;
+    }
+
+  ret = sql_error_ps (
+    "DELETE FROM auth_cache"
+    " WHERE username = (SELECT name FROM users WHERE id = $1);",
+    SQL_RESOURCE_PARAM (user), NULL);
+  return ret ? -1 : 0;
+}
+
+/**
  * @brief Modify a user.
  *
  * @param[in]  user_id      The UUID of the user.  Overrides name.
@@ -1877,6 +1902,13 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
           return -1;
         }
       g_free (user_name);
+
+      if (invalidate_user_auth_cache (user))
+        {
+          g_free (uuid);
+          sql_rollback ();
+          return -1;
+        }
     }
 
   /* Check hosts. */
@@ -1975,6 +2007,13 @@ modify_user (const gchar * user_id, gchar **name, const gchar *new_name,
          hash,
          user);
   g_free (hash);
+
+  if (password && revoke_user_refresh_tokens (user))
+    {
+      g_free (uuid);
+      sql_rollback ();
+      return -1;
+    }
 
   /* Update the user groups. */
 
@@ -2327,6 +2366,8 @@ manage_get_users (GSList *log_config, const db_conn_info_t *database,
 /**
  * @brief Set the password of a user.
  *
+ * The caller must start and end the transaction.
+ *
  * @param[in]  name      Name of user.
  * @param[in]  uuid      User UUID.
  * @param[in]  password  New password.
@@ -2340,6 +2381,8 @@ set_password (const gchar *name, const gchar *uuid, const gchar *password,
               gchar **r_errdesc)
 {
   gchar *errstr, *hash;
+  user_t owner = 0;
+  int ret;
 
   assert (name && uuid);
 
@@ -2352,13 +2395,19 @@ set_password (const gchar *name, const gchar *uuid, const gchar *password,
         g_free (errstr);
       return -1;
     }
+
+  if (find_resource_no_acl ("user", uuid, &owner) || owner == 0
+      || invalidate_user_auth_cache (owner)
+      || revoke_user_refresh_tokens (owner))
+    return -1;
+
   hash = manage_authentication_hash (password);
-  sql ("UPDATE users SET password = '%s', modification_time = m_now ()"
-       " WHERE uuid = '%s';",
-       hash,
-       uuid);
+  ret = sql_error_ps (
+    "UPDATE users SET password = $1, modification_time = m_now ()"
+    " WHERE uuid = $2;",
+    SQL_STR_PARAM (hash), SQL_STR_PARAM (uuid), NULL);
   g_free (hash);
-  return 0;
+  return ret ? -1 : 0;
 }
 
 /**
