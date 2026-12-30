@@ -60,6 +60,7 @@ macro(add_unit_test _baseName _objects _extraSource)
     ${LIBGVM_WEB_APPLICATION_SCANNER_LDFLAGS}
     ${LIBGVM_GVM_LDAP_LDFLAGS}
     ${LIBGVM_AD_CONNECTOR_LDFLAGS}
+    ${CMAKE_DL_LIBS}
     ${LIBICAL_LDFLAGS}
     ${LINKER_HARDENING_FLAGS}
     ${OPT_THEIA_TGT}

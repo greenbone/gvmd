@@ -45,12 +45,12 @@ typedef struct
 } asset_target_obs_t;
 
 /**
- * @brief Candidate existing asset identified by an asset_key.
+ * @brief One stored scan snapshot with an asset key.
  */
 typedef struct
 {
  const char *asset_key; ///< Existing asset_key for this candidate.
- time_t last_seen;      ///< Last seen timestamp for this asset_key.
+ time_t last_seen;      ///< Scan observation time; zero means unknown.
 
  /**
   * Map of identifier type to string set.
@@ -68,26 +68,25 @@ typedef struct
 {
     int needs_new_key; ///< 1 if caller must generate a new asset_key.
     const char* selected_key; ///< Chosen asset_key (borrowed, may be NULL).
-    size_t selected_index; ///< Index of chosen candidate in candidates[].
+    size_t selected_index;    ///< Selected snapshot index in candidates[].
 
-    GArray* merge_indices; ///< Indices into candidates[] to merge.
-    ///  Element type: size_t
+    GArray *merge_indices; ///< Snapshot indices for asset keys to merge.
+                           ///  Element type: size_t
 } asset_merge_decision_t;
 
-void
-asset_keys_target_merge_decide (const asset_target_obs_t*,
-                                const asset_candidate_t*,
-                                size_t,
-                                asset_merge_decision_t*);
+gboolean
+asset_keys_target_merge_decide (const asset_target_obs_t *,
+                                const asset_candidate_t *, size_t,
+                                asset_merge_decision_t *, GError **);
 
 void
-asset_merge_decision_reset (asset_merge_decision_t* );
+asset_merge_decision_reset (asset_merge_decision_t *);
 
 GHashTable *
 asset_identifier_map_new ();
 
 GHashTable *
-asset_identifier_map_ensure_values (GHashTable *,int);
+asset_identifier_map_ensure_values (GHashTable *, int);
 
 void
 asset_identifier_map_add (GHashTable *, int, const char *);
