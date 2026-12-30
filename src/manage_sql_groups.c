@@ -180,8 +180,9 @@ create_group (const char *group_name, const char *comment, const char *users,
           char *group_id;
 
           group_id = group_uuid (*group);
-          ret = create_permission_internal (1, "Super", NULL, "group", group_id,
-                                            "group", group_id, NULL);
+          ret = create_permission_internal (PERMISSION_CHECK_ACCESS, "Super",
+                                            NULL, "group", group_id, "group",
+                                            group_id, NULL);
           g_free (group_id);
           if (ret)
             {

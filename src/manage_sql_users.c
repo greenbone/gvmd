@@ -870,7 +870,7 @@ create_user (const gchar * name, const gchar * password, const gchar *comment,
       return -1;
     }
 
-  create_permission_internal (1,
+  create_permission_internal (PERMISSION_CHECK_ACCESS,
                               "GET_USERS",
                               "Automatically created when adding user",
                               NULL,
@@ -1733,7 +1733,7 @@ copy_user (const char* name, const char* comment, const char *user_id,
       return -1;
     }
 
-  create_permission_internal (1,
+  create_permission_internal (PERMISSION_CHECK_ACCESS,
                               "GET_USERS",
                               "Automatically created when adding user",
                               NULL,

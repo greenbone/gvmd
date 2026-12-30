@@ -166,6 +166,21 @@
    { NULL, NULL, KEYWORD_TYPE_UNKNOWN }                                      \
  }
 
+/**
+ * @brief Authorization modes for create_permission_internal().
+ *
+ * The separate rules for Super and command-level grants apply in every mode.
+ */
+typedef enum
+{
+  /** Skip CREATE_PERMISSION, ACL-aware lookups, and effective ownership. */
+  PERMISSION_CHECK_NONE,
+  /** Require CREATE_PERMISSION and use ACL-aware lookups. */
+  PERMISSION_CHECK_ACCESS,
+  /** Also require effective ownership for ordinary resource grants. */
+  PERMISSION_CHECK_ACCESS_AND_GRANT,
+} permission_checks_t;
+
 resource_t
 permission_resource (permission_t);
 
@@ -203,9 +218,12 @@ gchar *
 subject_where_clause (const char *, resource_t);
 
 int
-create_permission_internal (int, const char *, const char *, const char *,
+check_existing_permission_grant (permission_t, gboolean);
+
+int
+create_permission_internal (permission_checks_t, const char *, const char *,
                             const char *, const char *, const char *,
-                            permission_t *);
+                            const char *, permission_t *);
 
 int
 create_permission_no_acl (const char *, const char *, const char *, const char *,

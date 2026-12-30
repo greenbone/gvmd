@@ -14,6 +14,7 @@ static scanner_type_t stored_scanner_type;
 static GPtrArray *sql_writes;
 static int scanner_permission, scanner_begins, scanner_rollbacks;
 static gboolean check_read_permissions, lookup_error;
+static gboolean check_grant_ownership;
 static const char *missing_resource_type;
 static gboolean mock_task_deletion, deletion_in_trash;
 static int deletion_commits, deletion_lock_calls, deletion_stop_calls;
@@ -32,6 +33,7 @@ BeforeEach (manage_sql)
   scanner_permission = 1;
   scanner_begins = scanner_rollbacks = 0;
   check_read_permissions = lookup_error = FALSE;
+  check_grant_ownership = FALSE;
   missing_resource_type = NULL;
   mock_task_deletion = deletion_in_trash = FALSE;
   deletion_commits = deletion_lock_calls = deletion_stop_calls = 0;
@@ -70,6 +72,16 @@ Ensure (manage_sql, bearer_authentication_cannot_request_a_new_session)
   credentials.jwt_requested = 1;
   assert_that (authenticate (&credentials), is_equal_to (1));
   assert_that (credentials.refresh_token, is_null);
+}
+
+Ensure (manage_sql, target_read_access_does_not_authorize_a_grant)
+{
+  check_grant_ownership = TRUE;
+  assert_that (create_permission ("get_targets", NULL, NULL, "target",
+                                  "user", "recipient", NULL),
+               is_equal_to (99));
+  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (sql_writes->len, is_equal_to (0));
 }
 
 int
@@ -119,6 +131,12 @@ __wrap_sql_int (const char *format, ...)
     result = strstr (statement, SCANNER_UUID_SCAN_CLUSTER_OPENVASD)
                ? cluster_scanner_exists
                : 1;
+  else if (check_grant_ownership
+           && (g_str_has_prefix (statement,
+                                 "SELECT EXISTS (SELECT * FROM permissions")
+               || g_str_has_prefix (statement,
+                                    "SELECT count(*) FROM targets WHERE id = ")))
+    result = 0;
   else if (g_str_has_prefix (statement,
                              "SELECT COUNT(*) FROM scanners WHERE name = ")
            || g_str_has_prefix (statement,
@@ -863,6 +881,8 @@ main (int argc, char **argv)
 
   add_test_with_context (suite, manage_sql,
                          bearer_authentication_cannot_request_a_new_session);
+  add_test_with_context (suite, manage_sql,
+                         target_read_access_does_not_authorize_a_grant);
   add_test_with_context (suite, manage_sql,
                          target_host_validation_rolls_back_rejections);
   add_test_with_context (suite, manage_sql,

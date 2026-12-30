@@ -1033,7 +1033,7 @@ create_ticket (const char *comment, const char *result_id,
 
   /* Give assigned user permission to access ticket and ticket's task. */
 
-  if ((ret = create_permission_internal (1,
+  if ((ret = create_permission_internal (PERMISSION_CHECK_ACCESS,
                                          "modify_ticket",
                                          "Automatically created for ticket",
                                          NULL,
@@ -1047,7 +1047,7 @@ create_ticket (const char *comment, const char *result_id,
     }
 
   task_uuid (task, &task_id);
-  if ((ret = create_permission_internal (1,
+  if ((ret = create_permission_internal (PERMISSION_CHECK_ACCESS,
                                          "get_tasks",
                                          "Automatically created for ticket",
                                          NULL,
@@ -1348,7 +1348,7 @@ modify_ticket (const gchar *ticket_id, const gchar *comment,
 
           /* Ensure that the user can access the ticket and task. */
 
-          if (create_permission_internal (1,
+          if (create_permission_internal (PERMISSION_CHECK_ACCESS,
                                           "modify_ticket",
                                           "Automatically created for ticket",
                                           NULL,
@@ -1367,7 +1367,7 @@ modify_ticket (const gchar *ticket_id, const gchar *comment,
               char *task_id;
 
               task_uuid (task, &task_id);
-              if (create_permission_internal (1,
+              if (create_permission_internal (PERMISSION_CHECK_ACCESS,
                                               "get_tasks",
                                               "Automatically created for"
                                               " ticket",
