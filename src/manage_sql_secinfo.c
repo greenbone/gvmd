@@ -6949,16 +6949,12 @@ update_scap_end ()
 static void
 abort_scap_update ()
 {
-  g_debug ("%s: update timestamp", __func__);
+  g_debug ("%s: cleaning up SCAP update", __func__);
 
   if (sql_int ("SELECT EXISTS (SELECT schema_name FROM"
                "               information_schema.schemata"
                "               WHERE schema_name = 'scap');"))
     {
-      update_scap_timestamp ();
-      sql ("UPDATE scap.meta SET value = "
-           "    (SELECT value from scap2.meta WHERE name = 'last_update')"
-           "  WHERE name = 'last_update';");
       sql ("DROP SCHEMA scap2 CASCADE;");
       /* View 'vulns' contains references into the SCAP schema, so it is
        * removed by the CASCADE. */
@@ -6987,7 +6983,6 @@ abort_scap_update ()
                    "               information_schema.schemata"
                    "               WHERE schema_name = 'scap2');"))
         {
-          update_scap_timestamp ();
           sql ("ALTER SCHEMA scap2 RENAME TO scap;");
           /* Update CERT data that depends on SCAP. */
           update_cert_data ();
