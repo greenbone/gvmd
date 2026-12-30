@@ -36,9 +36,14 @@ print_report_host_tls_certificates_xml (report_host_t report_host,
   gchar *md5_fingerprint, *sha256_fingerprint, *subject, *issuer, *serial;
   gnutls_x509_crt_fmt_t certificate_format;
 
-  if (report_host == 0
-      || strcmp (host_ip, "") == 0)
+  if (report_host == 0)
     return -1;
+
+  if (host_ip == NULL || *host_ip == '\0')
+    {
+      g_warning ("%s: skipping empty host_ip", __func__);
+      return 0;
+    }
 
   init_iterator (&tls_certs,
                  "SELECT rhd.value, rhd.name, rhd.source_name"
