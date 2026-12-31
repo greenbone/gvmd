@@ -10,14 +10,21 @@
 
 static gboolean cluster_scanner_exists;
 static scanner_type_t stored_scanner_type;
-/* The SQL write and rollback records are shared by the tests in this suite. */
+/* SQL writes and transaction counts are shared by the tests in this suite. */
 static GPtrArray *sql_writes;
-static int scanner_permission, scanner_begins, scanner_rollbacks;
+static int commits, rollbacks;
+static int scanner_permission, scanner_begins;
 static gboolean check_read_permissions, lookup_error;
 static gboolean check_grant_ownership;
+static gboolean owns_grant_target;
+static int grant_ownership_checks;
+static gboolean grant_user_has_everything;
+static gboolean mock_permission_restore;
+static int permission_restore_checks;
+static gboolean mock_stored_permission;
 static const char *missing_resource_type;
 static gboolean mock_task_deletion, deletion_in_trash;
-static int deletion_commits, deletion_lock_calls, deletion_stop_calls;
+static int deletion_lock_calls, deletion_stop_calls;
 static int deletion_lock_result, deletion_hidden, deletion_reports_result;
 static int deletion_report_calls, deletion_side_effects, saved_lock_retries;
 static int saved_host_limit;
@@ -31,12 +38,19 @@ BeforeEach (manage_sql)
   stored_scanner_type = SCANNER_TYPE_SCAN_CLUSTER_OPENVASD;
   sql_writes = g_ptr_array_new_with_free_func (g_free);
   scanner_permission = 1;
-  scanner_begins = scanner_rollbacks = 0;
+  commits = rollbacks = 0;
+  scanner_begins = 0;
   check_read_permissions = lookup_error = FALSE;
   check_grant_ownership = FALSE;
+  owns_grant_target = FALSE;
+  grant_ownership_checks = 0;
+  grant_user_has_everything = FALSE;
+  mock_permission_restore = FALSE;
+  permission_restore_checks = 0;
+  mock_stored_permission = FALSE;
   missing_resource_type = NULL;
   mock_task_deletion = deletion_in_trash = FALSE;
-  deletion_commits = deletion_lock_calls = deletion_stop_calls = 0;
+  deletion_lock_calls = deletion_stop_calls = 0;
   deletion_hidden = deletion_reports_result = deletion_report_calls = 0;
   deletion_side_effects = 0;
   deletion_written_status = TASK_STATUS_NEW;
@@ -80,14 +94,155 @@ Ensure (manage_sql, target_read_access_does_not_authorize_a_grant)
   assert_that (create_permission ("get_targets", NULL, NULL, "target",
                                   "user", "recipient", NULL),
                is_equal_to (99));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (sql_writes->len, is_equal_to (0));
 }
+
+Ensure (manage_sql, effective_owner_can_create_a_grant)
+{
+  check_grant_ownership = owns_grant_target = TRUE;
+  assert_that (create_permission ("get_targets", NULL, NULL, "target",
+                                  "user", "recipient", NULL),
+               is_equal_to (0));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (0));
+  assert_that (commits, is_equal_to (1));
+  assert_that (sql_writes->len, is_equal_to (1));
+  if (sql_writes->len == 1)
+    assert_that (g_ptr_array_index (sql_writes, 0),
+                 contains_string ("INSERT INTO permissions"));
+}
+
+Ensure (manage_sql, access_only_grant_does_not_require_target_ownership)
+{
+  check_grant_ownership = TRUE;
+  owns_grant_target = FALSE;
+
+  sql_begin_immediate ();
+  assert_that (create_permission_internal (PERMISSION_CHECK_ACCESS,
+                                           "get_targets", NULL, NULL, "target",
+                                           "user", "recipient", NULL),
+               is_equal_to (0));
+  sql_commit ();
+
+  assert_that (grant_ownership_checks, is_equal_to (0));
+  assert_that (commits, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (1));
+  if (sql_writes->len == 1)
+    assert_that (g_ptr_array_index (sql_writes, 0),
+                 contains_string ("INSERT INTO permissions"));
+}
+
+Ensure (manage_sql, everything_alone_cannot_authorize_a_grant)
+{
+  check_grant_ownership = grant_user_has_everything = TRUE;
+  assert_that (create_permission ("get_targets", NULL, NULL, "target",
+                                  "user", "recipient", NULL),
+               is_equal_to (99));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
+  assert_that (commits, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, modify_grant_requires_target_ownership)
+{
+  check_grant_ownership = TRUE;
+  assert_that (modify_permission ("permission", "modify_target", NULL, NULL,
+                                  NULL, NULL, NULL),
+               is_equal_to (99));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
+  assert_that (commits, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, effective_owner_can_modify_a_grant)
+{
+  check_grant_ownership = owns_grant_target = TRUE;
+  assert_that (modify_permission ("permission", "modify_target", NULL, NULL,
+                                  NULL, NULL, NULL),
+               is_equal_to (0));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (0));
+  assert_that (commits, is_equal_to (1));
+  assert_that (sql_writes->len, is_equal_to (1));
+  if (sql_writes->len == 1)
+    assert_that (
+      g_ptr_array_index (sql_writes, 0),
+      contains_string ("UPDATE permissions SET name = 'modify_target'"));
+}
+
+Ensure (manage_sql, permission_comment_edit_requires_target_ownership)
+{
+  check_grant_ownership = TRUE;
+  assert_that (modify_permission ("permission", NULL, "new comment", NULL,
+                                  NULL, NULL, NULL),
+               is_equal_to (99));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
+  assert_that (commits, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (1));
+  if (sql_writes->len != 1)
+    return;
+  assert_that (
+    g_ptr_array_index (sql_writes, 0),
+    contains_string ("UPDATE permissions SET comment = 'new comment'"));
+}
+
+Ensure (manage_sql, effective_owner_can_edit_a_permission_comment)
+{
+  check_grant_ownership = owns_grant_target = TRUE;
+  assert_that (modify_permission ("permission", NULL, "new comment", NULL,
+                                  NULL, NULL, NULL),
+               is_equal_to (0));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (0));
+  assert_that (commits, is_equal_to (1));
+  assert_that (sql_writes->len, is_equal_to (2));
+  if (sql_writes->len != 2)
+    return;
+  assert_that (
+    g_ptr_array_index (sql_writes, 0),
+    contains_string ("UPDATE permissions SET comment = 'new comment'"));
+  assert_that (g_ptr_array_index (sql_writes, 1),
+               contains_string ("UPDATE permissions SET name = 'get_targets'"));
+}
+
+Ensure (manage_sql, copy_grant_requires_target_ownership)
+{
+  permission_t copy = 0;
+
+  check_grant_ownership = mock_stored_permission = TRUE;
+  assert_that (copy_permission (NULL, "permission", &copy), is_equal_to (99));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
+  assert_that (commits, is_equal_to (0));
+  assert_that (copy, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
+Ensure (manage_sql, denied_permission_restore_leaves_the_grant_in_trash)
+{
+  mock_permission_restore = TRUE;
+  check_grant_ownership = mock_stored_permission = TRUE;
+  assert_that (manage_restore ("permission"), is_equal_to (99));
+  assert_that (permission_restore_checks, is_equal_to (1));
+  assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
+  assert_that (commits, is_equal_to (0));
+  assert_that (sql_writes->len, is_equal_to (0));
+}
+
+int __real_acl_user_may (const char *);
 
 int
 __wrap_acl_user_may (const char *permission)
 {
-  (void) permission;
+  if (grant_user_has_everything)
+    return __real_acl_user_may (permission);
   return scanner_permission;
 }
 
@@ -100,7 +255,7 @@ __wrap_sql_begin_immediate (void)
 void
 __wrap_sql_rollback (void)
 {
-  scanner_rollbacks++;
+  rollbacks++;
 }
 
 gchar *
@@ -132,11 +287,8 @@ __wrap_sql_int (const char *format, ...)
                ? cluster_scanner_exists
                : 1;
   else if (check_grant_ownership
-           && (g_str_has_prefix (statement,
-                                 "SELECT EXISTS (SELECT * FROM permissions")
-               || g_str_has_prefix (statement,
-                                    "SELECT count(*) FROM targets WHERE id = ")))
-    result = 0;
+           && g_str_has_prefix (statement, "SELECT user_can_everything"))
+    result = grant_user_has_everything;
   else if (g_str_has_prefix (statement,
                              "SELECT COUNT(*) FROM scanners WHERE name = ")
            || g_str_has_prefix (statement,
@@ -186,6 +338,19 @@ __wrap_sql (const char *format, ...)
 char *
 __wrap_sql_string (const char *format, ...)
 {
+  if (check_grant_ownership)
+    {
+      if (g_str_has_prefix (format, "SELECT name FROM permissions"))
+        return g_strdup ("get_targets");
+      if (g_str_has_prefix (format, "SELECT subject_type FROM permissions"))
+        return g_strdup ("user");
+      if (g_str_has_prefix (format, "SELECT resource_type FROM permissions"))
+        return g_strdup ("target");
+      if (g_str_has_prefix (format, "SELECT resource_uuid FROM permissions"))
+        return g_strdup ("target");
+      if (strstr (format, "users.id = subject"))
+        return g_strdup ("recipient");
+    }
   if (g_str_has_prefix (format, "SELECT uuid FROM users WHERE id = "))
     return g_strdup ("test-user");
   if (g_str_has_prefix (format, "SELECT hosts FROM targets WHERE id = "))
@@ -202,6 +367,26 @@ __wrap_sql_string (const char *format, ...)
 int
 __wrap_sql_int64 (long long int *resource, const char *format, ...)
 {
+  if (mock_permission_restore)
+    {
+      assert_that (format, contains_string ("SELECT id FROM %ss_trash"));
+      *resource = 7;
+      return 0;
+    }
+  if (check_grant_ownership)
+    {
+      if (g_str_has_prefix (format, "SELECT id FROM %ss"))
+        *resource = 7;
+      else if (g_str_has_prefix (format, "SELECT resource FROM permissions"))
+        *resource = 1;
+      else
+        {
+          assert_that (format,
+                       contains_string ("SELECT subject FROM permissions"));
+          *resource = 2;
+        }
+      return 0;
+    }
   if (mock_task_deletion)
     {
       assert_that (format, contains_string ("AND hidden = 2"));
@@ -261,19 +446,126 @@ __wrap_copy_resource_lock (const char *type, const char *name,
 void __real_sql_commit (void);
 int __real_sql_table_lock_wait (const char *, int);
 stop_task_return_t __real_stop_task_internal (task_t);
+int __real_acl_user_owns (const char *, resource_t, int);
+int __real_acl_user_owns_trash_uuid (const char *, const char *);
 int __real_acl_user_owns_uuid (const char *, const char *, int);
+int __real_check_existing_permission_grant (permission_t, gboolean);
 int __real_delete_reports (task_t);
 void __real_event (event_t, void *, resource_t, resource_t);
+void __real_cache_permissions_for_resource (const char *, resource_t, GArray *);
+GHashTable *__real_reports_hashtable (void);
+int __real_setting_auto_cache_rebuild_int (void);
+gboolean __real_next (iterator_t *);
+const char *__real_iterator_string (iterator_t *, int);
+long long int __real_iterator_int64 (iterator_t *, int);
+int __real_iterator_int (iterator_t *, int);
+
+gboolean
+__wrap_next (iterator_t *iterator)
+{
+  if (!mock_stored_permission)
+    return __real_next (iterator);
+
+  if (iterator->done)
+    return FALSE;
+  iterator->done = TRUE;
+  return TRUE;
+}
+
+const char *
+__wrap_iterator_string (iterator_t *iterator, int column)
+{
+  if (!mock_stored_permission)
+    return __real_iterator_string (iterator, column);
+
+  assert_that (column == 0 || column == 1, is_true);
+  return column == 0 ? "get_targets" : "target";
+}
+
+long long int
+__wrap_iterator_int64 (iterator_t *iterator, int column)
+{
+  if (!mock_stored_permission)
+    return __real_iterator_int64 (iterator, column);
+
+  assert_that (column, is_equal_to (2));
+  return 1;
+}
+
+int
+__wrap_iterator_int (iterator_t *iterator, int column)
+{
+  if (!mock_stored_permission)
+    return __real_iterator_int (iterator, column);
+
+  assert_that (column, is_equal_to (3));
+  return LOCATION_TABLE;
+}
+
+int
+__wrap_acl_user_owns_trash_uuid (const char *type, const char *uuid)
+{
+  if (!mock_permission_restore)
+    return __real_acl_user_owns_trash_uuid (type, uuid);
+
+  if (strcmp (type, "permission"))
+    return 0;
+
+  assert_that (uuid, is_equal_to_string ("permission"));
+  return 1;
+}
+
+int
+__wrap_check_existing_permission_grant (permission_t permission, gboolean trash)
+{
+  if (mock_permission_restore)
+    {
+      assert_that (permission, is_equal_to (7));
+      assert_that (trash, is_true);
+      permission_restore_checks++;
+    }
+
+  return __real_check_existing_permission_grant (permission, trash);
+}
+
+void
+__wrap_cache_permissions_for_resource (const char *type, resource_t resource,
+                                       GArray *cache_users)
+{
+  if (!check_grant_ownership)
+    {
+      __real_cache_permissions_for_resource (type, resource, cache_users);
+      return;
+    }
+
+  assert_that (type, is_equal_to_string ("target"));
+  assert_that (resource, is_equal_to (1));
+}
+
+GHashTable *
+__wrap_reports_hashtable (void)
+{
+  /* modify_permission currently loads all reports for ordinary grants. */
+  if (check_grant_ownership)
+    return new_resources_hashtable ();
+  return __real_reports_hashtable ();
+}
+
+int
+__wrap_setting_auto_cache_rebuild_int (void)
+{
+  if (check_grant_ownership)
+    return 1;
+  return __real_setting_auto_cache_rebuild_int ();
+}
 
 void
 __wrap_sql_commit (void)
 {
-  if (!mock_task_deletion)
-    {
-      __real_sql_commit ();
-      return;
-    }
-  deletion_commits++;
+  if (check_grant_ownership || mock_permission_restore || mock_task_deletion)
+    commits++;
+  else
+    __real_sql_commit ();
 }
 
 int
@@ -298,8 +590,22 @@ __wrap_stop_task_internal (task_t task)
 }
 
 int
+__wrap_acl_user_owns (const char *type, resource_t resource, int trash)
+{
+  if (!check_grant_ownership)
+    return __real_acl_user_owns (type, resource, trash);
+  grant_ownership_checks++;
+  assert_that (type, is_equal_to_string ("target"));
+  assert_that (resource, is_equal_to (1));
+  assert_that (trash, is_equal_to (0));
+  return owns_grant_target;
+}
+
+int
 __wrap_acl_user_owns_uuid (const char *type, const char *uuid, int trash)
 {
+  if (check_grant_ownership)
+    return strcmp (type, "permission") == 0;
   if (!mock_task_deletion)
     return __real_acl_user_owns_uuid (type, uuid, trash);
   assert_that (type, is_equal_to_string ("task"));
@@ -330,7 +636,7 @@ Ensure (manage_sql, deletion_request_checks_and_private_busy_codes)
   scanner_permission = 0;
   assert_that (request_delete_task_uuid ("request-task", 1),
                is_equal_to (DELETE_TASK_PERMISSION_DENIED));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (deletion_stop_calls, is_equal_to (0));
 
   scanner_permission = 1;
@@ -344,17 +650,17 @@ Ensure (manage_sql, deletion_request_checks_and_private_busy_codes)
   missing_resource_type = NULL;
 
   deletion_lock_result = 0;
-  int before = scanner_rollbacks;
+  int before = rollbacks;
   assert_that (request_delete_task_uuid ("request-task", 1),
                is_equal_to (DELETE_TASK_REPORTS_BUSY));
-  assert_that (scanner_rollbacks, is_equal_to (before + 1));
+  assert_that (rollbacks, is_equal_to (before + 1));
   assert_that (deletion_report_calls, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
 
   task_t task = 42;
   /* CREATE_TASK cleanup keeps its legacy busy 3; public busy is 4. */
   assert_that (request_delete_task (&task), is_equal_to (3));
-  assert_that (deletion_commits, is_equal_to (0));
+  assert_that (commits, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -364,7 +670,7 @@ Ensure (manage_sql, pending_deletion_and_private_hidden_are_distinct)
   task_t task = 42;
   deletion_hidden = 1;
   assert_that (delete_task_lock (task, 1), is_equal_to (1));
-  assert_that (deletion_commits, is_equal_to (0));
+  assert_that (commits, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
 
   deletion_hidden = 0;
@@ -379,7 +685,7 @@ Ensure (manage_sql, pending_deletion_and_private_hidden_are_distinct)
                                          : TASK_STATUS_DELETE_REQUESTED));
       assert_that (sql_writes->len, is_equal_to (1));
     }
-  assert_that (deletion_commits, is_equal_to (2));
+  assert_that (commits, is_equal_to (2));
   assert_that (deletion_report_calls, is_equal_to (0));
 }
 
@@ -400,15 +706,15 @@ Ensure (manage_sql, synchronous_deletion_preserves_trash_and_ultimate_paths)
   assert_that (deletion_report_calls, is_equal_to (1));
   assert_that ((char *) g_ptr_array_index (sql_writes, sql_writes->len - 1),
                contains_string ("DELETE FROM tasks"));
-  assert_that (deletion_commits, is_equal_to (2));
+  assert_that (commits, is_equal_to (2));
 
-  int before = scanner_rollbacks;
+  int before = rollbacks;
   deletion_reports_result = 1;
   g_ptr_array_set_size (sql_writes, 0);
   assert_that (request_delete_task_uuid ("request-task", 1),
                is_equal_to (DELETE_TASK_INTERNAL_ERROR));
-  assert_that (scanner_rollbacks, is_equal_to (before + 1));
-  assert_that (deletion_commits, is_equal_to (2));
+  assert_that (rollbacks, is_equal_to (before + 1));
+  assert_that (commits, is_equal_to (2));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -422,7 +728,7 @@ Ensure (manage_sql, already_trashed_request_preserves_existing_behavior)
   assert_that (deletion_stop_calls, is_equal_to (0));
   assert_that (deletion_report_calls, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
-  assert_that (deletion_commits, is_equal_to (1));
+  assert_that (commits, is_equal_to (1));
 }
 
 void __real_permissions_set_locations (const char *type, resource_t old, resource_t new, int location);
@@ -610,7 +916,7 @@ Ensure (manage_sql, scan_cluster_scanner_creation_is_rejected)
                                &scanner, NULL, NULL, NULL, NULL),
                is_equal_to (CREATE_SCANNER_INVALID_TYPE));
   assert_that (scanner, is_equal_to (0));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -623,7 +929,7 @@ Ensure (manage_sql, scan_cluster_scanner_modification_is_rejected)
                                  NULL, NULL, NULL, types[i], NULL, NULL, NULL,
                                  NULL),
                  is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
-  assert_that (scanner_rollbacks, is_equal_to (3));
+  assert_that (rollbacks, is_equal_to (3));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -633,7 +939,7 @@ Ensure (manage_sql, conversion_to_scan_cluster_scanner_is_rejected)
   assert_that (modify_scanner (SCANNER_UUID_DEFAULT, NULL, NULL, NULL, NULL,
                                "12", NULL, NULL, NULL, NULL),
                is_equal_to (MODIFY_SCANNER_INVALID_TYPE));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -657,7 +963,7 @@ Ensure (manage_sql, predefined_scanner_deletion_is_rejected_and_rolled_back)
     for (int ultimate = 0; ultimate <= 1; ultimate++)
       assert_that (delete_scanner (uuids[i], ultimate), is_equal_to (3));
   assert_that (scanner_begins, is_equal_to (6));
-  assert_that (scanner_rollbacks, is_equal_to (6));
+  assert_that (rollbacks, is_equal_to (6));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -666,7 +972,7 @@ Ensure (manage_sql, scan_cluster_scanner_deletion_preserves_permission_check)
   scanner_permission = 0;
   assert_that (delete_scanner (SCANNER_UUID_SCAN_CLUSTER_OPENVASD, 1),
                is_equal_to (99));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (sql_writes->len, is_equal_to (0));
 }
 
@@ -815,18 +1121,18 @@ static void
 assert_target_host_rejection (const char *hosts, const char *exclude_hosts,
                               int expected)
 {
-  int rollbacks = scanner_rollbacks;
+  int previous_rollbacks = rollbacks;
 
   assert_that (create_target ("test-target", NULL, hosts, exclude_hosts, NULL,
                               "test-port-list", NULL, 0, 0, NULL, 0, 0, 0, 0,
                               NULL, NULL, NULL, NULL, NULL, NULL, NULL),
                is_equal_to (expected));
-  assert_that (scanner_rollbacks, is_equal_to (rollbacks + 1));
+  assert_that (rollbacks, is_equal_to (previous_rollbacks + 1));
   assert_that (modify_target ("test-target", NULL, hosts, exclude_hosts, NULL,
                               NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL,
                               NULL, NULL, NULL, NULL, NULL, NULL),
                is_equal_to (expected));
-  assert_that (scanner_rollbacks, is_equal_to (rollbacks + 2));
+  assert_that (rollbacks, is_equal_to (previous_rollbacks + 2));
 }
 
 Ensure (manage_sql, target_host_validation_rolls_back_rejections)
@@ -846,7 +1152,7 @@ Ensure (manage_sql, copy_target_rejects_an_oversized_stored_target)
   assert_that (copy_target ("test-target-copy", NULL, "test-target",
                             &copied_target),
                is_equal_to (3));
-  assert_that (scanner_rollbacks, is_equal_to (1));
+  assert_that (rollbacks, is_equal_to (1));
   assert_that (copied_target, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
 }
@@ -865,7 +1171,7 @@ Ensure (manage_sql, user_host_validation_rejects_malformed_restrictions)
   assert_that (modify_user ("test-user", &name, NULL, NULL, NULL, hosts, 1,
                             NULL, NULL, NULL, NULL, NULL, NULL),
                is_equal_to (6));
-  assert_that (scanner_rollbacks, is_equal_to (2));
+  assert_that (rollbacks, is_equal_to (2));
   assert_that (sql_writes->len, is_equal_to (0));
   assert_that (manage_max_hosts (), is_equal_to (2));
   g_free (name);
@@ -883,6 +1189,22 @@ main (int argc, char **argv)
                          bearer_authentication_cannot_request_a_new_session);
   add_test_with_context (suite, manage_sql,
                          target_read_access_does_not_authorize_a_grant);
+  add_test_with_context (suite, manage_sql, effective_owner_can_create_a_grant);
+  add_test_with_context (suite, manage_sql,
+                         access_only_grant_does_not_require_target_ownership);
+  add_test_with_context (suite, manage_sql,
+                         everything_alone_cannot_authorize_a_grant);
+  add_test_with_context (suite, manage_sql,
+                         modify_grant_requires_target_ownership);
+  add_test_with_context (suite, manage_sql, effective_owner_can_modify_a_grant);
+  add_test_with_context (suite, manage_sql,
+                         permission_comment_edit_requires_target_ownership);
+  add_test_with_context (suite, manage_sql,
+                         effective_owner_can_edit_a_permission_comment);
+  add_test_with_context (suite, manage_sql,
+                         copy_grant_requires_target_ownership);
+  add_test_with_context (suite, manage_sql,
+                         denied_permission_restore_leaves_the_grant_in_trash);
   add_test_with_context (suite, manage_sql,
                          target_host_validation_rolls_back_rejections);
   add_test_with_context (suite, manage_sql,
