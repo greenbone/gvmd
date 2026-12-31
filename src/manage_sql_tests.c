@@ -231,6 +231,7 @@ Ensure (manage_sql, denied_permission_restore_leaves_the_grant_in_trash)
   assert_that (manage_restore ("permission"), is_equal_to (99));
   assert_that (permission_restore_checks, is_equal_to (1));
   assert_that (grant_ownership_checks, is_equal_to (1));
+  assert_that (scanner_begins, is_equal_to (1));
   assert_that (rollbacks, is_equal_to (1));
   assert_that (commits, is_equal_to (0));
   assert_that (sql_writes->len, is_equal_to (0));
