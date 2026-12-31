@@ -922,6 +922,11 @@ set(
   $<TARGET_OBJECTS:all-sql-obj>
 )
 add_unit_test(manage-sql "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+add_unit_test(manage-sql-permissions "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
+target_link_options(
+  manage-sql-permissions-test
+  PRIVATE "-Wl,--wrap=acl_user_owns"
+)
 add_unit_test(manage-sql-users "${ALL_OBJECTS}" "${ALL_MANAGE_SQL_SRC}")
 target_link_options(
   manage-sql-users-test
@@ -988,15 +993,25 @@ target_link_options(
   PRIVATE
     "-Wl,--wrap=feature_enabled"
     "-Wl,--wrap=acl_user_may"
+    "-Wl,--wrap=acl_user_owns"
+    "-Wl,--wrap=acl_user_owns_trash_uuid"
     "-Wl,--wrap=acl_user_owns_uuid"
+    "-Wl,--wrap=cache_permissions_for_resource"
+    "-Wl,--wrap=check_existing_permission_grant"
     "-Wl,--wrap=copy_resource_lock"
     "-Wl,--wrap=delete_permissions_cache_for_resource"
     "-Wl,--wrap=delete_reports"
     "-Wl,--wrap=event"
     "-Wl,--wrap=find_resource_no_acl"
     "-Wl,--wrap=find_resource_with_permission"
+    "-Wl,--wrap=iterator_int"
+    "-Wl,--wrap=iterator_int64"
+    "-Wl,--wrap=iterator_string"
+    "-Wl,--wrap=next"
     "-Wl,--wrap=permissions_set_locations"
     "-Wl,--wrap=permissions_set_orphans"
+    "-Wl,--wrap=reports_hashtable"
+    "-Wl,--wrap=setting_auto_cache_rebuild_int"
     "-Wl,--wrap=sql"
     "-Wl,--wrap=sql_begin_immediate"
     "-Wl,--wrap=sql_commit"

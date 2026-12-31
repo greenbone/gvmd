@@ -24453,6 +24453,13 @@ manage_restore (const char *id)
       resource_t subject;
       gchar *subject_where;
 
+      ret = check_existing_permission_grant (resource, TRUE);
+      if (ret)
+        {
+          sql_rollback ();
+          return ret;
+        }
+
       sql ("INSERT INTO permissions"
            " (uuid, owner, name, comment, resource_type, resource,"
            "  resource_uuid, resource_location, subject_type, subject,"

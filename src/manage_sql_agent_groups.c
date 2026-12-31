@@ -711,7 +711,9 @@ delete_agent_group (const char *agent_group_uuid, int ultimate)
 /**
  * @brief Restore an agent group from trash.
  *
- * If successful, commits the transaction before returning.
+ * The caller starts the transaction. This function commits on success and
+ * rolls back on error. If no agent group matches, it leaves the transaction
+ * open.
  *
  * @param[in]  agent_group_uuid  UUID of the trashed agent group.
  *
@@ -722,19 +724,14 @@ restore_agent_group (const char *agent_group_uuid)
 {
   agent_group_t trash_id, restored_id;
 
-  sql_begin_immediate ();
-
   if (find_trash ("agent_group", agent_group_uuid, &trash_id))
-  {
-    sql_rollback ();
-    return -1;
-  }
+    {
+      sql_rollback ();
+      return -1;
+    }
 
   if (trash_id == 0)
-  {
-    sql_rollback ();
     return 2;
-  }
 
   // Restore agent group metadata
   sql ("INSERT INTO agent_groups"

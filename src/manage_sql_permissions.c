@@ -368,7 +368,7 @@ add_feed_role_permissions (const char *type,
 
               current_credentials.uuid = user_uuid (owner);
               switch (create_permission_internal
-                       (0,
+                       (PERMISSION_CHECK_NONE,
                         permission_name,
                         "Automatically created by"
                         " --optimize",
@@ -823,6 +823,61 @@ find_permission (const char* uuid, permission_t* permission)
 }
 
 /**
+ * @brief Check effective ownership for an ordinary resource grant.
+ *
+ * Command-level and Super grants are authorized separately.
+ *
+ * @param[in]  name      Name of the permission to grant.
+ * @param[in]  type      Type of the target resource.
+ * @param[in]  resource  Target resource ID, or 0 for a command-level grant.
+ * @param[in]  location  Location of the target resource.
+ *
+ * @return TRUE if the ownership check passes or does not apply.
+ */
+static gboolean
+may_grant_resource_permission (const char *name, const char *type,
+                               resource_t resource, int location)
+{
+  /* Command-level and Super grants have their own rules. */
+  if (resource == 0 || strcasecmp (name, "Super") == 0)
+    return TRUE;
+
+  return resource > 0 && valid_db_resource_type (type)
+         && (location == LOCATION_TABLE || location == LOCATION_TRASH)
+         && acl_user_owns (type, resource, location == LOCATION_TRASH);
+}
+
+/**
+ * @brief Check grant authority on a stored permission's target.
+ *
+ * Caller must hold a transaction.
+ *
+ * @param[in]  permission  Permission row ID.
+ * @param[in]  trash       Whether the permission row is in the trash.
+ *
+ * @return 0 allowed, 99 permission denied, -1 permission row missing.
+ */
+int
+check_existing_permission_grant (permission_t permission, gboolean trash)
+{
+  iterator_t iterator;
+  int ret = -1;
+
+  init_iterator (&iterator,
+                 "SELECT name, resource_type, resource, resource_location"
+                 " FROM %s WHERE id = %llu FOR UPDATE;",
+                 trash ? "permissions_trash" : "permissions", permission);
+  if (next (&iterator))
+    ret = may_grant_resource_permission (iterator_string (&iterator, 0),
+                                         iterator_string (&iterator, 1),
+                                         iterator_int64 (&iterator, 2),
+                                         iterator_int (&iterator, 3))
+          ? 0 : 99;
+  cleanup_iterator (&iterator);
+  return ret;
+}
+
+/**
  * @brief Check args for create_permission or modify_permission.
  *
  * @param[in]   check_access    Whether to check if user may get resource and
@@ -1099,11 +1154,11 @@ check_permission_args (gboolean check_access, const char *name_arg,
 }
 
 /**
- * @brief Create a permission.
+ * @brief Validate and insert a permission with the selected ACL checks.
  *
  * Caller must organise the transaction.
  *
- * @param[in]   check_access    Whether to check if user may CREATE_PERMISSION.
+ * @param[in]   checks          Authorization mode.
  * @param[in]   name_arg        Name of permission.
  * @param[in]   comment         Comment on permission.
  * @param[in]   resource_type_arg  Type of resource, for special permissions.
@@ -1118,7 +1173,7 @@ check_permission_args (gboolean check_access, const char *name_arg,
  *         99 permission denied, -1 internal error.
  */
 int
-create_permission_internal (int check_access, const char *name_arg,
+create_permission_internal (permission_checks_t checks, const char *name_arg,
                             const char *comment, const char *resource_type_arg,
                             const char *resource_id_arg,
                             const char *subject_type, const char *subject_id,
@@ -1131,6 +1186,7 @@ create_permission_internal (int check_access, const char *name_arg,
   GHashTable *reports = NULL;
   int clear_original = 0;
   gchar *subject_where;
+  gboolean check_access = checks != PERMISSION_CHECK_NONE;
 
   assert (current_credentials.uuid);
 
@@ -1144,6 +1200,15 @@ create_permission_internal (int check_access, const char *name_arg,
 
   if (ret)
     return ret;
+
+  if (checks == PERMISSION_CHECK_ACCESS_AND_GRANT
+      && !may_grant_resource_permission (name, resource_type, resource,
+                                         LOCATION_TABLE))
+    {
+      g_free (name);
+      g_free (resource_type);
+      return 99;
+    }
 
   assert (subject);
   assert ((resource_id == resource_id_arg) || (resource_id == NULL));
@@ -1252,7 +1317,8 @@ create_permission (const char *name_arg, const char *comment,
 
   sql_begin_immediate ();
 
-  ret = create_permission_internal (1, name_arg, comment, resource_type_arg,
+  ret = create_permission_internal (PERMISSION_CHECK_ACCESS_AND_GRANT,
+                                    name_arg, comment, resource_type_arg,
                                     resource_id_arg, subject_type, subject_id,
                                     permission);
   if (ret)
@@ -1288,9 +1354,9 @@ create_permission_no_acl (const char *name_arg, const char *comment,
                           const char *subject_type, const char *subject_id,
                           permission_t *permission)
 {
-  return create_permission_internal (0, name_arg, comment, resource_type_arg,
-                                     resource_id_arg, subject_type, subject_id,
-                                     permission);
+  return create_permission_internal (PERMISSION_CHECK_NONE, name_arg, comment,
+                                     resource_type_arg, resource_id_arg,
+                                     subject_type, subject_id, permission);
 }
 
 /**
@@ -1327,6 +1393,13 @@ copy_permission (const char* comment, const char *permission_id,
     {
       sql_rollback ();
       return 2;
+    }
+
+  ret = check_existing_permission_grant (permission, FALSE);
+  if (ret)
+    {
+      sql_rollback ();
+      return ret;
     }
 
   /* Prevent copying of command level permissions for predefined roles. */
@@ -1684,7 +1757,7 @@ modify_permission (const char *permission_id, const char *name_arg,
           && strcmp (new_resource_type, "role")
           && strcmp (new_resource_type, "user"))
         /* Type will come from command name. */
-        new_resource_type = NULL;
+        g_clear_pointer (&new_resource_type, g_free);
     }
 
   new_resource_id = (resource_id_arg && strcmp (resource_id_arg, ""))
@@ -1706,6 +1779,15 @@ modify_permission (const char *permission_id, const char *name_arg,
           &subject);
 
   free (new_name);
+
+  if (!ret
+      && !may_grant_resource_permission (name, resource_type, resource,
+                                         LOCATION_TABLE))
+    {
+      g_free (name);
+      g_free (resource_type);
+      ret = 99;
+    }
 
   if (ret)
     {
@@ -1850,6 +1932,7 @@ modify_permission (const char *permission_id, const char *name_arg,
   free (existing_subject_type);
   free (new_subject_id);
   g_free (name);
+  g_free (resource_type);
   free (old_name);
   free (old_resource_type);
   g_free (subject_where);
