@@ -385,8 +385,6 @@ get_agent_controller_agents_from_uuids (scanner_t scanner,
   if (get_agent_result != 0)
     {
       agent_data_list_free (agent_data_list);
-      manage_option_cleanup ();
-
       return get_agent_result;
     }
 
@@ -396,7 +394,6 @@ get_agent_controller_agents_from_uuids (scanner_t scanner,
   if (convert_result != AGENT_RESPONSE_SUCCESS)
     {
       agent_data_list_free (agent_data_list);
-      manage_option_cleanup ();
       return convert_result;
     }
   agent_data_list_free (agent_data_list);
@@ -777,7 +774,6 @@ modify_and_resync_agents_with_update_list (
   if (connector == NULL)
     {
       g_warning ("%s: Failed to create agent connector for scanner", __func__);
-      manage_option_cleanup ();
       return AGENT_RESPONSE_CONNECTOR_CREATION_FAILED;
     }
 
@@ -899,7 +895,6 @@ cleanup:
     agent_controller_agent_update_list_free (update_list);
 
   agent_controller_agent_list_free (agent_control_list);
-  manage_option_cleanup ();
 
   return response;
 }
@@ -945,7 +940,6 @@ delete_and_resync_agents (agent_uuid_list_t agent_uuids)
   if (agents_in_use (agent_uuids))
     {
       agent_controller_agent_list_free (agent_control_list);
-      manage_option_cleanup ();
       return AGENT_RESPONSE_IN_USE_ERROR;
     }
 
@@ -954,7 +948,6 @@ delete_and_resync_agents (agent_uuid_list_t agent_uuids)
     {
       g_warning ("%s: Failed to create agent connector for scanner", __func__);
       agent_controller_agent_list_free (agent_control_list);
-      manage_option_cleanup ();
       return AGENT_RESPONSE_CONNECTOR_CREATION_FAILED;
     }
 
@@ -966,7 +959,6 @@ delete_and_resync_agents (agent_uuid_list_t agent_uuids)
       g_warning ("%s: agent_controller_delete_agents failed", __func__);
       agent_controller_agent_list_free (agent_control_list);
       gvmd_agent_connector_free (connector);
-      manage_option_cleanup ();
       return AGENT_RESPONSE_CONTROLLER_DELETE_FAILED;
     }
 
@@ -978,14 +970,12 @@ delete_and_resync_agents (agent_uuid_list_t agent_uuids)
       g_warning ("%s: sync_agents_from_agent_controller failed", __func__);
       agent_controller_agent_list_free (agent_control_list);
       gvmd_agent_connector_free (connector);
-      manage_option_cleanup ();
       return result;
     }
 
   // Cleanup
   agent_controller_agent_list_free (agent_control_list);
   gvmd_agent_connector_free (connector);
-  manage_option_cleanup ();
 
   return AGENT_RESPONSE_SUCCESS;
 }
